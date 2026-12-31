@@ -17,6 +17,8 @@ pub struct NetworkConditions {
     pub stall_percent_per_second: i32,
     pub stall_ms: (i32, i32),
     pub noise_percent: i32,
+    pub straggler_percent: i32,
+    pub straggler_ms: (i32, i32),
 }
 
 struct Network {
@@ -26,7 +28,7 @@ struct Network {
     stalled_until: Duration,
     sent: u64,
     in_flight: BTreeMap<(Duration, u64), (SocketAddr, SocketAddr, Vec<u8>)>,
-    cut_off: Vec<SocketAddr>,
+    silent_until: BTreeMap<SocketAddr, Duration>,
 }
 
 #[derive(Clone)]
@@ -46,7 +48,7 @@ impl SimulatedNetwork {
             stalled_until: Duration::ZERO,
             sent: 0,
             in_flight: BTreeMap::new(),
-            cut_off: Vec::new(),
+            silent_until: BTreeMap::new(),
         })))
     }
 
@@ -79,8 +81,14 @@ impl SimulatedNetwork {
         network.stalled_until = network.now + stall;
     }
 
+    pub fn silence_for(&self, address: SocketAddr, silence: Duration) {
+        let mut network = self.0.borrow_mut();
+        let until = network.now + silence;
+        network.silent_until.insert(address, until);
+    }
+
     pub fn cut_off(&self, address: SocketAddr) {
-        self.0.borrow_mut().cut_off.push(address);
+        self.silence_for(address, Duration::from_secs(100_000));
     }
 }
 
@@ -88,10 +96,13 @@ impl PacketSocket for SimulatedSocket {
     fn send(&mut self, to: SocketAddr, bytes: &[u8]) {
         let network = &mut *self.network.0.borrow_mut();
         let conditions = network.conditions;
-        if network.cut_off.contains(&self.address)
-            || network.cut_off.contains(&to)
-            || network.now < network.stalled_until
-        {
+        let is_silent = |address| {
+            network
+                .silent_until
+                .get(address)
+                .is_some_and(|until| network.now < *until)
+        };
+        if is_silent(&self.address) || is_silent(&to) || network.now < network.stalled_until {
             return;
         }
         let copies = 1 + i32::from(network.random.happens(conditions.duplicate_percent));
@@ -104,13 +115,14 @@ impl PacketSocket for SimulatedSocket {
                 let index = network.random.between(0, bytes.len() as i32 - 1) as usize;
                 bytes[index] ^= 1 << network.random.between(0, 7);
             }
+            let is_straggler = network.random.happens(conditions.straggler_percent);
+            let (shortest, longest) = if is_straggler {
+                conditions.straggler_ms
+            } else {
+                conditions.delay_ms
+            };
             let arrival = network.now
-                + Duration::from_millis(
-                    network
-                        .random
-                        .between(conditions.delay_ms.0, conditions.delay_ms.1)
-                        as u64,
-                );
+                + Duration::from_millis(network.random.between(shortest, longest) as u64);
             network.sent += 1;
             network
                 .in_flight

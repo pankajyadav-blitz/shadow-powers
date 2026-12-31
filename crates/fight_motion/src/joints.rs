@@ -1,6 +1,6 @@
 use std::ops::{Index, IndexMut};
 
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -119,6 +119,13 @@ impl Pose {
     pub fn shift(&mut self, offset: Vec3) {
         for joint in &mut self.0 {
             *joint += offset;
+        }
+    }
+
+    // Turns everything around the fighter's own place.
+    pub fn turn(&mut self, turn: Quat) {
+        for joint in &mut self.0 {
+            *joint = turn * *joint;
         }
     }
 

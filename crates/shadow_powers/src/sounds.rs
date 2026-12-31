@@ -35,6 +35,11 @@ pub enum Sound {
     Shadow,
     Poison,
     Sun,
+    Toss,
+    Shield,
+    Reflect,
+    Dodge,
+    Defeat,
 }
 
 #[derive(Resource)]
@@ -263,10 +268,15 @@ fn record(sound: Sound) -> Recording {
         Sound::Sun => recording
             .bells(&[392.0, 588.0, 784.0, 1176.0], swell(0.22, 0.9, 0.06))
             .hiss(900.0, 4200.0, Band(1.4), swell(0.4, 0.5, 0.08)),
+        Sound::Toss => recording.hiss(1800.0, 5200.0, Band(3.2), swell(0.4, 0.16, 0.03)).tone(1500.0, 2300.0, fade(0.04, 0.12)),
+        Sound::Shield => recording.bells(&[294.0, 441.0, 662.0], swell(0.24, 0.8, 0.09)).hiss(500.0, 2200.0, Band(1.6), swell(0.35, 0.5, 0.12)),
+        Sound::Reflect => recording.bells(&[1320.0, 1980.0, 2640.0], fade(0.2, 0.5)).tone(500.0, 1900.0, fade(0.18, 0.18)),
+        Sound::Dodge => recording.hiss(700.0, 2400.0, Band(1.4), swell(0.34, 0.22, 0.06)),
+        Sound::Defeat => recording.tone(150.0, 48.0, fade(0.8, 0.9)).bells(&[196.0, 233.0], fade(0.3, 1.4)),
     }
 }
 
-const EVERY_SOUND: [Sound; 25] = [
+const EVERY_SOUND: [Sound; 30] = [
     Sound::Swing,
     Sound::HeavySwing,
     Sound::MenuMove,
@@ -292,6 +302,11 @@ const EVERY_SOUND: [Sound; 25] = [
     Sound::Shadow,
     Sound::Poison,
     Sound::Sun,
+    Sound::Toss,
+    Sound::Shield,
+    Sound::Reflect,
+    Sound::Dodge,
+    Sound::Defeat,
 ];
 
 pub fn plugin(app: &mut App) {

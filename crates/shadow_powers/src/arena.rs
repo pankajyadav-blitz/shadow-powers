@@ -1,19 +1,26 @@
 use crate::bundled_assets::{bundled_bytes, bundled_path};
 use crate::canvas::{Canvas, light, paint};
-use crate::looks::{ArenaLayerMaterial, FLOOR_LIGHT_COUNT_MAXIMUM, FloorLook, FloorMaterial, LIMB_COUNT_MAXIMUM, LayerLook, MistLook, MistMaterial};
+use crate::looks::{
+    ArenaLayerMaterial, FLOOR_LIGHT_COUNT_MAXIMUM, FloorLook, FloorMaterial, LIMB_COUNT_MAXIMUM, LIMBS_PER_WARRIOR, LayerLook, MistLook, MistMaterial, WARRIOR_COUNT_MAXIMUM,
+};
 use crate::particles::Particles;
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
+use bevy::gltf::GltfAssetLabel;
+use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 use serde_json::Value;
 
-const FLOOR_FRONT: f32 = 2.3;
-const FLOOR_BACK: f32 = -2.6;
-const FLOOR_HALF_LENGTH: f32 = 8.2;
-const WALL_DEPTH: f32 = 2.0;
-const FLOOR_BRIGHTNESS: f32 = 0.92;
+const FLOOR_BRIGHTNESS: f32 = 0.95;
 const DARKENING_PER_SECOND: f32 = 7.0;
 const FIRE: LinearRgba = LinearRgba::rgb(1.0, 0.2, 0.02);
-const LAYERS: [&str; 3] = ["near", "middle", "back"];
+const PICTURES: [&str; 4] = ["floor", "near", "far", "sky"];
+const WEATHER_ROOM: Vec3 = Vec3::new(20.0, 6.5, 20.0);
+const WEATHER_AHEAD: f32 = 7.0;
+/// Radius, height and thickness of the mist rings around the platform.
+const MIST_RINGS: [(f32, f32, f32); 2] = [(13.0, 1.5, 0.6), (21.0, 3.2, 1.0)];
 
 struct Weather {
     color: LinearRgba,
@@ -28,7 +35,6 @@ pub struct ArenaDescription {
     pub name: &'static str,
     folder: &'static str,
     weather: Weather,
-    sun: Vec3,
     mist: LinearRgba,
     shadow_strength: f32,
     highlight_boost: f32,
@@ -50,7 +56,6 @@ pub static ARENAS: [ArenaDescription; 6] = [
         name: "Blood moon temple",
         folder: "blood_moon_temple",
         weather: weather(0.68, 0.018, 0.004, 0.028, 170, Vec3::new(-0.5, -0.42, 0.1), 0.35, false),
-        sun: Vec3::new(1.2, 4.4, -6.0),
         mist: LinearRgba::new(0.74, 0.1, 0.023, 0.3),
         shadow_strength: 0.62,
         highlight_boost: 0.6,
@@ -59,7 +64,6 @@ pub static ARENAS: [ArenaDescription; 6] = [
         name: "Volcano fortress",
         folder: "volcano_fortress",
         weather: weather(2.6, 0.5, 0.05, 0.015, 240, Vec3::new(0.35, 0.8, 0.0), 0.25, true),
-        sun: Vec3::new(0.4, 4.8, -6.0),
         mist: LinearRgba::new(0.67, 0.07, 0.007, 0.26),
         shadow_strength: 0.6,
         highlight_boost: 0.6,
@@ -68,7 +72,6 @@ pub static ARENAS: [ArenaDescription; 6] = [
         name: "Moonlit snow temple",
         folder: "moonlit_snow_temple",
         weather: weather(0.71, 0.84, 1.0, 0.019, 380, Vec3::new(-0.4, -0.75, 0.0), 0.3, false),
-        sun: Vec3::new(-1.6, 4.6, -6.0),
         mist: LinearRgba::new(0.21, 0.43, 0.79, 0.34),
         shadow_strength: 0.62,
         highlight_boost: 0.15,
@@ -77,7 +80,6 @@ pub static ARENAS: [ArenaDescription; 6] = [
         name: "Himalaya sunrise",
         folder: "himalaya_sunrise",
         weather: weather(1.0, 0.79, 0.67, 0.017, 220, Vec3::new(-0.6, -0.5, 0.0), 0.35, false),
-        sun: Vec3::new(-5.0, 4.4, -3.2),
         mist: LinearRgba::new(0.87, 0.46, 0.33, 0.34),
         shadow_strength: 0.5,
         highlight_boost: -0.14,
@@ -86,7 +88,6 @@ pub static ARENAS: [ArenaDescription; 6] = [
         name: "Mountain sea coast",
         folder: "mountain_sea_coast",
         weather: weather(0.74, 0.89, 0.82, 0.013, 240, Vec3::new(0.7, 0.12, 0.2), 0.4, false),
-        sun: Vec3::new(-1.6, 4.4, -6.0),
         mist: LinearRgba::new(0.33, 0.58, 0.5, 0.3),
         shadow_strength: 0.55,
         highlight_boost: -0.14,
@@ -95,7 +96,6 @@ pub static ARENAS: [ArenaDescription; 6] = [
         name: "Haryana battlefield",
         folder: "haryana_battlefield",
         weather: weather(1.4, 0.8, 0.18, 0.014, 200, Vec3::new(0.45, 0.06, 0.0), 0.3, true),
-        sun: Vec3::new(0.5, 4.4, -6.0),
         mist: LinearRgba::new(0.89, 0.36, 0.045, 0.24),
         shadow_strength: 0.6,
         highlight_boost: -0.1,
@@ -117,14 +117,24 @@ struct Shine {
     strength: f32,
 }
 
+/// An arena on its way from the program file to the graphics card.
+struct Delivery {
+    arena: usize,
+    ground: Handle<WorldAsset>,
+    pictures: [Handle<Image>; 4],
+    shrinking: [Option<Task<Image>>; 4],
+    finished: [Option<Handle<Image>>; 4],
+}
+
 #[derive(Resource, Default)]
 pub struct ArenaStage {
     pub chosen: usize,
     pub wanted_darkness: f32,
-    pub shadow_limbs: Vec<ShadowLimb>,
+    pub shadow_limbs: [Vec<ShadowLimb>; WARRIOR_COUNT_MAXIMUM],
     shines: Vec<Shine>,
     darkness: f32,
     built: Option<usize>,
+    delivery: Option<Delivery>,
     flames: Vec<(Vec3, f32)>,
     clock_seconds: f32,
     flame_debt: f32,
@@ -134,137 +144,208 @@ impl ArenaStage {
     pub fn shine(&mut self, place: Vec3, color: LinearRgba, strength: f32) {
         self.shines.push(Shine { place, color, strength });
     }
+
+    pub fn is_ready(&self) -> bool {
+        self.built.is_some()
+    }
 }
 
 #[derive(Component)]
-struct ArenaPart;
+struct ArenaGround {
+    floor: Handle<FloorMaterial>,
+    layers: [Handle<ArenaLayerMaterial>; 3],
+}
 
 #[derive(Component)]
-struct MistPlane {
+struct MistRing {
     share: f32,
 }
 
-#[derive(Resource)]
-pub struct ArenaPictures(pub Vec<Handle<Image>>);
-
 pub fn plugin(app: &mut App) {
     app.init_resource::<ArenaStage>()
-        .add_systems(Startup, (hang_mist, load_pictures))
-        .add_systems(Update, (build_arena, light_arena, blow_weather).chain())
-        .add_systems(PostUpdate, light_floor.after(TransformSystems::Propagate));
+        .add_systems(Startup, hang_mist)
+        .add_systems(Update, (order_arena, build_arena, light_arena, blow_weather).chain())
+        .add_systems(PostUpdate, light_floor.after(TransformSystems::Propagate))
+        .add_observer(paint_ground);
 }
 
-fn picture_path(folder: &str, layer: &str) -> String {
-    bundled_path(&format!("arenas/{folder}/{layer}.webp"))
-}
-
-fn load_pictures(mut commands: Commands, assets: Res<AssetServer>) {
-    let pictures = ARENAS
-        .iter()
-        .flat_map(|arena| ["floor", "near", "middle", "back"].map(|layer| assets.load(picture_path(arena.folder, layer))))
-        .collect();
-    commands.insert_resource(ArenaPictures(pictures));
+fn arena_file(arena: usize, file: &str) -> String {
+    format!("battlegrounds/{}/{file}", ARENAS[arena].folder)
 }
 
 fn hang_mist(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<MistMaterial>>) {
-    for (index, (depth, width, height, share)) in [(-3.2, 26.0, 1.5, 0.75), (-9.0, 44.0, 3.0, 1.0)].into_iter().enumerate() {
+    for (index, (radius, height, share)) in MIST_RINGS.into_iter().enumerate() {
         commands.spawn((
-            MistPlane { share },
-            Mesh3d(meshes.add(Rectangle::new(width, height))),
+            MistRing { share },
+            NoFrustumCulling,
+            Mesh3d(meshes.add(Cylinder::new(radius, height).mesh().without_caps().resolution(64))),
             MeshMaterial3d(materials.add(MistMaterial {
                 look: MistLook {
                     offset: index as f32 * 7.0,
                     ..default()
                 },
             })),
-            Transform::from_xyz(0.0, height * 0.32 - 0.25, depth),
+            Transform::from_xyz(0.0, height * 0.32 - 0.5, 0.0),
         ));
     }
 }
 
-fn number(layout: &Value, path: &[&str]) -> f32 {
-    path.iter().fold(layout, |value, key| &value[*key]).as_f64().unwrap_or_default() as f32
+fn order_arena(mut stage: ResMut<ArenaStage>, assets: Res<AssetServer>) {
+    let is_coming = stage.delivery.as_ref().is_some_and(|delivery| delivery.arena == stage.chosen);
+    if stage.built == Some(stage.chosen) {
+        stage.delivery = None;
+    } else if !is_coming {
+        let arena = stage.chosen;
+        stage.delivery = Some(Delivery {
+            arena,
+            ground: assets.load(GltfAssetLabel::Scene(0).from_asset(bundled_path(&arena_file(arena, "ground.glb")))),
+            pictures: PICTURES.map(|picture| assets.load(bundled_path(&arena_file(arena, &format!("{picture}.webp"))))),
+            shrinking: default(),
+            finished: default(),
+        });
+    }
+}
+
+/// Adds the smaller copies of a picture that keep distant ground from flickering.
+fn with_smaller_copies(picture: &Image) -> Image {
+    let (mut width, mut height) = (picture.width() as usize, picture.height() as usize);
+    let mut pixels = picture.data.clone().unwrap_or_default();
+    let mut finished = picture.clone();
+    let mut start = 0;
+    let mut copies = 1;
+    while width > 1 || height > 1 {
+        let (half_width, half_height) = ((width / 2).max(1), (height / 2).max(1));
+        let end = start + width * height * 4;
+        let mut smaller = Vec::with_capacity(half_width * half_height * 4);
+        for row in 0..half_height {
+            let [upper, lower] = [row * 2, (row * 2 + 1).min(height - 1)].map(|row| &pixels[start + row * width * 4..start + (row + 1) * width * 4]);
+            for column in 0..half_width {
+                let (left, right) = (column * 8, (column * 2 + 1).min(width - 1) * 4);
+                for channel in 0..4 {
+                    let sum = [upper[left + channel], upper[right + channel], lower[left + channel], lower[right + channel]].map(u32::from).iter().sum::<u32>();
+                    smaller.push(((sum + 2) / 4) as u8);
+                }
+            }
+        }
+        pixels.extend(smaller);
+        (start, width, height) = (end, half_width, half_height);
+        copies += 1;
+    }
+    finished.data = Some(pixels);
+    finished.texture_descriptor.mip_level_count = copies;
+    finished.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    finished.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..ImageSamplerDescriptor::linear()
+    });
+    finished
+}
+
+fn place_in(entry: &Value) -> Vec3 {
+    Vec3::from_array([0, 1, 2].map(|index| entry[index].as_f64().unwrap_or_default() as f32))
 }
 
 fn build_arena(
     mut commands: Commands,
     mut stage: ResMut<ArenaStage>,
     assets: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut layers: ResMut<Assets<ArenaLayerMaterial>>,
     mut floors: ResMut<Assets<FloorMaterial>>,
-    old_parts: Query<Entity, With<ArenaPart>>,
+    old_grounds: Query<Entity, With<ArenaGround>>,
 ) {
-    if stage.built == Some(stage.chosen) {
+    let Some(delivery) = &mut stage.delivery else { return };
+    for index in 0..PICTURES.len() {
+        if delivery.finished[index].is_some() {
+            continue;
+        }
+        if let Some(task) = &mut delivery.shrinking[index] {
+            if let Some(picture) = block_on(poll_once(task)) {
+                delivery.finished[index] = Some(images.add(picture));
+                delivery.shrinking[index] = None;
+            }
+        } else if let Some(picture) = images.remove(&delivery.pictures[index]) {
+            delivery.shrinking[index] = Some(AsyncComputeTaskPool::get().spawn(async move { with_smaller_copies(&picture) }));
+        }
+    }
+    let [Some(floor), Some(near), Some(far), Some(sky)] = delivery.finished.clone() else { return };
+    if !assets.is_loaded_with_dependencies(&delivery.ground) {
         return;
     }
-    stage.built = Some(stage.chosen);
-    for part in &old_parts {
-        commands.entity(part).despawn();
+    let (index, ground) = (delivery.arena, delivery.ground.clone());
+    let arena = &ARENAS[index];
+    let layout: Value = serde_json::from_slice(bundled_bytes(&arena_file(index, "layout.json"))).expect("arena layout is valid");
+    for old_ground in &old_grounds {
+        commands.entity(old_ground).despawn();
     }
-    let arena = &ARENAS[stage.chosen];
-    let layout: Value = serde_json::from_slice(bundled_bytes(&format!("arenas/{}/layout.json", arena.folder))).expect("arena layout is valid");
-    let eye_distance = -layout["eye"][1].as_f64().unwrap_or(-6.5) as f32;
-    let eye_height = layout["eye"][2].as_f64().unwrap_or(1.25) as f32;
-    let picture = |layer: &str| assets.load(picture_path(arena.folder, layer));
-
-    for layer in LAYERS {
-        let [depth, reach, low, high] = ["depth", "reach", "low", "high"].map(|key| number(&layout, &["layers", layer, key]));
-        let distance = depth + eye_distance;
-        commands.spawn((
-            ArenaPart,
-            NoFrustumCulling,
-            Mesh3d(meshes.add(Rectangle::new(2.0 * reach * distance, (high - low) * distance))),
-            MeshMaterial3d(layers.add(ArenaLayerMaterial {
-                look: LayerLook {
-                    light: 1.0,
-                    highlight_boost: arena.highlight_boost,
-                    ..default()
-                },
-                picture: picture(layer),
-                alpha_mode: if layer == "back" { AlphaMode::Opaque } else { AlphaMode::Blend },
-            })),
-            Transform::from_xyz(0.0, eye_height + (high + low) / 2.0 * distance, -depth),
-        ));
-    }
-
-    let [reach, low, high] = ["reach", "low", "high"].map(|key| number(&layout, &["layers", "floor", key]));
-    let floor = floors.add(FloorMaterial {
-        look: FloorLook {
-            eye: Vec4::new(eye_distance, eye_height, reach, 0.0),
-            picture_range: Vec4::new(low, high, FLOOR_BRIGHTNESS, arena.shadow_strength),
-            sun: arena.sun.normalize().extend(0.0),
-            counts: Vec4::ZERO,
-            limb_starts: [Vec4::ZERO; LIMB_COUNT_MAXIMUM],
-            limb_ends: [Vec4::ZERO; LIMB_COUNT_MAXIMUM],
-            light_places: [Vec4::ZERO; FLOOR_LIGHT_COUNT_MAXIMUM],
-            light_colors: [Vec4::ZERO; FLOOR_LIGHT_COUNT_MAXIMUM],
-        },
-        picture: picture("floor"),
-    });
-    let top = Plane3d::default().mesh().size(FLOOR_HALF_LENGTH * 2.0, FLOOR_FRONT - FLOOR_BACK);
-    commands.spawn((
-        ArenaPart,
-        Mesh3d(meshes.add(top)),
-        MeshMaterial3d(floor.clone()),
-        Transform::from_xyz(0.0, 0.0, (FLOOR_FRONT + FLOOR_BACK) / 2.0),
-    ));
-    commands.spawn((
-        ArenaPart,
-        Mesh3d(meshes.add(Rectangle::new(FLOOR_HALF_LENGTH * 2.0, WALL_DEPTH))),
-        MeshMaterial3d(floor),
-        Transform::from_xyz(0.0, -WALL_DEPTH / 2.0, FLOOR_FRONT),
-    ));
-
-    stage.flames = layout["flames"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|flame| {
-            let [x, y, z, size] = [0, 1, 2, 3].map(|index| flame[index].as_f64().unwrap_or_default() as f32);
-            (Vec3::new(x, z, -y), size)
+    let mut layer = |picture: Handle<Image>, alpha_mode: AlphaMode| {
+        layers.add(ArenaLayerMaterial {
+            look: LayerLook {
+                light: 1.0,
+                highlight_boost: arena.highlight_boost,
+                ..default()
+            },
+            picture,
+            alpha_mode,
         })
-        .collect();
+    };
+    commands.spawn((
+        ArenaGround {
+            floor: floors.add(FloorMaterial {
+                look: FloorLook {
+                    sun: place_in(&layout["sun"]).normalize_or(Vec3::Y),
+                    brightness: FLOOR_BRIGHTNESS,
+                    shadow_strength: arena.shadow_strength,
+                    light_count: 0,
+                    warriors: [Vec4::ZERO; WARRIOR_COUNT_MAXIMUM],
+                    limb_starts: [Vec4::ZERO; LIMB_COUNT_MAXIMUM],
+                    limb_ends: [Vec4::ZERO; LIMB_COUNT_MAXIMUM],
+                    light_places: [Vec4::ZERO; FLOOR_LIGHT_COUNT_MAXIMUM],
+                    light_colors: [Vec4::ZERO; FLOOR_LIGHT_COUNT_MAXIMUM],
+                },
+                picture: floor,
+            }),
+            layers: [
+                layer(near, AlphaMode::AlphaToCoverage),
+                layer(far, AlphaMode::Opaque),
+                layer(sky, AlphaMode::Opaque),
+            ],
+        },
+        WorldAssetRoot(ground),
+        Transform::default(),
+    ));
+    let listed = |key: &str| layout[key].as_array().into_iter().flatten();
+    let amount = |entry: &Value, index: usize| entry[index].as_f64().unwrap_or_default() as f32;
+    let flames = listed("flames").map(|flame| (place_in(flame), amount(flame, 3))).collect();
+    stage.flames = flames;
+    stage.built = Some(index);
+    stage.delivery = None;
+}
+
+fn paint_ground(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    grounds: Query<&ArenaGround>,
+    children: Query<&Children>,
+    parents: Query<&ChildOf>,
+    names: Query<&Name>,
+    drawn: Query<(), With<Mesh3d>>,
+) {
+    let Ok(ground) = grounds.get(ready.entity) else { return };
+    for part in children.iter_descendants(ready.entity).filter(|entity| drawn.contains(*entity)) {
+        let layer = std::iter::once(part)
+            .chain(parents.iter_ancestors(part))
+            .filter_map(|entity| names.get(entity).ok())
+            .find_map(|name| PICTURES.iter().position(|picture| name.as_str() == *picture));
+        let mut part = commands.entity(part);
+        part.remove::<MeshMaterial3d<StandardMaterial>>();
+        match layer {
+            Some(0) => part.insert(MeshMaterial3d(ground.floor.clone())),
+            Some(index) => part.insert(MeshMaterial3d(ground.layers[index - 1].clone())),
+            None => part.insert(Visibility::Hidden),
+        };
+    }
 }
 
 fn light_arena(
@@ -272,21 +353,21 @@ fn light_arena(
     mut stage: ResMut<ArenaStage>,
     mut layers: ResMut<Assets<ArenaLayerMaterial>>,
     mut mists: ResMut<Assets<MistMaterial>>,
-    mist_planes: Query<(&MistPlane, &MeshMaterial3d<MistMaterial>)>,
-    layer_planes: Query<&MeshMaterial3d<ArenaLayerMaterial>>,
+    mist_rings: Query<(&MistRing, &MeshMaterial3d<MistMaterial>)>,
+    grounds: Query<&ArenaGround>,
 ) {
     let blend = 1.0 - (-DARKENING_PER_SECOND * time.delta_secs()).exp();
     stage.darkness += (stage.wanted_darkness - stage.darkness) * blend;
     let brightness = 1.0 - stage.darkness;
-    for handle in &layer_planes {
-        if let Some(mut material) = layers.get_mut(&handle.0) {
+    for handle in grounds.iter().flat_map(|ground| &ground.layers) {
+        if let Some(mut material) = layers.get_mut(handle) {
             material.look.light = brightness;
         }
     }
-    let mist = ARENAS[stage.chosen].mist;
-    for (plane, handle) in &mist_planes {
+    let mist = ARENAS[stage.built.unwrap_or_default()].mist;
+    for (ring, handle) in &mist_rings {
         if let Some(mut material) = mists.get_mut(&handle.0) {
-            material.look.color = LinearRgba::new(mist.red * brightness, mist.green * brightness, mist.blue * brightness, mist.alpha * plane.share);
+            material.look.color = LinearRgba::new(mist.red * brightness, mist.green * brightness, mist.blue * brightness, mist.alpha * ring.share);
         }
     }
 }
@@ -295,6 +376,7 @@ fn blow_weather(time: Res<Time>, mut stage: ResMut<ArenaStage>, mut canvas: ResM
     let seconds = time.delta_secs();
     stage.clock_seconds += seconds;
     let clock = stage.clock_seconds;
+    let Some(built) = stage.built else { return };
     let Weather {
         color,
         size,
@@ -302,20 +384,22 @@ fn blow_weather(time: Res<Time>, mut stage: ResMut<ArenaStage>, mut canvas: ResM
         drift,
         sway,
         glows,
-    } = &ARENAS[stage.chosen].weather;
-    let room = Vec3::new(18.0, 6.5, 11.0);
+    } = &ARENAS[built].weather;
+    let ahead = canvas.up.cross(canvas.right) * WEATHER_AHEAD;
+    let corner = Vec3::new(canvas.eye.x + ahead.x, 0.0, canvas.eye.z + ahead.z) - Vec3::new(WEATHER_ROOM.x, 0.0, WEATHER_ROOM.z) / 2.0;
     for index in 0..*count {
         let seed = Vec3::new(0.7549, 0.5698, 0.3247) * index as f32;
         let seed = seed - seed.floor();
-        let mut place = seed * room + *drift * clock * (0.6 + seed.y * 0.8);
-        place = place - (place / room).floor() * room - Vec3::new(9.0, 0.0, 8.5);
+        let drifted = seed * WEATHER_ROOM + *drift * clock * (0.6 + seed.y * 0.8) - corner;
+        let mut place = corner + drifted - (drifted / WEATHER_ROOM).floor() * WEATHER_ROOM;
         place.x += (clock * (0.8 + seed.z) + seed.x * 40.0).sin() * sway;
-        place.z += (clock * (0.6 + seed.x) + seed.y * 40.0).cos() * sway * 0.6;
-        let fade = (place.y / 0.5).clamp(0.0, 1.0) * ((6.5 - place.y) / 1.5).clamp(0.0, 1.0);
+        place.z += (clock * (0.6 + seed.x) + seed.y * 40.0).cos() * sway;
+        let nearness = (place.distance(canvas.eye) - 1.0).clamp(0.0, 1.0);
+        let fade = (place.y / 0.5).clamp(0.0, 1.0) * ((6.5 - place.y) / 1.5).clamp(0.0, 1.0) * nearness;
         let shade = if *glows { light(*color, fade) } else { paint(*color, fade * 0.85) };
         canvas.disc(place, size * (0.6 + seed.z * 0.9), shade);
     }
-    stage.flame_debt += seconds * 55.0;
+    stage.flame_debt += seconds * 40.0;
     let puffs = stage.flame_debt.floor();
     stage.flame_debt -= puffs;
     for (place, size) in &stage.flames {
@@ -325,23 +409,50 @@ fn blow_weather(time: Res<Time>, mut stage: ResMut<ArenaStage>, mut canvas: ResM
     }
 }
 
-fn light_floor(mut stage: ResMut<ArenaStage>, mut floors: ResMut<Assets<FloorMaterial>>, floor_parts: Query<&MeshMaterial3d<FloorMaterial>>) {
+fn light_floor(mut stage: ResMut<ArenaStage>, mut floors: ResMut<Assets<FloorMaterial>>, grounds: Query<&ArenaGround>) {
     let mut shines = std::mem::take(&mut stage.shines);
     shines.sort_by(|a, b| b.strength.total_cmp(&a.strength));
     shines.truncate(FLOOR_LIGHT_COUNT_MAXIMUM);
-    let limbs = std::mem::take(&mut stage.shadow_limbs);
-    let Some(mut floor) = floor_parts.iter().next().and_then(|handle| floors.get_mut(&handle.0)) else {
+    let limbs_of_warriors = std::mem::take(&mut stage.shadow_limbs);
+    let Some(mut floor) = grounds.iter().next().and_then(|ground| floors.get_mut(&ground.floor)) else {
         return;
     };
     let look = &mut floor.look;
-    look.picture_range.z = FLOOR_BRIGHTNESS * (1.0 - stage.darkness);
-    look.counts = Vec4::new(limbs.len().min(LIMB_COUNT_MAXIMUM) as f32, shines.len() as f32, 0.0, 0.0);
-    for (index, limb) in limbs.iter().take(LIMB_COUNT_MAXIMUM).enumerate() {
-        look.limb_starts[index] = limb.start.extend(limb.radius);
-        look.limb_ends[index] = limb.end.extend(0.0);
+    look.brightness = FLOOR_BRIGHTNESS * (1.0 - stage.darkness);
+    look.light_count = shines.len() as u32;
+    for (warrior, limbs) in limbs_of_warriors.iter().enumerate() {
+        let count = limbs.len().min(LIMBS_PER_WARRIOR);
+        let middle = limbs.iter().take(count).map(|limb| (limb.start + limb.end) / 2.0).sum::<Vec3>() / count.max(1) as f32;
+        look.warriors[warrior] = middle.extend(count as f32);
+        for (index, limb) in limbs.iter().take(count).enumerate() {
+            look.limb_starts[warrior * LIMBS_PER_WARRIOR + index] = limb.start.extend(limb.radius);
+            look.limb_ends[warrior * LIMBS_PER_WARRIOR + index] = limb.end.extend(0.0);
+        }
     }
     for (index, shine) in shines.iter().enumerate() {
         look.light_places[index] = shine.place.extend(shine.strength);
         look.light_colors[index] = shine.color.to_vec4();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+    #[test]
+    fn smaller_copies_keep_the_average_colour() {
+        let size = Extent3d {
+            width: 8,
+            height: 4,
+            depth_or_array_layers: 1,
+        };
+        let pixels = (0..8 * 4).flat_map(|index| if index % 2 == 0 { [200, 0, 40, 255] } else { [100, 0, 40, 255] }).collect();
+        let picture = Image::new(size, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+        let finished = with_smaller_copies(&picture);
+        assert_eq!(finished.texture_descriptor.mip_level_count, 4);
+        let pixels = finished.data.unwrap();
+        assert_eq!(pixels.len(), (8 * 4 + 4 * 2 + 2 + 1) * 4);
+        assert_eq!(pixels[pixels.len() - 4..], [150, 0, 40, 255]);
     }
 }

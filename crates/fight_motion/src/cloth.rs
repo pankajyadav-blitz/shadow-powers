@@ -62,7 +62,7 @@ impl ClothMotion {
         ClothStrip { points: self.points, half_width: self.half_width }
     }
 
-    pub fn update(&mut self, anchor: Vec3, seconds: f32, wind_x: f32) {
+    pub fn update(&mut self, anchor: Vec3, seconds: f32, wind: Vec3) {
         let from = match self.anchor {
             Some(before) if before.distance(anchor) < TELEPORT_DISTANCE => before,
             _ => {
@@ -80,13 +80,14 @@ impl ClothMotion {
         }
         let steps = (stepped_seconds / LONGEST_STEP_SECONDS).ceil();
         for step in 1..=steps as usize {
-            self.step(from.lerp(anchor, step as f32 / steps), stepped_seconds / steps, wind_x);
+            self.step(from.lerp(anchor, step as f32 / steps), stepped_seconds / steps, wind);
         }
     }
 
-    fn step(&mut self, anchor: Vec3, seconds: f32, wind_x: f32) {
+    fn step(&mut self, anchor: Vec3, seconds: f32, wind: Vec3) {
         let gusts = |speed: f32| (self.phase * speed).sin();
-        let wind = vec3(wind_x * (1.0 + gusts(2.3) * 0.5), gusts(5.1) * 1.4, gusts(3.4) * 1.2);
+        let aside = wind.cross(Vec3::Y).normalize_or_zero();
+        let wind = wind * (1.0 + gusts(2.3) * 0.5) + Vec3::Y * (gusts(5.1) * 1.4) + aside * (gusts(3.4) * 1.2);
         let drag = DRAG_PER_STEP.powf(seconds / REFERENCE_STEP_SECONDS);
         let before = self.points;
         for index in 0..POINT_COUNT {

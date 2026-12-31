@@ -1,6 +1,8 @@
 use crate::fight::{Match, MatchPhase};
-use crate::fighter::{FULL_ENERGY_MILLI, FighterState, POWER_COST_MILLI};
+use crate::fighter::{ARENA_RADIUS_UM, FULL_ENERGY_MILLI, Fighter, FighterState, POWER_COST_MILLI};
 use crate::input::{Buttons, PlayerInput};
+use crate::players::are_opponents;
+use crate::protection::PROTECTION_COST_MILLI;
 use crate::random::SeededRandom;
 use crate::roster::Weapon;
 use crate::strikes::StrikeKind;
@@ -33,6 +35,9 @@ struct BotHabits {
     duck_percent: i32,
     throw_percent: i32,
     throw_escape_percent: i32,
+    dodge_percent: i32,
+    protect_percent: i32,
+    tool_percent: i32,
 }
 
 impl BotLevel {
@@ -57,6 +62,9 @@ impl BotLevel {
                 duck_percent: 0,
                 throw_percent: 3,
                 throw_escape_percent: 0,
+                dodge_percent: 3,
+                protect_percent: 4,
+                tool_percent: 10,
             },
             Self::Easy => BotHabits {
                 think_ms: 420,
@@ -69,6 +77,9 @@ impl BotLevel {
                 duck_percent: 5,
                 throw_percent: 6,
                 throw_escape_percent: 8,
+                dodge_percent: 10,
+                protect_percent: 10,
+                tool_percent: 18,
             },
             Self::Normal => BotHabits {
                 think_ms: 250,
@@ -81,6 +92,9 @@ impl BotLevel {
                 duck_percent: 15,
                 throw_percent: 12,
                 throw_escape_percent: 25,
+                dodge_percent: 26,
+                protect_percent: 28,
+                tool_percent: 28,
             },
             Self::Hard => BotHabits {
                 think_ms: 130,
@@ -93,6 +107,9 @@ impl BotLevel {
                 duck_percent: 30,
                 throw_percent: 20,
                 throw_escape_percent: 50,
+                dodge_percent: 46,
+                protect_percent: 50,
+                tool_percent: 36,
             },
             Self::Master => BotHabits {
                 think_ms: 100,
@@ -105,6 +122,9 @@ impl BotLevel {
                 duck_percent: 42,
                 throw_percent: 26,
                 throw_escape_percent: 75,
+                dodge_percent: 60,
+                protect_percent: 68,
+                tool_percent: 42,
             },
         }
     }
@@ -125,6 +145,9 @@ pub struct Bot {
     was_opponent_stunned: bool,
     duck_ticks: i32,
     was_held: bool,
+    noticed_danger: bool,
+    circling: Buttons,
+    circling_ticks: i32,
 }
 
 impl Bot {
@@ -143,6 +166,9 @@ impl Bot {
             was_opponent_stunned: false,
             duck_ticks: 0,
             was_held: false,
+            noticed_danger: false,
+            circling: Buttons::NONE,
+            circling_ticks: 0,
         }
     }
 
@@ -154,8 +180,8 @@ impl Bot {
             self.block_ticks = 0;
         }
         if fight.phase() != MatchPhase::Fight
-            || fight.super_pause_casters().is_some()
-            || fight.is_in_hit_stop()
+            || fight.is_paused_for_super()
+            || fight.fighters()[self.player].hit_stop_centiticks > 0
         {
             return PlayerInput::holding(self.held);
         }
@@ -188,8 +214,11 @@ impl Bot {
     fn react(&mut self, fight: &Match) -> Buttons {
         let habits = self.habits_level.habits();
         let fighter = &fight.fighters()[self.player];
-        let opponent = &fight.fighters()[1 - self.player];
-        let gap_um = (opponent.x_um - fighter.x_um).abs();
+        let opponent = &fight.fighters()[fighter.target];
+        let gap_um = fighter.spot.distance_um(opponent.spot);
+        if let Some(escape) = self.avoid_danger(fight, fighter) {
+            return escape;
+        }
         if let (Some(strike), Some(spec)) = (opponent.strike, opponent.strike_spec()) {
             if strike.clip_position < self.opponent_strike_position {
                 self.will_parry = self.random.happens(habits.parry_percent);
@@ -251,6 +280,56 @@ impl Bot {
         Buttons::NONE
     }
 
+    /// Dodges or shields when something is about to arrive, once for every new danger.
+    fn avoid_danger(&mut self, fight: &Match, fighter: &Fighter) -> Option<Buttons> {
+        const TOOL_NEAR_UM: i32 = um_from_mm(3200);
+        let is_tool_coming = fight.flying_tools().iter().any(|tool| {
+            are_opponents(tool.owner, self.player)
+                && tool.spot.distance_um(fighter.spot) < TOOL_NEAR_UM
+                && tool.heading.along(fighter.spot - tool.spot) > 0
+        });
+        let is_power_coming = fight.powers().iter().any(|power| {
+            are_opponents(power.caster, self.player)
+                && (power.target == self.player
+                    || power.spot.distance_um(fighter.spot) < TOOL_NEAR_UM)
+        }) || fight.fighters().iter().any(|other| {
+            are_opponents(other.player, self.player)
+                && other.target == self.player
+                && other.state == FighterState::Super
+        });
+        let is_in_danger = is_tool_coming || is_power_coming;
+        let is_new = is_in_danger && !std::mem::replace(&mut self.noticed_danger, is_in_danger);
+        self.noticed_danger = is_in_danger;
+        if !is_new || fighter.state != FighterState::Stand {
+            return None;
+        }
+        let habits = self.habits_level.habits();
+        if is_power_coming
+            && fighter.energy_milli >= PROTECTION_COST_MILLI
+            && fighter.protection.is_none()
+            && self.random.happens(habits.protect_percent)
+        {
+            return Some(Buttons::PROTECT);
+        }
+        if fighter.dodge_rest_centiticks == 0 && self.random.happens(habits.dodge_percent) {
+            self.held = self.some_side();
+            return Some(Buttons::DODGE);
+        }
+        if self.random.happens(habits.block_percent) {
+            self.guard_for(BLOCK_TICKS);
+            return Some(Buttons::BLOCK);
+        }
+        None
+    }
+
+    fn some_side(&mut self) -> Buttons {
+        if self.random.happens(50) {
+            Buttons::LEFT
+        } else {
+            Buttons::RIGHT
+        }
+    }
+
     fn duck_for(&mut self, ticks: i32) {
         self.held = Buttons::DUCK;
         self.duck_ticks = ticks;
@@ -267,13 +346,13 @@ impl Bot {
         const NOTHING: Buttons = Buttons::NONE;
         let habits = self.habits_level.habits();
         let fighter = &fight.fighters()[self.player];
-        let opponent = &fight.fighters()[1 - self.player];
-        let gap_um = (opponent.x_um - fighter.x_um).abs();
-        let (toward, away) = if opponent.x_um > fighter.x_um {
-            (Buttons::RIGHT, Buttons::LEFT)
-        } else {
-            (Buttons::LEFT, Buttons::RIGHT)
-        };
+        let opponent = &fight.fighters()[fighter.target];
+        let gap_um = fighter.spot.distance_um(opponent.spot);
+        let (toward, away) = (Buttons::FORWARD, Buttons::BACK);
+        self.keep_circling();
+        if self.should_change_target(fight, fighter, gap_um) {
+            return Buttons::TARGET;
+        }
         let is_threatened = match (opponent.state, opponent.strike, opponent.strike_spec()) {
             (_, Some(strike), Some(spec)) => {
                 !strike.has_hit && gap_um < spec.reach_um + um_from_mm(250)
@@ -282,6 +361,13 @@ impl Bot {
             _ => false,
         };
         if is_threatened && self.random.happens(habits.block_percent) {
+            if gap_um < um_from_mm(2200)
+                && fighter.dodge_rest_centiticks == 0
+                && self.random.happens(habits.dodge_percent / 2)
+            {
+                self.held = self.some_side();
+                return Buttons::DODGE;
+            }
             self.held = Buttons::BLOCK;
             self.block_ticks = BLOCK_TICKS;
             return NOTHING;
@@ -300,18 +386,34 @@ impl Bot {
             self.held = if gap_um < um_from_mm(1600) {
                 away
             } else {
-                toward
+                self.circling
             };
             return NOTHING;
         }
+        if fighter.health_milli < fighter.full_health_milli() / 3
+            && fighter.energy_milli >= PROTECTION_COST_MILLI
+            && fighter.protection.is_none()
+            && gap_um < um_from_mm(2500)
+            && self.random.happens(habits.protect_percent / 6)
+        {
+            return Buttons::PROTECT;
+        }
+        if gap_um > um_from_mm(2300)
+            && fighter.belt.carried > 0
+            && !opponent.is_hidden()
+            && self.random.happens(habits.tool_percent)
+        {
+            self.held = self.circling;
+            return Buttons::TOOL;
+        }
         if fighter.energy_milli >= FULL_ENERGY_MILLI
-            && gap_um < um_from_mm(3500)
+            && gap_um < um_from_mm(6000)
             && self.random.happens(60)
         {
             return Buttons::POWER;
         }
         if fighter.energy_milli >= POWER_COST_MILLI
-            && gap_um > um_from_mm(1300)
+            && (um_from_mm(1300)..fighter.name.power().reach_um()).contains(&gap_um)
             && self.random.happens(habits.power_percent / 2)
         {
             return Buttons::POWER;
@@ -330,9 +432,17 @@ impl Bot {
             if self.random.happens(88) {
                 self.held |= toward;
             }
+            if gap_um < um_from_mm(4500) && self.random.happens(45) {
+                self.held |= self.circling;
+            }
             if gap_um < um_from_mm(2400) && self.random.happens(7) {
                 self.held |= Buttons::JUMP;
             }
+            return NOTHING;
+        }
+        let is_at_the_edge = fighter.spot.length_um() > ARENA_RADIUS_UM - um_from_mm(600);
+        if is_at_the_edge && self.random.happens(30) {
+            self.held |= self.circling;
             return NOTHING;
         }
         if self.random.happens(habits.attack_percent) {
@@ -352,9 +462,28 @@ impl Bot {
                 Buttons::ATTACK
             };
         }
-        if self.random.happens(40) {
+        if self.random.happens(25) {
             self.held |= away;
         }
+        self.held |= self.circling;
         NOTHING
+    }
+
+    fn keep_circling(&mut self) {
+        self.circling_ticks -= 1;
+        if self.circling_ticks <= 0 {
+            self.circling = self.some_side();
+            self.circling_ticks = self.random.between(3, 12);
+        }
+    }
+
+    fn should_change_target(&mut self, fight: &Match, fighter: &Fighter, gap_um: i32) -> bool {
+        let is_somebody_much_nearer = fight.fighters().iter().any(|other| {
+            other.player != fighter.target
+                && are_opponents(other.player, self.player)
+                && !other.is_defeated()
+                && other.spot.distance_um(fighter.spot) + um_from_mm(1500) < gap_um
+        });
+        is_somebody_much_nearer && self.random.happens(35)
     }
 }

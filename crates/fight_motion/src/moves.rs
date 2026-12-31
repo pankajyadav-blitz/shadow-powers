@@ -26,6 +26,11 @@ pub enum Clip {
     BackSwing,
     RisingSlash,
     GetUp,
+    GetUpFromFront,
+    Run,
+    DiveRoll,
+    BackFlip,
+    SideFlip,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,9 +40,10 @@ pub enum StrikingLimb {
 }
 
 impl Clip {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 18] = [
         Self::Guard, Self::Jab, Self::Cross, Self::Hook, Self::HeavyPunch, Self::LowKick, Self::FrontKick,
         Self::Roundhouse, Self::Chop, Self::Swing, Self::BackSwing, Self::RisingSlash, Self::GetUp,
+        Self::GetUpFromFront, Self::Run, Self::DiveRoll, Self::BackFlip, Self::SideFlip,
     ];
 
     pub fn name(self) -> &'static str {
@@ -55,6 +61,11 @@ impl Clip {
             Self::BackSwing => "backSwing",
             Self::RisingSlash => "risingSlash",
             Self::GetUp => "getUp",
+            Self::GetUpFromFront => "getUpFromFront",
+            Self::Run => "run",
+            Self::DiveRoll => "diveRoll",
+            Self::BackFlip => "backFlip",
+            Self::SideFlip => "sideFlip",
         }
     }
 
@@ -96,6 +107,10 @@ struct RecordedMove {
     poses: Vec<Vec<f32>>,
     #[serde(default)]
     impact: f32,
+    #[serde(default, rename = "plantedShare")]
+    planted_share: f32,
+    #[serde(default)]
+    stride: f32,
 }
 
 struct ClipMotion {
@@ -103,8 +118,16 @@ struct ClipMotion {
     impact_seconds: f32,
 }
 
+// How the recorded runner ran.
+#[derive(Clone, Copy)]
+pub struct RunCycle {
+    pub planted_share: f32,
+    pub stride: f32,
+}
+
 pub struct MoveLibrary {
     clips: Vec<ClipMotion>,
+    pub(crate) run: RunCycle,
     personalities: Vec<Personality>,
 }
 
@@ -116,6 +139,11 @@ impl MoveLibrary {
             let index = joints.iter().position(|joint| joint == name);
             *offset = index.ok_or_else(|| MotionError::MissingBone(name.to_owned()))? * 3;
         }
+        let run = moves
+            .get(Clip::Run.name())
+            .map(|recorded| RunCycle { planted_share: recorded.planted_share, stride: recorded.stride })
+            .filter(|run| run.stride > 0.0 && (0.1..0.9).contains(&run.planted_share))
+            .ok_or(MotionError::BrokenModel("the run has no stride"))?;
         let clips = Clip::ALL
             .iter()
             .map(|clip| {
@@ -133,7 +161,7 @@ impl MoveLibrary {
                 })
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self { clips, personalities: personalities_from_json(personalities_json)? })
+        Ok(Self { clips, run, personalities: personalities_from_json(personalities_json)? })
     }
 
     pub(crate) fn personality(&self, fighter: FighterName) -> &Personality {

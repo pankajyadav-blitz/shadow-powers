@@ -1,6 +1,7 @@
 use crate::events::FightEvent;
 use crate::fight::{FighterChoice, Match, MatchPhase, MatchSetup};
 use crate::fighter::{CAST_TOTAL_CENTITICKS, FULL_ENERGY_MILLI, FULL_HEALTH_MILLI, FighterState};
+use crate::ground::{Ground, Heading};
 use crate::hits::HitSource;
 use crate::input::{Buttons, PlayerInput};
 use crate::powers::PowerKind;
@@ -20,15 +21,17 @@ impl Scenario {
         second: (FighterName, Weapon),
         gap_mm: i32,
     ) -> Self {
-        let choices = [first, second].map(|(fighter, weapon)| FighterChoice::new(fighter, weapon));
+        let choices = [first, second]
+            .map(|(fighter, weapon)| FighterChoice::new(fighter, weapon))
+            .to_vec();
         let mut scenario = Self {
             fight: Match::new(&MatchSetup { choices, seed: 5 }),
             events: Vec::new(),
         };
         scenario.run(80, NONE, NONE);
         assert_eq!(scenario.fight.phase(), MatchPhase::Fight);
-        scenario.fight.fighters[0].x_um = -gap_mm * 500;
-        scenario.fight.fighters[1].x_um = gap_mm * 500;
+        scenario.fight.fighters[0].spot = Ground::new(-gap_mm * 500, 0);
+        scenario.fight.fighters[1].spot = Ground::new(gap_mm * 500, 0);
         scenario.fight.fighters[0].energy_milli = FULL_ENERGY_MILLI / 2;
         scenario.events.clear();
         scenario
@@ -37,7 +40,7 @@ impl Scenario {
     pub(crate) fn run(&mut self, ticks: u32, first: Buttons, second: Buttons) {
         for _ in 0..ticks {
             self.fight
-                .advance([first, second].map(PlayerInput::holding), &mut self.events);
+                .advance(&[first, second].map(PlayerInput::holding), &mut self.events);
         }
     }
 
@@ -73,24 +76,27 @@ pub(crate) fn fists_duel(gap_mm: i32) -> Scenario {
 }
 
 #[test]
-fn a_jab_hits_for_seven_and_gives_energy() {
+fn a_jab_to_the_head_hits_harder_and_gives_energy() {
     let mut scenario = fists_duel(800);
     scenario.fight.fighters[0].energy_milli = 0;
     scenario.fight.fighters[1].energy_milli = 0;
     scenario.tap(Buttons::ATTACK, 30);
-    assert_eq!(scenario.health_lost(1), 7000);
-    assert_eq!(scenario.fight.fighters[0].energy_milli, 10_500);
-    assert_eq!(scenario.fight.fighters[1].energy_milli, 6300);
+    assert_eq!(scenario.health_lost(1), 9100);
+    let energy_over_time_milli = 31 * 1300 / 60;
+    let energy = |player: usize| scenario.fight.fighters[player].energy_milli;
+    assert!((energy(0) - 13_650 - energy_over_time_milli).abs() < 60);
+    assert!((energy(1) - 8190 - energy_over_time_milli).abs() < 60);
 }
 
 #[test]
 fn blocking_softens_a_jab_but_not_a_heavy() {
     let mut scenario = fists_duel(800);
+    scenario.run(6, NONE, Buttons::BLOCK);
     scenario.run(1, Buttons::ATTACK, Buttons::BLOCK);
     scenario.run(40, NONE, Buttons::BLOCK);
-    assert_eq!(scenario.health_lost(1), 840);
+    assert_eq!(scenario.health_lost(1), 1092);
     let mut scenario = fists_duel(800);
-    scenario.run(1, Buttons::ATTACK | Buttons::RIGHT, Buttons::BLOCK);
+    scenario.run(1, Buttons::ATTACK | Buttons::FORWARD, Buttons::BLOCK);
     scenario.run(60, NONE, Buttons::BLOCK);
     assert_eq!(scenario.health_lost(1), 19_000);
     assert!(
@@ -145,7 +151,7 @@ fn a_fighter_cannot_be_hit_while_charging_a_super() {
 fn every_power_lands_on_a_standing_opponent_with_comparable_damage() {
     for fighter in FighterName::ALL {
         for (energy_milli, power, lowest, highest) in [
-            (FULL_ENERGY_MILLI - 1, fighter.power(), 9000, 22_000),
+            (FULL_ENERGY_MILLI - 5000, fighter.power(), 9000, 22_000),
             (FULL_ENERGY_MILLI, fighter.super_power(), 33_000, 42_000),
         ] {
             let mut scenario = Scenario::new(
@@ -206,17 +212,19 @@ fn shadow_step_lands_behind_the_opponent_or_in_front_at_the_wall() {
         3000,
     );
     scenario.tap(Buttons::POWER, 40);
-    assert!(scenario.fight.fighters[0].x_um > scenario.fight.fighters[1].x_um - 1_500_000);
+    assert!(
+        scenario.fight.fighters[0].spot.x_um > scenario.fight.fighters[1].spot.x_um - 4_500_000
+    );
     assert_eq!(scenario.health_lost(1), 15_000);
-    assert_eq!(scenario.fight.fighters[0].facing, -1);
+    assert_eq!(scenario.fight.fighters[0].facing, -Heading::EAST);
     let mut scenario = Scenario::new(
         (FighterName::Kenji, Weapon::Sword),
         (FighterName::Leo, Weapon::Fists),
-        8000,
+        17_600,
     );
     scenario.tap(Buttons::POWER, 24);
-    assert_eq!(scenario.fight.fighters[0].x_um, 3_100_000);
-    assert_eq!(scenario.fight.fighters[0].facing, 1);
+    assert_eq!(scenario.fight.fighters[0].spot.x_um, 7_900_000);
+    assert_eq!(scenario.fight.fighters[0].facing, Heading::EAST);
 }
 
 #[test]
@@ -228,7 +236,7 @@ fn iron_charge_shrugs_off_a_jab() {
     );
     scenario.run(1, Buttons::POWER, Buttons::ATTACK);
     scenario.run(60, NONE, NONE);
-    assert_eq!(scenario.health_lost(0), 4200);
+    assert_eq!(scenario.health_lost(0), 5460);
     assert!(
         scenario
             .events
@@ -250,7 +258,7 @@ fn walking_out_of_the_poison_cloud_saves_health() {
         2400,
     );
     leaving.tap(Buttons::POWER, 60);
-    leaving.run(200, NONE, Buttons::RIGHT);
+    leaving.run(200, NONE, Buttons::BACK);
     assert!(
         leaving.health_lost(1) + 3000 < staying.health_lost(1),
         "{} against {}",
@@ -284,7 +292,7 @@ fn strikes_that_connect_together_hurt_both_fighters() {
     scenario.run(30, NONE, NONE);
     assert_eq!(
         [scenario.health_lost(0), scenario.health_lost(1)],
-        [7000, 7000]
+        [9100, 9100]
     );
 }
 
@@ -293,27 +301,28 @@ fn time_out_gives_the_round_to_the_healthier_fighter() {
     let mut scenario = fists_duel(3000);
     scenario.fight.fighters[1].health_milli = 90_000;
     scenario.run(3700, NONE, NONE);
-    assert_eq!(scenario.fight.fighters[0].wins, 1);
+    assert_eq!(scenario.fight.wins(0), 1);
     assert!(scenario.events.iter().any(|event| matches!(event, FightEvent::RoundEnded(outcome) if outcome.winner == Some(0) && !outcome.is_knockout)));
 }
 
 #[test]
 fn overlapping_fighters_are_eased_apart() {
-    for x_um in [0, 4_300_000, -4_300_000, 4_200_000] {
+    for spot in [
+        Ground::CENTRE,
+        Ground::new(9_000_000, 0),
+        Ground::new(-6_000_000, 6_000_000),
+        Ground::new(0, -8_900_000),
+    ] {
         let mut scenario = fists_duel(3000);
-        scenario.fight.fighters[0].x_um = x_um;
-        scenario.fight.fighters[1].x_um = x_um;
+        scenario.fight.fighters[0].spot = spot;
+        scenario.fight.fighters[1].spot = spot;
         scenario.run(1, NONE, NONE);
-        let [first, second] = scenario.fight.fighters();
-        assert!((first.x_um - x_um).abs() <= 40_000 && (second.x_um - x_um).abs() <= 40_000);
+        for fighter in scenario.fight.fighters() {
+            assert!(fighter.spot.distance_um(spot) <= 130_000);
+        }
         scenario.run(30, NONE, NONE);
-        let [first, second] = scenario.fight.fighters();
-        assert!(
-            (first.x_um - second.x_um).abs() >= 619_000,
-            "{} and {}",
-            first.x_um,
-            second.x_um
-        );
+        let fighters = scenario.fight.fighters();
+        assert!(fighters[0].spot.distance_um(fighters[1].spot) >= 619_000);
     }
 }
 
@@ -357,6 +366,15 @@ fn chained_gap_um(weapon: Weapon) -> i32 {
     StrikeKind::Attack { step: 0 }.spec(weapon).ideal_gap_um
 }
 
+fn stand_ahead(scenario: &mut Scenario, gap_um: i32) {
+    let [first, second] = &mut scenario.fight.fighters[..] else {
+        unreachable!()
+    };
+    first.facing = Heading::EAST;
+    second.facing = -Heading::EAST;
+    second.spot = first.spot + Ground::new(gap_um, 0);
+}
+
 fn contacts(events: &[FightEvent]) -> Vec<(bool, bool)> {
     events
         .iter()
@@ -395,7 +413,7 @@ fn holding_block_after_the_first_light_hit_guards_the_second_for_every_weapon() 
         assert_eq!(contacts[1], (true, false), "{weapon:?}: {contacts:?}");
         let lost = scenario.health_lost(1);
         assert!(
-            lost < StrikeKind::Attack { step: 0 }.spec(weapon).damage_milli * 3 / 2,
+            lost < StrikeKind::Attack { step: 0 }.spec(weapon).damage_milli * 2,
             "{weapon:?} lost {lost}"
         );
     }
@@ -439,7 +457,7 @@ fn a_well_timed_block_parries_and_opens_the_attacker() {
         }
         assert_eq!(contacts(&scenario.events), [(true, true)], "{weapon:?}");
         assert_eq!(scenario.health_lost(1), 0);
-        scenario.fight.fighters[1].x_um = scenario.fight.fighters[0].x_um + 850_000;
+        stand_ahead(&mut scenario, 850_000);
         scenario.run(1, NONE, Buttons::ATTACK);
         let mut ticks = 0;
         while scenario.health_lost(0) == 0 && ticks < 40 {
@@ -450,7 +468,7 @@ fn a_well_timed_block_parries_and_opens_the_attacker() {
             scenario.run(1, Buttons::BLOCK, NONE);
             ticks += 1;
         }
-        assert_eq!(scenario.health_lost(0), 7000, "{weapon:?}");
+        assert_eq!(scenario.health_lost(0), 11_830, "{weapon:?}");
     }
 }
 
@@ -478,7 +496,7 @@ fn tapping_block_over_and_over_does_not_parry_everything() {
 
 #[test]
 fn recovery_can_be_cancelled_into_block_or_a_step_back_but_the_wind_up_cannot() {
-    for button in [Buttons::BLOCK, Buttons::LEFT] {
+    for button in [Buttons::BLOCK, Buttons::BACK] {
         for weapon in Weapon::ALL {
             let mut scenario = duel(weapon, Weapon::Fists, 3_500_000);
             scenario.run(1, Buttons::ATTACK, NONE);
@@ -504,8 +522,7 @@ fn each_hit_of_a_string_stuns_less_and_ends_in_protection() {
     let mut scenario = fists_duel(800);
     let mut stuns = Vec::new();
     while scenario.fight.fighters[1].protected_centiticks == 0 {
-        let gap_um = 800_000;
-        scenario.fight.fighters[1].x_um = scenario.fight.fighters[0].x_um + gap_um;
+        stand_ahead(&mut scenario, 800_000);
         let hits_before = contacts(&scenario.events).len();
         scenario.run(
             1,
@@ -530,7 +547,7 @@ fn each_hit_of_a_string_stuns_less_and_ends_in_protection() {
 fn the_latest_direction_wins_and_releasing_it_returns_to_the_other() {
     let both = Buttons::LEFT | Buttons::RIGHT;
     let mut scenario = fists_duel(4000);
-    let direction = |scenario: &Scenario| scenario.fight.fighters[0].speed_um_per_s.signum();
+    let direction = |scenario: &Scenario| scenario.fight.fighters[0].velocity.z_um.signum();
     scenario.run(10, Buttons::RIGHT, NONE);
     assert_eq!(direction(&scenario), 1);
     scenario.run(10, both, NONE);
@@ -547,10 +564,11 @@ fn the_latest_direction_wins_and_releasing_it_returns_to_the_other() {
 #[test]
 fn walking_starts_and_stops_within_a_few_ticks() {
     let mut scenario = fists_duel(4000);
-    scenario.run(6, Buttons::RIGHT, NONE);
-    assert!(scenario.fight.fighters[0].speed_um_per_s > 2_300_000 * 9 / 10);
+    scenario.run(6, Buttons::FORWARD, NONE);
+    let full_um_per_s = scenario.fight.fighters[0].velocity.length_um();
+    assert!(full_um_per_s > 2_300_000 * 9 / 10);
     scenario.run(6, NONE, NONE);
-    assert!(scenario.fight.fighters[0].speed_um_per_s < 2_300_000 / 10);
+    assert!(scenario.fight.fighters[0].velocity.length_um() < full_um_per_s / 10);
 }
 
 #[test]
@@ -558,7 +576,7 @@ fn a_press_and_release_inside_one_tick_still_counts() {
     let tap = |buttons: Buttons| {
         let mut scenario = fists_duel(2000);
         scenario.fight.advance(
-            [PlayerInput::tapping(buttons), PlayerInput::NONE],
+            &[PlayerInput::tapping(buttons), PlayerInput::NONE],
             &mut scenario.events,
         );
         scenario.run(1, NONE, NONE);
@@ -578,10 +596,10 @@ fn a_press_and_release_inside_one_tick_still_counts() {
 #[test]
 fn keys_pressed_together_all_count() {
     let mut scenario = fists_duel(2600);
-    scenario.run(1, Buttons::RIGHT | Buttons::JUMP | Buttons::KICK, NONE);
-    scenario.run(3, Buttons::RIGHT | Buttons::JUMP, NONE);
+    scenario.run(1, Buttons::FORWARD | Buttons::JUMP | Buttons::KICK, NONE);
+    scenario.run(3, Buttons::FORWARD | Buttons::JUMP, NONE);
     let fighter = &scenario.fight.fighters[0];
-    assert!(fighter.height_um > 0 && fighter.speed_um_per_s > 2_000_000);
+    assert!(fighter.height_um > 0 && fighter.velocity.x_um > 2_000_000);
     assert_eq!(scenario.strikes_started(), [StrikeKind::FrontKick]);
 
     let mut scenario = fists_duel(2600);
@@ -590,7 +608,7 @@ fn keys_pressed_together_all_count() {
     assert_eq!(scenario.strikes_started(), [StrikeKind::Attack { step: 0 }]);
 
     let mut scenario = fists_duel(2600);
-    scenario.run(1, Buttons::RIGHT | Buttons::ATTACK, NONE);
+    scenario.run(1, Buttons::FORWARD | Buttons::ATTACK, NONE);
     assert_eq!(scenario.strikes_started(), [StrikeKind::HeavyAttack]);
 
     let mut scenario = fists_duel(2600);

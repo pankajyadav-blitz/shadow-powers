@@ -18,9 +18,29 @@ pub struct WeaponStyle {
     pub edge: [f32; 2],
     pub guard_wrist: Option<Vec3>,
     pub guard_direction: Vec3,
+    pub run_carry: RunCarry,
     pub lowest_corner: Vec3,
     pub highest_corner: Vec3,
 }
+
+// Where the right wrist (seen from the neck) and the weapon go while running.
+#[derive(Clone, Copy)]
+pub struct RunCarry {
+    pub wrist: Vec3,
+    pub direction: Vec3,
+}
+
+const fn run_carry(wrist: Vec3, direction: Vec3) -> RunCarry {
+    RunCarry { wrist, direction }
+}
+
+// The blade trails low behind the hip.
+const TRAILING: RunCarry = run_carry(vec3(-0.3, -0.48, -0.02), vec3(-0.3, -0.22, -0.93));
+// Both short blades point back along the forearms.
+const TUCKED_BACK: RunCarry = run_carry(vec3(-0.26, -0.36, 0.1), vec3(-0.12, -0.12, -0.98));
+// A long shaft is held level at its middle.
+const LEVELLED: RunCarry = run_carry(vec3(-0.27, -0.46, 0.04), vec3(0.12, 0.14, 0.98));
+const ON_THE_SHOULDER: RunCarry = run_carry(vec3(-0.17, -0.2, 0.2), vec3(-0.18, 0.5, -0.85));
 
 impl WeaponStyle {
     pub fn is_held(&self) -> bool {
@@ -35,13 +55,14 @@ impl WeaponStyle {
     }
 }
 
-const fn style(carry: Carry, edge: [f32; 2], guard_wrist: Option<Vec3>, guard_direction: Vec3, box_corners: [Vec3; 2]) -> WeaponStyle {
+const fn style(carry: Carry, edge: [f32; 2], guard_wrist: Option<Vec3>, guard_direction: Vec3, run_carry: RunCarry, box_corners: [Vec3; 2]) -> WeaponStyle {
     WeaponStyle {
         carry,
         scale: 1.0,
         edge,
         guard_wrist,
         guard_direction,
+        run_carry,
         lowest_corner: box_corners[0],
         highest_corner: box_corners[1],
     }
@@ -51,60 +72,60 @@ const fn two_handed(second_grip_mm: i32) -> Carry {
     Carry::TwoHanded { second_grip_mm }
 }
 
-static FISTS: WeaponStyle = style(Carry::EmptyHanded, [0.0, 0.0], None, Vec3::Y, [Vec3::ZERO; 2]);
+static FISTS: WeaponStyle = style(Carry::EmptyHanded, [0.0, 0.0], None, Vec3::Y, TUCKED_BACK, [Vec3::ZERO; 2]);
 static SWORD: WeaponStyle = style(
-    two_handed(140), [0.12, 0.84], Some(vec3(-0.07, -0.36, 0.34)), vec3(0.08, 0.72, 0.69),
+    two_handed(140), [0.12, 0.84], Some(vec3(-0.07, -0.36, 0.34)), vec3(0.08, 0.72, 0.69), TRAILING,
     [vec3(-0.04, -0.235, -0.04), vec3(0.066, 0.84, 0.04)],
 );
 static DAGGERS: WeaponStyle = WeaponStyle {
     scale: 1.12,
     ..style(
-        Carry::Pair, [0.07, 0.41], None, vec3(0.05, 0.62, 0.78),
+        Carry::Pair, [0.07, 0.41], None, vec3(0.05, 0.62, 0.78), TUCKED_BACK,
         [vec3(-0.093, -0.103, -0.018), vec3(0.093, 0.417, 0.018)],
     )
 };
 static STAFF: WeaponStyle = style(
-    two_handed(400), [0.35, 1.04], Some(vec3(-0.05, -0.36, 0.36)), vec3(0.12, 0.42, 0.9),
+    two_handed(400), [0.35, 1.04], Some(vec3(-0.05, -0.36, 0.36)), vec3(0.12, 0.42, 0.9), LEVELLED,
     [vec3(-0.023, -0.83, -0.022), vec3(0.023, 1.05, 0.022)],
 );
 static HAMMER: WeaponStyle = style(
-    two_handed(280), [0.5, 0.8], Some(vec3(-0.1, -0.33, 0.3)), vec3(0.02, 0.93, 0.36),
+    two_handed(280), [0.5, 0.8], Some(vec3(-0.1, -0.33, 0.3)), vec3(0.02, 0.93, 0.36), ON_THE_SHOULDER,
     [vec3(-0.18, -0.43, -0.067), vec3(0.18, 0.85, 0.067)],
 );
 static NUNCHAKU: WeaponStyle = style(
-    Carry::Chained, [0.1, 0.17], Some(vec3(-0.16, -0.12, 0.26)), vec3(-0.1, 0.55, 0.83),
+    Carry::Chained, [0.1, 0.17], Some(vec3(-0.16, -0.12, 0.26)), vec3(-0.1, 0.55, 0.83), TUCKED_BACK,
     [vec3(-0.017, -0.166, -0.017), vec3(0.017, 0.176, 0.017)],
 );
 static SPEAR: WeaponStyle = style(
-    two_handed(440), [0.85, 1.36], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.24, 0.96),
+    two_handed(440), [0.85, 1.36], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.24, 0.96), LEVELLED,
     [vec3(-0.098, -0.86, -0.05), vec3(0.098, 1.36, 0.053)],
 );
 static AXES: WeaponStyle = style(
-    Carry::Pair, [0.2, 0.42], None, vec3(0.05, 0.75, 0.66),
+    Carry::Pair, [0.2, 0.42], None, vec3(0.05, 0.75, 0.66), TUCKED_BACK,
     [vec3(-0.155, -0.17, -0.02), vec3(0.103, 0.44, 0.02)],
 );
 static SAI: WeaponStyle = style(
-    Carry::Pair, [0.08, 0.47], None, vec3(0.05, 0.6, 0.8),
+    Carry::Pair, [0.08, 0.47], None, vec3(0.05, 0.6, 0.8), TUCKED_BACK,
     [vec3(-0.08, -0.108, -0.016), vec3(0.08, 0.475, 0.016)],
 );
 static SCYTHE: WeaponStyle = style(
-    two_handed(360), [0.7, 1.12], Some(vec3(-0.08, -0.36, 0.3)), vec3(0.04, 0.88, 0.48),
+    two_handed(360), [0.7, 1.12], Some(vec3(-0.08, -0.36, 0.3)), vec3(0.04, 0.88, 0.48), ON_THE_SHOULDER,
     [vec3(-0.703, -0.82, -0.026), vec3(0.16, 1.101, 0.026)],
 );
 static MACE: WeaponStyle = style(
-    two_handed(320), [0.55, 0.85], Some(vec3(-0.1, -0.33, 0.3)), vec3(0.02, 0.92, 0.39),
+    two_handed(320), [0.55, 0.85], Some(vec3(-0.1, -0.33, 0.3)), vec3(0.02, 0.92, 0.39), ON_THE_SHOULDER,
     [vec3(-0.126, -0.42, -0.121), vec3(0.126, 0.85, 0.121)],
 );
 static TRIDENT: WeaponStyle = style(
-    two_handed(450), [0.85, 1.25], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.24, 0.96),
+    two_handed(450), [0.85, 1.25], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.24, 0.96), LEVELLED,
     [vec3(-0.132, -0.75, -0.03), vec3(0.132, 1.25, 0.03)],
 );
 static SABRES: WeaponStyle = style(
-    Carry::Pair, [0.12, 0.78], None, vec3(0.05, 0.75, 0.66),
+    Carry::Pair, [0.12, 0.78], None, vec3(0.05, 0.75, 0.66), TRAILING,
     [vec3(-0.062, -0.092, -0.035), vec3(0.118, 0.78, 0.035)],
 );
 static GREATSWORD: WeaponStyle = style(
-    two_handed(200), [0.15, 1.15], Some(vec3(-0.2, -0.42, 0.24)), vec3(-0.35, -0.12, 0.93),
+    two_handed(200), [0.15, 1.15], Some(vec3(-0.2, -0.42, 0.24)), vec3(-0.35, -0.12, 0.93), ON_THE_SHOULDER,
     [vec3(-0.185, -0.28, -0.027), vec3(0.185, 1.15, 0.027)],
 );
 

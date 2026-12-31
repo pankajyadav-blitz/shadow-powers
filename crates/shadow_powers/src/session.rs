@@ -1,22 +1,28 @@
 use bevy::prelude::*;
-use fight_core::{Bot, BotLevel, Buttons, FightEvent, FighterChoice, Match, MatchPhase, MatchSetup, PlayerInput};
-use fight_net::{AdvanceOutcome, FightUpdate, FoundHost, HostFinder, JoinFailure, NetEvent, NetGame, NetStage, PlayerProfile, UdpPacketSocket, random_seed};
+use fight_core::{Bot, BotLevel, Buttons, FightEvent, FighterChoice, Match, MatchPhase, MatchSetup, PlayerInput, team_of};
+use fight_net::{AdvanceOutcome, BattleMode, FightUpdate, FoundHost, GameVersion, HostFinder, JoinFailure, NetEvent, NetGame, NetStage, PlayerProfile, UdpPacketSocket, random_seed};
 use std::net::SocketAddr;
 use std::time::Duration;
 
 const LOCAL_TICK: Duration = Duration::from_nanos(16_666_667);
 const TICKS_PER_FRAME_MAXIMUM: u32 = 5;
 
-pub const FIGHT_KEYS: [(KeyCode, Buttons); 9] = [
+pub const FIGHT_KEYS: [(KeyCode, Buttons); 15] = [
+    (KeyCode::KeyW, Buttons::FORWARD),
+    (KeyCode::KeyS, Buttons::BACK),
     (KeyCode::KeyA, Buttons::LEFT),
     (KeyCode::KeyD, Buttons::RIGHT),
-    (KeyCode::KeyW, Buttons::JUMP),
-    (KeyCode::KeyS, Buttons::DUCK),
+    (KeyCode::Space, Buttons::JUMP),
+    (KeyCode::KeyC, Buttons::DUCK),
+    (KeyCode::KeyO, Buttons::DODGE),
     (KeyCode::KeyQ, Buttons::BLOCK),
+    (KeyCode::KeyE, Buttons::POWER),
     (KeyCode::KeyJ, Buttons::ATTACK),
     (KeyCode::KeyK, Buttons::KICK),
-    (KeyCode::KeyE, Buttons::POWER),
     (KeyCode::KeyL, Buttons::THROW),
+    (KeyCode::KeyU, Buttons::TOOL),
+    (KeyCode::KeyI, Buttons::PROTECT),
+    (KeyCode::Tab, Buttons::TARGET),
 ];
 
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
@@ -27,55 +33,86 @@ pub struct Session {
     pub after: Match,
     pub share: f32,
     pub local_player: usize,
+    /// What people call themselves; empty for computer fighters.
+    pub names: Vec<String>,
     pub is_paused: bool,
-    pub winner: Option<usize>,
-    bot: Option<Bot>,
-    #[cfg(feature = "rehearsal")]
-    pub stand_in: Option<Bot>,
+    pub is_on_wifi: bool,
+    pub winning_team: Option<usize>,
+    bots: Vec<Option<Bot>>,
     leftover: Duration,
     pressed: Buttons,
 }
 
 impl Session {
-    fn new(setup: &MatchSetup, local_player: usize, bot: Option<Bot>) -> Self {
+    fn new(setup: &MatchSetup, local_player: usize, names: Vec<String>) -> Self {
         let opening = Match::new(setup);
         Self {
             before: opening.clone(),
             after: opening,
             share: 0.0,
             local_player,
+            names,
             is_paused: false,
-            winner: None,
-            bot,
-            #[cfg(feature = "rehearsal")]
-            stand_in: None,
+            is_on_wifi: false,
+            winning_team: None,
+            bots: setup.choices.iter().map(|_| None).collect(),
             leftover: Duration::ZERO,
             pressed: Buttons::NONE,
         }
+    }
+
+    pub fn is_won(&self) -> bool {
+        self.winning_team == Some(team_of(self.local_player))
+    }
+
+    /// The camera follows a friend who still stands once the own fighter is beaten.
+    pub fn watched_player(&self) -> usize {
+        let fighters = self.after.fighters();
+        if !fighters[self.local_player].is_defeated() {
+            return self.local_player;
+        }
+        fighters
+            .iter()
+            .find(|fighter| team_of(fighter.player) == team_of(self.local_player) && !fighter.is_defeated())
+            .map_or(self.local_player, |friend| friend.player)
+    }
+
+    fn inputs(&mut self, own_input: PlayerInput) -> Vec<PlayerInput> {
+        self.bots
+            .iter_mut()
+            .map(|bot| bot.as_mut().map_or(own_input, |bot| bot.next_input(&self.after)))
+            .collect()
+    }
+
+    fn advance_alone(&mut self, own_input: PlayerInput, moments: &mut Vec<FightEvent>) {
+        let inputs = self.inputs(own_input);
+        self.before = self.after.clone();
+        self.after.advance(&inputs, moments);
+        if let MatchPhase::MatchOver { winner } = self.after.phase() {
+            self.winning_team = Some(winner);
+        }
+    }
+
+    #[cfg(feature = "rehearsal")]
+    pub fn let_computer_play(&mut self, level: Option<BotLevel>, seed: u64) {
+        self.bots[self.local_player] = level.map(|level| Bot::new(self.local_player, level, seed));
     }
 
     /// Fights on without drawing until something worth looking at happens.
     #[cfg(feature = "rehearsal")]
     pub fn skip_until(&mut self, is_wanted: impl Fn(&FightEvent) -> bool) -> Vec<FightEvent> {
         let mut moments = Vec::new();
-        for _ in 0..40_000 {
-            let (Some(stand_in), Some(bot)) = (&mut self.stand_in, &mut self.bot) else { break };
-            let inputs = [stand_in.next_input(&self.after), bot.next_input(&self.after)];
-            self.before = self.after.clone();
+        for _ in 0..60_000 {
             moments.clear();
-            self.after.advance(inputs, &mut moments);
+            self.advance_alone(PlayerInput::NONE, &mut moments);
             if moments.iter().any(&is_wanted) {
                 return moments;
             }
-            if matches!(self.after.phase(), MatchPhase::MatchOver { .. }) {
+            if self.winning_team.is_some() {
                 break;
             }
         }
         Vec::new()
-    }
-
-    pub fn is_against_bot(&self) -> bool {
-        self.bot.is_some()
     }
 }
 
@@ -93,38 +130,44 @@ impl FightRoom {
         self.session.as_ref().is_some_and(|session| session.is_paused)
     }
 
-    pub fn start_against_bot(&mut self, mine: FighterChoice, theirs: FighterChoice, level: BotLevel) {
+    /// The player takes the first place; computers of this level take all the others.
+    pub fn start_against_computers(&mut self, choices: Vec<FighterChoice>, level: BotLevel) {
         let seed = random_seed();
-        let setup = MatchSetup { choices: [mine, theirs], seed };
-        self.session = Some(Session::new(&setup, 0, Some(Bot::new(1, level, seed ^ 0x5bd1))));
+        let mut session = Session::new(&MatchSetup { choices, seed }, 0, Vec::new());
+        for (player, bot) in session.bots.iter_mut().enumerate().skip(1) {
+            *bot = Some(Bot::new(player, level, seed ^ (0x5bd1 * player as u64)));
+        }
+        self.session = Some(session);
         self.moments.clear();
     }
 }
+
+pub type WifiGame = NetGame<UdpPacketSocket>;
 
 #[derive(Default)]
 pub enum WifiNews {
     #[default]
     Nothing,
     MatchStarted {
-        choices: [FighterChoice; 2],
         arena: usize,
     },
     Closed(String),
 }
 
-/// Everything about playing with a friend on the same Wi-Fi.
+/// Everything about playing with friends on the same Wi-Fi.
 #[derive(Resource, Default)]
 pub struct Wifi {
-    pub game: Option<NetGame<UdpPacketSocket>>,
+    pub game: Option<WifiGame>,
     pub finder: Option<HostFinder>,
     pub hosts: Vec<FoundHost>,
     pub news: WifiNews,
+    pub farewell: Option<String>,
     pub is_stalled: bool,
 }
 
 impl Wifi {
-    pub fn host(&mut self, profile: PlayerProfile, arena: usize) -> Result<(), String> {
-        let game = NetGame::host_on_wifi(profile, arena as u8).map_err(|error| format!("Could not open the game on this Wi-Fi: {error}"))?;
+    pub fn host(&mut self, profile: PlayerProfile, arena: usize, mode: BattleMode) -> Result<(), String> {
+        let game = NetGame::host_on_wifi(profile, arena as u8, mode).map_err(|error| format!("Could not open the game on this Wi-Fi: {error}"))?;
         self.game = Some(game);
         Ok(())
     }
@@ -148,10 +191,13 @@ impl Wifi {
         self.finder = None;
         self.hosts.clear();
         self.is_stalled = false;
+        self.farewell = None;
     }
 }
 
 pub fn plugin(app: &mut App) {
+    // The version is worked out from a few played fights, once; doing it now keeps the lobby from stopping for a moment.
+    std::thread::spawn(GameVersion::current);
     app.init_resource::<FightRoom>()
         .init_resource::<Wifi>()
         .add_systems(Update, (keep_wifi_alive, advance_fight).chain().in_set(SessionSystems));
@@ -159,9 +205,9 @@ pub fn plugin(app: &mut App) {
 
 fn why_joining_failed(failure: JoinFailure) -> String {
     match failure {
-        JoinFailure::HostNotFound => "That game did not answer. Check that both computers are on the same Wi-Fi and that the firewall allows the game.".into(),
-        JoinFailure::HostIsFull => "That game already has two players.".into(),
-        JoinFailure::OtherVersion { .. } => "Your friend has another version of the game. Download the same one on both computers.".into(),
+        JoinFailure::HostNotFound => "That game did not answer. Check that every computer is on the same Wi-Fi and that the firewall allows the game.".into(),
+        JoinFailure::HostIsFull => "That game has no free place.".into(),
+        JoinFailure::OtherVersion { .. } => "Your friend has another version of the game. Install the newest one on every computer.".into(),
     }
 }
 
@@ -174,32 +220,39 @@ fn keep_wifi_alive(time: Res<Time<Real>>, mut wifi: ResMut<Wifi>, mut room: ResM
     let Some(game) = &mut wifi.game else { return };
     let mut news = WifiNews::Nothing;
     let mut is_stalled = None;
+    let mut farewell = None;
     for event in game.poll(now) {
         match event {
-            NetEvent::MatchStarted { setup, arena, local_player } => {
-                room.session = Some(Session::new(&setup, local_player, None));
-                news = WifiNews::MatchStarted {
-                    choices: setup.choices,
-                    arena: usize::from(arena),
-                };
+            NetEvent::MatchStarted {
+                setup,
+                arena,
+                local_player,
+                names,
+            } => {
+                let mut session = Session::new(&setup, local_player, names);
+                session.is_on_wifi = true;
+                room.session = Some(session);
+                news = WifiNews::MatchStarted { arena: usize::from(arena) };
             }
             NetEvent::MatchFinished { winner } => {
                 if let Some(session) = &mut room.session {
-                    session.winner = Some(winner);
+                    session.winning_team = Some(winner);
                 }
             }
             NetEvent::ConnectionStalled => is_stalled = Some(true),
             NetEvent::ConnectionResumed => is_stalled = Some(false),
-            NetEvent::PlayerLeft => news = WifiNews::Closed("Your friend left the game.".into()),
-            NetEvent::PlayerLost => news = WifiNews::Closed("The connection to your friend was lost.".into()),
+            NetEvent::PlayerLeft { name, .. } => farewell = Some(name),
+            NetEvent::HostLeft => news = WifiNews::Closed("The friend who opened the game has left.".into()),
+            NetEvent::HostLost => news = WifiNews::Closed("The connection to the friend who opened the game was lost.".into()),
             NetEvent::JoinFailed(failure) => news = WifiNews::Closed(why_joining_failed(failure)),
             NetEvent::Desynchronized { tick } => {
                 error!("the two computers disagree about the fight at tick {tick}");
-                news = WifiNews::Closed("The two games no longer matched, so the fight was stopped.".into());
+                news = WifiNews::Closed("The games no longer matched, so the fight was stopped.".into());
             }
             NetEvent::PlayerJoined { .. } | NetEvent::LobbyChanged => {}
         }
     }
+    wifi.farewell = farewell.or(wifi.farewell.take());
     wifi.is_stalled = is_stalled.unwrap_or(wifi.is_stalled);
     if !matches!(news, WifiNews::Nothing) {
         if matches!(news, WifiNews::Closed(_)) {
@@ -233,7 +286,7 @@ fn advance_fight(time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mut wif
         return;
     }
     let net_game = wifi.game.as_mut().filter(|game| game.stage() == NetStage::Playing);
-    if session.bot.is_none() && net_game.is_none() {
+    if session.is_on_wifi && net_game.is_none() {
         return;
     }
     let tick_length = net_game.as_ref().map_or(LOCAL_TICK, |game| game.tick_length());
@@ -244,15 +297,8 @@ fn advance_fight(time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mut wif
         session.leftover -= tick_length;
         let mut input = PlayerInput::holding(held);
         input.pressed_since_last_tick = session.pressed;
-        if let Some(bot) = &mut session.bot {
-            let rival = bot.next_input(&session.after);
-            #[cfg(feature = "rehearsal")]
-            let input = session.stand_in.as_mut().map_or(input, |stand_in| stand_in.next_input(&session.after));
-            session.before = session.after.clone();
-            session.after.advance([input, rival], moments);
-            if let MatchPhase::MatchOver { winner } = session.after.phase() {
-                session.winner = Some(winner);
-            }
+        if !session.is_on_wifi {
+            session.advance_alone(input, moments);
         } else if let Some(game) = &mut net_game {
             if game.advance(time.elapsed(), input) != AdvanceOutcome::Advanced {
                 continue;

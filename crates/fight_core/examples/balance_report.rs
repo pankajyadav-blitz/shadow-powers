@@ -1,7 +1,7 @@
 use fight_core::random::SeededRandom;
 use fight_core::{Bot, BotLevel, FighterChoice, FighterName, Match, MatchSetup, Weapon};
 
-const DEFAULT_MATCHES_PER_LEVEL: u32 = 30_000;
+const DEFAULT_MATCHES_PER_LEVEL: u32 = 12_000;
 
 #[derive(Clone, Copy, Default)]
 struct Record {
@@ -29,7 +29,7 @@ fn play(setup: MatchSetup, level: BotLevel) -> (usize, u32) {
             return (winner, fight.round());
         }
         fight.advance(
-            [bots[0].next_input(&fight), bots[1].next_input(&fight)],
+            &[bots[0].next_input(&fight), bots[1].next_input(&fight)],
             &mut events,
         );
         events.clear();
@@ -55,9 +55,11 @@ fn main() {
                     random.between(0, 13) as usize,
                 )
             });
-            let choices = picks.map(|(fighter, weapon)| {
-                FighterChoice::new(FighterName::ALL[fighter], Weapon::ALL[weapon])
-            });
+            let choices = picks
+                .map(|(fighter, weapon)| {
+                    FighterChoice::new(FighterName::ALL[fighter], Weapon::ALL[weapon])
+                })
+                .to_vec();
             let (winner, rounds_played) = play(
                 MatchSetup {
                     choices,

@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use fight_core::{FighterName, PowerKind, Weapon};
+use fight_core::{FighterName, PowerKind, ProtectionKind, ToolKind, Weapon};
 
 pub struct FighterDescription {
     pub name: &'static str,
@@ -98,12 +98,69 @@ pub fn power_label(power: PowerKind) -> &'static str {
     }
 }
 
-/// Two players may pick the same fighter, so the second one gets a paler glow.
-pub fn slot_colors(fighters: [FighterName; 2]) -> [LinearRgba; 2] {
-    let [first, second] = fighters.map(|fighter| describe_fighter(fighter).color);
-    if fighters[0] != fighters[1] {
-        return [first, second];
+/// Several players may pick the same fighter, so every later one gets a paler glow.
+pub fn slot_colors(fighters: &[FighterName]) -> Vec<LinearRgba> {
+    fighters
+        .iter()
+        .enumerate()
+        .map(|(slot, fighter)| {
+            let color = describe_fighter(*fighter).color;
+            let earlier = fighters[..slot].iter().filter(|other| *other == fighter).count();
+            let keep = [1.0, 0.35, 0.7, 0.15][earlier];
+            let pale = (1.0 - keep) * 0.77;
+            LinearRgba::rgb(color.red * keep + pale, color.green * keep + pale, color.blue * keep + pale)
+        })
+        .collect()
+}
+
+pub fn tool_label(tool: ToolKind) -> &'static str {
+    match tool {
+        ToolKind::FlameDagger => "Flame dagger",
+        ToolKind::LightningKunai => "Kunai",
+        ToolKind::IceShard => "Ice shards",
+        ToolKind::SlingStone => "Sling stone",
+        ToolKind::WindChakram => "Chakram",
+        ToolKind::NinjaStar => "Ninja stars",
+        ToolKind::PoisonDart => "Darts",
+        ToolKind::IronBall => "Iron ball",
+        ToolKind::SunDisc => "Sun disc",
+        ToolKind::LotusArrow => "Arrows",
+        ToolKind::Harpoon => "Harpoon",
+        ToolKind::ShadowBlade => "Shadow blade",
     }
-    let paler = LinearRgba::rgb(second.red * 0.35 + 0.5, second.green * 0.35 + 0.5, second.blue * 0.35 + 0.5);
-    [first, paler]
+}
+
+pub fn protection_label(protection: ProtectionKind) -> &'static str {
+    match protection {
+        ProtectionKind::FlameShield => "Flame shield",
+        ProtectionKind::StormBlink => "Storm blink",
+        ProtectionKind::IceArmour => "Ice armour",
+        ProtectionKind::StoneSkin => "Stone skin",
+        ProtectionKind::WindWall => "Wind wall",
+        ProtectionKind::SmokeBomb => "Smoke bomb",
+        ProtectionKind::VenomSkin => "Venom skin",
+        ProtectionKind::IronSkin => "Iron skin",
+        ProtectionKind::SunMirror => "Sun mirror",
+        ProtectionKind::LotusBlessing => "Blessing",
+        ProtectionKind::TideBubble => "Tide bubble",
+        ProtectionKind::VoidCloak => "Void cloak",
+    }
+}
+
+/// What the protection does, for the choice of a fighter.
+pub fn protection_words(protection: ProtectionKind) -> &'static str {
+    match protection {
+        ProtectionKind::FlameShield => "burns whoever hits you",
+        ProtectionKind::StormBlink => "jump away as lightning",
+        ProtectionKind::IceArmour => "freezes whoever hits you",
+        ProtectionKind::StoneSkin => "nothing knocks you back",
+        ProtectionKind::WindWall => "throws stars and powers back",
+        ProtectionKind::SmokeBomb => "nobody can see or hit you",
+        ProtectionKind::VenomSkin => "poisons whoever hits you",
+        ProtectionKind::IronSkin => "nothing knocks you back",
+        ProtectionKind::SunMirror => "sends hits and powers back",
+        ProtectionKind::LotusBlessing => "heals you and your friend",
+        ProtectionKind::TideBubble => "heals and washes off poison and fire",
+        ProtectionKind::VoidCloak => "powers turn into your energy",
+    }
 }

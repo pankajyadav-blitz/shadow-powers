@@ -1,7 +1,11 @@
 use crate::fight::{MatchDecider, RoundOutcome};
+use crate::ground::Ground;
 use crate::hits::HitSource;
 use crate::powers::PowerKind;
+use crate::protection::ProtectionKind;
 use crate::strikes::StrikeKind;
+use crate::tools::ToolKind;
+use crate::zones::HitZone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FightEvent {
@@ -36,19 +40,21 @@ pub enum FightEvent {
     PowerImpact {
         player: usize,
         power: PowerKind,
-        x_um: i32,
+        spot: Ground,
         height_um: i32,
     },
     ShadowStepped {
         player: usize,
-        from_x_um: i32,
-        to_x_um: i32,
+        from: Ground,
+        to: Ground,
     },
     Hit {
         attacker: usize,
+        victim: usize,
         source: HitSource,
+        zone: HitZone,
         damage_milli: i32,
-        x_um: i32,
+        spot: Ground,
         height_um: i32,
         is_blocked: bool,
         is_parried: bool,
@@ -73,8 +79,40 @@ pub enum FightEvent {
     },
     Grabbed {
         player: usize,
+        caught: usize,
     },
     ThrowEscaped {
+        player: usize,
+    },
+    ToolThrown {
+        player: usize,
+        tool: ToolKind,
+    },
+    Protected {
+        player: usize,
+        protection: ProtectionKind,
+    },
+    Reflected {
+        player: usize,
+        spot: Ground,
+        height_um: i32,
+    },
+    Absorbed {
+        player: usize,
+        spot: Ground,
+        height_um: i32,
+    },
+    PaidBack {
+        player: usize,
+        attacker: usize,
+    },
+    Dodged {
+        player: usize,
+    },
+    DodgedPerfectly {
+        player: usize,
+    },
+    Defeated {
         player: usize,
     },
 }

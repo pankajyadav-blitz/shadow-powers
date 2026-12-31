@@ -1,4 +1,5 @@
-use crate::packet::{Message, Received, decode, encode};
+use crate::lobby::Lobby;
+use crate::packet::{Announcement, Message, Received, decode, encode};
 use crate::socket::{PacketSocket, UdpPacketSocket};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -19,6 +20,8 @@ pub struct FoundHost {
     pub address: SocketAddr,
     pub is_open: bool,
     pub is_same_version: bool,
+    pub people: u8,
+    pub seats: u8,
     host_key: u64,
     last_heard: Duration,
 }
@@ -47,21 +50,17 @@ impl HostFinder {
             };
             match decode(&bytes) {
                 Received::Packet {
-                    message:
-                        Message::Announcement {
-                            host_key,
-                            host_name,
-                            game_port,
-                            is_open,
-                        },
+                    message: Message::Announcement(announcement),
                     ..
                 } => {
                     self.remember(FoundHost {
-                        name: host_name,
-                        address: SocketAddr::new(from.ip(), game_port),
-                        is_open,
+                        name: announcement.host_name,
+                        address: SocketAddr::new(from.ip(), announcement.game_port),
+                        is_open: announcement.is_open,
                         is_same_version: true,
-                        host_key,
+                        people: announcement.people,
+                        seats: announcement.seats,
+                        host_key: announcement.host_key,
                         last_heard: now,
                     });
                 }
@@ -73,6 +72,8 @@ impl HostFinder {
                         address: SocketAddr::new(from.ip(), GAME_PORT),
                         is_open: false,
                         is_same_version: false,
+                        people: 0,
+                        seats: 0,
                         host_key: 0,
                         last_heard: now,
                     });
@@ -102,10 +103,8 @@ impl HostFinder {
 pub(crate) struct HostAnnouncer {
     socket: UdpPacketSocket,
     targets: Vec<SocketAddr>,
-    host_key: u64,
-    host_name: String,
-    game_port: u16,
-    last_announced: Option<(Duration, bool)>,
+    announcement: Announcement,
+    last_announced: Option<Duration>,
 }
 
 impl HostAnnouncer {
@@ -124,33 +123,39 @@ impl HostAnnouncer {
         Ok(Self {
             socket,
             targets,
-            host_key,
-            host_name,
-            game_port,
+            announcement: Announcement {
+                host_key,
+                host_name,
+                game_port,
+                is_open: true,
+                people: 1,
+                seats: 0,
+            },
             last_announced: None,
         })
     }
 
     pub fn game_port(&self) -> u16 {
-        self.game_port
+        self.announcement.game_port
     }
 
-    pub fn announce(&mut self, now: Duration, is_open: bool) {
-        if self.last_announced.is_some_and(|(at, was_open)| {
-            was_open == is_open && now.saturating_sub(at) < ANNOUNCE_INTERVAL
-        }) {
+    pub fn announce(&mut self, now: Duration, lobby: &Lobby) {
+        let announcement = Announcement {
+            is_open: lobby.has_free_seat(),
+            people: lobby.people().count() as u8,
+            seats: lobby.mode.seat_count() as u8,
+            ..self.announcement.clone()
+        };
+        if announcement == self.announcement
+            && self
+                .last_announced
+                .is_some_and(|at| now.saturating_sub(at) < ANNOUNCE_INTERVAL)
+        {
             return;
         }
-        self.last_announced = Some((now, is_open));
-        let bytes = encode(
-            0,
-            &Message::Announcement {
-                host_key: self.host_key,
-                host_name: self.host_name.clone(),
-                game_port: self.game_port,
-                is_open,
-            },
-        );
+        self.last_announced = Some(now);
+        self.announcement = announcement.clone();
+        let bytes = encode(0, &Message::Announcement(announcement));
         for target in &self.targets {
             self.socket.send(*target, &bytes);
         }

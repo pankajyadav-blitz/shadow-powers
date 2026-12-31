@@ -1,0 +1,227 @@
+use crate::roster::FighterName;
+use crate::units::{centiticks_from_ms, um_from_mm};
+
+pub const PROTECTION_COST_MILLI: i32 = 25_000;
+pub const PROTECTING_CENTITICKS: i32 = centiticks_from_ms(320);
+pub const PROTECTION_STARTS_CENTITICKS: i32 = centiticks_from_ms(60);
+pub const TEAM_PROTECTION_REACH_UM: i32 = um_from_mm(4500);
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum ProtectionKind {
+    FlameShield,
+    StormBlink,
+    IceArmour,
+    StoneSkin,
+    WindWall,
+    SmokeBomb,
+    VenomSkin,
+    IronSkin,
+    SunMirror,
+    LotusBlessing,
+    TideBubble,
+    VoidCloak,
+}
+
+/// What a close attacker gets back for hitting a protected fighter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Payback {
+    pub damage_percent: i32,
+    pub burn_ms: i32,
+    pub freeze_ms: i32,
+    pub poison_ms: i32,
+    pub stagger_ms: i32,
+    pub push_mm_per_s: i32,
+}
+
+pub struct ProtectionSpec {
+    pub lasts_ms: i32,
+    pub body_damage_percent: i32,
+    pub power_damage_percent: i32,
+    pub reflects: bool,
+    pub keeps_footing: bool,
+    pub hides: bool,
+    pub blinks: bool,
+    pub covers_team: bool,
+    pub cleanses: bool,
+    pub heal_percent: i32,
+    pub energy_from_powers_percent: i32,
+    pub payback: Payback,
+}
+
+impl Payback {
+    pub const NOTHING: Self = NO_PAYBACK;
+}
+
+const NO_PAYBACK: Payback = Payback {
+    damage_percent: 0,
+    burn_ms: 0,
+    freeze_ms: 0,
+    poison_ms: 0,
+    stagger_ms: 0,
+    push_mm_per_s: 0,
+};
+
+const SHIELD: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2400,
+    body_damage_percent: 45,
+    power_damage_percent: 30,
+    reflects: false,
+    keeps_footing: false,
+    hides: false,
+    blinks: false,
+    covers_team: false,
+    cleanses: false,
+    heal_percent: 0,
+    energy_from_powers_percent: 0,
+    payback: NO_PAYBACK,
+};
+
+static FLAME_SHIELD: ProtectionSpec = ProtectionSpec {
+    payback: Payback {
+        burn_ms: 1600,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static STORM_BLINK: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 1100,
+    body_damage_percent: 0,
+    power_damage_percent: 0,
+    blinks: true,
+    payback: Payback {
+        stagger_ms: 550,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static ICE_ARMOUR: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2200,
+    payback: Payback {
+        freeze_ms: 480,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static STONE_SKIN: ProtectionSpec = ProtectionSpec {
+    body_damage_percent: 60,
+    lasts_ms: 2300,
+    keeps_footing: true,
+    ..SHIELD
+};
+static WIND_WALL: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2700,
+    body_damage_percent: 42,
+    power_damage_percent: 45,
+    reflects: true,
+    payback: Payback {
+        stagger_ms: 420,
+        push_mm_per_s: 3800,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static SMOKE_BOMB: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 1000,
+    body_damage_percent: 0,
+    power_damage_percent: 0,
+    hides: true,
+    ..SHIELD
+};
+static VENOM_SKIN: ProtectionSpec = ProtectionSpec {
+    payback: Payback {
+        poison_ms: 1500,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static IRON_SKIN: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2200,
+    body_damage_percent: 55,
+    power_damage_percent: 35,
+    keeps_footing: true,
+    ..SHIELD
+};
+static SUN_MIRROR: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2100,
+    body_damage_percent: 42,
+    power_damage_percent: 25,
+    reflects: true,
+    payback: Payback {
+        damage_percent: 45,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static LOTUS_BLESSING: ProtectionSpec = ProtectionSpec {
+    body_damage_percent: 60,
+    power_damage_percent: 45,
+    covers_team: true,
+    heal_percent: 9,
+    ..SHIELD
+};
+static TIDE_BUBBLE: ProtectionSpec = ProtectionSpec {
+    body_damage_percent: 55,
+    cleanses: true,
+    heal_percent: 6,
+    ..SHIELD
+};
+static VOID_CLOAK: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 1800,
+    body_damage_percent: 65,
+    power_damage_percent: 0,
+    energy_from_powers_percent: 150,
+    ..SHIELD
+};
+
+impl ProtectionKind {
+    pub fn spec(self) -> &'static ProtectionSpec {
+        match self {
+            Self::FlameShield => &FLAME_SHIELD,
+            Self::StormBlink => &STORM_BLINK,
+            Self::IceArmour => &ICE_ARMOUR,
+            Self::StoneSkin => &STONE_SKIN,
+            Self::WindWall => &WIND_WALL,
+            Self::SmokeBomb => &SMOKE_BOMB,
+            Self::VenomSkin => &VENOM_SKIN,
+            Self::IronSkin => &IRON_SKIN,
+            Self::SunMirror => &SUN_MIRROR,
+            Self::LotusBlessing => &LOTUS_BLESSING,
+            Self::TideBubble => &TIDE_BUBBLE,
+            Self::VoidCloak => &VOID_CLOAK,
+        }
+    }
+}
+
+impl FighterName {
+    pub fn protection(self) -> ProtectionKind {
+        match self {
+            Self::Leo => ProtectionKind::FlameShield,
+            Self::Kai => ProtectionKind::StormBlink,
+            Self::Axel => ProtectionKind::IceArmour,
+            Self::Jonah => ProtectionKind::StoneSkin,
+            Self::Mira => ProtectionKind::WindWall,
+            Self::Kenji => ProtectionKind::SmokeBomb,
+            Self::Tara => ProtectionKind::VenomSkin,
+            Self::Brutus => ProtectionKind::IronSkin,
+            Self::Veer => ProtectionKind::SunMirror,
+            Self::Ishani => ProtectionKind::LotusBlessing,
+            Self::Morgan => ProtectionKind::TideBubble,
+            Self::Kaal => ProtectionKind::VoidCloak,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct Protection {
+    pub kind: ProtectionKind,
+    pub left_centiticks: i32,
+}
+
+impl Protection {
+    pub(crate) fn begin(kind: ProtectionKind) -> Self {
+        Self {
+            kind,
+            left_centiticks: centiticks_from_ms(kind.spec().lasts_ms),
+        }
+    }
+}

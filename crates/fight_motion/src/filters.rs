@@ -1,3 +1,4 @@
+use std::f32::consts::{PI, TAU};
 use std::ops::{Add, Mul, Sub};
 
 use glam::{Quat, Vec3};
@@ -11,6 +12,32 @@ pub fn approach_share(rate: f32, seconds: f32) -> f32 {
 pub fn smooth(progress: f32) -> f32 {
     let progress = progress.clamp(0.0, 1.0);
     progress * progress * (3.0 - 2.0 * progress)
+}
+
+// Seconds and what is wanted then.
+pub type Key<const COUNT: usize> = (f32, [f32; COUNT]);
+
+// A smooth curve through the keys that keeps its speed at the last one, so a throw arrives with force.
+pub fn curve_through<const COUNT: usize>(keys: &[Key<COUNT>], at: f32) -> [f32; COUNT] {
+    let next = keys.partition_point(|(seconds, _)| *seconds <= at).clamp(1, keys.len() - 1);
+    let ((from_seconds, from), (to_seconds, to)) = (keys[next - 1], keys[next]);
+    let (before, after) = (next.checked_sub(2).map(|index| keys[index]), keys.get(next + 1));
+    let length = to_seconds - from_seconds;
+    let progress = ((at - from_seconds) / length).clamp(0.0, 1.0);
+    let (squared, cubed) = (progress.powi(2), progress.powi(3));
+    std::array::from_fn(|column| {
+        let start_slope = before.map_or(0.0, |(seconds, values)| (to[column] - values[column]) / (to_seconds - seconds));
+        let end_slope = after.map_or((to[column] - from[column]) / length * 1.5, |(seconds, values)| (values[column] - from[column]) / (seconds - from_seconds));
+        (2.0 * cubed - 3.0 * squared + 1.0) * from[column]
+            + (cubed - 2.0 * squared + progress) * length * start_slope
+            + (3.0 * squared - 2.0 * cubed) * to[column]
+            + (cubed - squared) * length * end_slope
+    })
+}
+
+// The turn from one heading to another the short way around.
+pub fn shortest_angle(from: f32, to: f32) -> f32 {
+    (to - from + PI).rem_euclid(TAU) - PI
 }
 
 // Critically damped pursuit of a target that moves in a straight line during the frame: same path at any frame rate.
@@ -115,6 +142,14 @@ impl SoftPose {
         }
     }
 
+    pub fn turn(&mut self, turn: Quat) {
+        for pursuit in self.joints.iter_mut().flatten() {
+            pursuit.position = turn * pursuit.position;
+            pursuit.target_before = turn * pursuit.target_before;
+            pursuit.velocity = turn * pursuit.velocity;
+        }
+    }
+
     pub fn shift(&mut self, offset: Vec3) {
         for pursuit in self.joints.iter_mut().flatten() {
             pursuit.shift(offset);
@@ -181,6 +216,13 @@ impl TakeoverSmoother {
         }
     }
 
+    pub fn turn(&mut self, turn: Quat) {
+        if let Some(last) = &mut self.last {
+            last.turn(turn);
+            self.before_last.turn(turn);
+        }
+    }
+
     pub fn observe(&mut self, pose: &Pose, seconds: f32) {
         self.before_last = self.last.unwrap_or(*pose);
         self.last = Some(*pose);
@@ -225,4 +267,12 @@ impl TakeoverSmoother {
         self.last_move = raw_move;
         self.last_seconds = seconds.max(1e-3);
     }
+}
+
+// Springs are worked out in steps this short, whatever the frame rate.
+pub const SPRING_STEP_SECONDS: f32 = 1.0 / 240.0;
+
+pub fn spring_steps(seconds: f32) -> (usize, f32) {
+    let steps = (seconds / SPRING_STEP_SECONDS).ceil().max(1.0);
+    (steps as usize, seconds / steps)
 }

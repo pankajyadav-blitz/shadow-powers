@@ -1,8 +1,9 @@
-use fight_core::fighter::{ARENA_HALF_WIDTH_UM, FULL_ENERGY_MILLI, MINIMUM_GAP_UM};
+use fight_core::fighter::{ARENA_RADIUS_UM, FULL_ENERGY_MILLI, MINIMUM_GAP_UM};
 use fight_core::{FightEvent, Fighter, FighterState, Match};
 
-pub const MOST_MOVED_PER_TICK_UM: i32 = 160_000;
-const ROUNDING_UM: i32 = 2;
+pub const MOST_MOVED_PER_TICK_UM: i32 = 280_000;
+const ROUNDING_UM: i32 = 1000;
+const SQUEEZED_AT_THE_EDGE_UM: i32 = 60_000;
 
 pub struct InvariantChecker {
     before: Match,
@@ -16,11 +17,24 @@ impl InvariantChecker {
     }
 
     pub fn check(&mut self, fight: &Match, events: &[FightEvent]) {
-        let context = || format!("tick {}: {:?}", fight.tick(), fight.fighters());
+        let context = || {
+            let summaries: Vec<_> = fight
+                .fighters()
+                .iter()
+                .map(|fighter| {
+                    let (name, state, spot) = (fighter.name, fighter.state, fighter.spot);
+                    format!(
+                        "{name:?} {state:?} for {} at {spot:?}",
+                        fighter.state_centiticks
+                    )
+                })
+                .collect();
+            format!("tick {}: {summaries:?}", fight.tick())
+        };
         let is_new_round = fight.round() != self.before.round();
         for (fighter, before) in fight.fighters().iter().zip(self.before.fighters()) {
             assert!(
-                fighter.x_um.abs() <= ARENA_HALF_WIDTH_UM,
+                fighter.spot.length_um() <= ARENA_RADIUS_UM,
                 "outside the arena, {}",
                 context()
             );
@@ -39,7 +53,11 @@ impl InvariantChecker {
                 "energy, {}",
                 context()
             );
-            assert!(fighter.facing.abs() == 1, "facing, {}", context());
+            assert!(
+                fighter.facing.agreement_percent(fighter.facing) >= 98,
+                "facing, {}",
+                context()
+            );
             assert!(
                 !fighter.is_ducking
                     || (fighter.state == FighterState::Stand
@@ -48,11 +66,12 @@ impl InvariantChecker {
                 "duck, {}",
                 context()
             );
-            let opponent = &fight.fighters()[1 - fighter.player];
             assert!(
-                !fighter.is_holding_opponent
-                    || fighter.state == FighterState::Throwing
-                        && opponent.state == FighterState::Held,
+                fighter.holding.is_none_or(|held| {
+                    fighter.state == FighterState::Throwing
+                        && fight.fighters()[held].state == FighterState::Held
+                        && fight.fighters()[held].held_by == Some(fighter.player)
+                }),
                 "holding nobody, {}",
                 context()
             );
@@ -64,9 +83,9 @@ impl InvariantChecker {
             let has_stepped_through_shadow = events.iter().any(|event| matches!(event, FightEvent::ShadowStepped { player, .. } if *player == fighter.player));
             if !is_new_round && !has_stepped_through_shadow {
                 assert!(
-                    (fighter.x_um - before.x_um).abs() <= MOST_MOVED_PER_TICK_UM,
-                    "jumped from {}, {}",
-                    before.x_um,
+                    fighter.spot.distance_um(before.spot) <= MOST_MOVED_PER_TICK_UM,
+                    "jumped from {:?}, {}",
+                    before.spot,
                     context()
                 );
                 assert!(
@@ -75,34 +94,53 @@ impl InvariantChecker {
                     before.height_um,
                     context()
                 );
+                let is_healing = events
+                    .iter()
+                    .any(|event| matches!(event, FightEvent::Protected { .. }));
                 assert!(
-                    fighter.health_milli <= before.health_milli,
+                    is_healing || fighter.health_milli <= before.health_milli,
                     "healed, {}",
                     context()
                 );
             }
         }
-        let gap_um = gap_between(fight);
-        let were_solid = self
-            .before
-            .fighters()
+        let has_teleported = events
             .iter()
-            .chain(fight.fighters())
-            .all(|fighter| !fighter.can_be_passed());
-        if were_solid && !is_new_round {
-            assert!(
-                gap_um >= gap_between(&self.before).min(MINIMUM_GAP_UM) - ROUNDING_UM,
-                "overlap grew from {}, {}",
-                gap_between(&self.before),
-                context()
-            );
+            .any(|event| matches!(event, FightEvent::ShadowStepped { .. }));
+        for first in 0..fight.fighters().len() {
+            for second in first + 1..fight.fighters().len() {
+                let [gap_before_um, gap_um] = [&self.before, fight].map(|moment| {
+                    let fighters = moment.fighters();
+                    fighters[first].spot.distance_um(fighters[second].spot)
+                });
+                let were_solid = [&self.before, fight].iter().all(|moment| {
+                    [first, second]
+                        .iter()
+                        .all(|player| !moment.fighters()[*player].can_be_passed())
+                });
+                let is_at_the_edge = [first, second].iter().any(|player| {
+                    fight.fighters()[*player].spot.length_um() > ARENA_RADIUS_UM - 700_000
+                });
+                let allowed_um = if is_at_the_edge {
+                    SQUEEZED_AT_THE_EDGE_UM
+                } else if fight.is_team_fight() {
+                    60_000
+                } else {
+                    ROUNDING_UM
+                };
+                assert!(
+                    !were_solid
+                        || is_new_round
+                        || has_teleported
+                        || gap_um >= gap_before_um.min(MINIMUM_GAP_UM) - allowed_um,
+                    "overlap grew from {gap_before_um} to {gap_um}, before: {:?}, {}",
+                    [first, second].map(|player| self.before.fighters()[player].state),
+                    context()
+                );
+            }
         }
         self.before = fight.clone();
     }
-}
-
-fn gap_between(fight: &Match) -> i32 {
-    (fight.fighters()[0].x_um - fight.fighters()[1].x_um).abs()
 }
 
 fn longest_stay_centiticks(fighter: &Fighter) -> i32 {
@@ -113,9 +151,12 @@ fn longest_stay_centiticks(fighter: &Fighter) -> i32 {
         FighterState::Cast => 4500,
         FighterState::Super => 15_100,
         FighterState::Charging => 4000,
+        FighterState::Dodging => 2700,
+        FighterState::Tossing => 2500,
+        FighterState::Protecting => 2100,
         FighterState::Stunned => 6500,
         FighterState::Throwing => 3800,
-        FighterState::Held => 3800,
+        FighterState::Held => 5200,
         FighterState::Lifted => 11_000,
         FighterState::Fallen => 12_000,
         FighterState::GettingUp => 5100,

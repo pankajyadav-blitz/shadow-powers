@@ -1,28 +1,32 @@
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-use fight_core::{FighterName, FighterState, StrikeKind, Weapon};
+use fight_core::{FighterName, FighterState, HitZone, StrikeKind, Weapon};
 use glam::{Quat, Vec3, vec3};
 
 use crate::body::{FighterBody, PoseOptions, Region};
-use crate::choreography::{Airborne, Moment, PLANTED_SHARE, Stride, compose_pose, join_hands};
+use crate::choreography::{Airborne, Moment, compose_pose, join_hands};
 use crate::cloth::{ClothMotion, ClothStrip, strips_worn_by};
 use crate::error::MotionError;
-use crate::filters::{Pursuit, SoftPose, TakeoverSmoother, approach_share, smooth};
-use crate::footwork::{Footwork, Ground};
+use crate::evasion::{Evasion, trunk_turn};
+use crate::filters::{Pursuit, SoftPose, TakeoverSmoother, shortest_angle, smooth, spring_steps};
+use crate::flinch::Flinch;
+use crate::footwork::{Footing, Footwork};
+use crate::gait::{Gait, Movement};
+use crate::gestures::tossing_side;
 use crate::held_weapon::{HeldWeapon, TrailSample, WeaponMoment, WeaponTransform};
 use crate::joints::{JOINT_COUNT, Joint, Pose, Side};
-use crate::limb_reach::lower_body;
 use crate::moves::{Clip, MoveLibrary, StrikingLimb};
 use crate::ragdoll::{Ragdoll, push_from_hit};
 use crate::settling::{MotionLimits, Settling};
 use crate::skeleton::Skeleton;
 use crate::strike_motion::{FIST_RADIUS, FOOT_THICKNESS, StrikeMoment, is_mirrored_for, shown_clip_seconds};
 use crate::personality::{JumpStyle, Personality, ThrowStyle, emote_pose};
-use crate::throwing::{CATCH_SECONDS, CAUGHT_SECONDS, FOLLOW_THROUGH_STARTS, HOLD_SECONDS, HeldMoment, ThrowMoment, ThrowStage, VictimPlace};
+use crate::throwing::{CATCH_SECONDS, CAUGHT_SECONDS, FOLLOW_THROUGH_STARTS, HOLD_SECONDS, HeldMoment, ThrowMoment, ThrowStage, Thrower, VictimPlace};
 use crate::view::FighterView;
 use crate::weapon_style::{Carry, swing_direction, uses_whole_body_clip};
 
+const LEVEL: Vec3 = vec3(1.0, 0.0, 1.0);
 const TICKS_PER_SECOND: f32 = 60.0;
 const LONGEST_FRAME_SECONDS: f32 = 0.25;
 const SNAP_DISTANCE: f32 = 0.8;
@@ -34,55 +38,60 @@ const PARRY_RATE: f32 = 80.0;
 const PARRY_FLOURISH_SECONDS: f32 = 0.28;
 const RUSH_STRIDE_METRES: f32 = 1.9;
 const WIND_STRENGTH: f32 = 5.0;
+const BLOCKED_PUSH: f32 = 0.9;
 const SMALLEST_BLOW: f32 = 0.5;
 const BLOW_MEMORY_SECONDS: f32 = 0.25;
 const SHOWN_SWING_SECONDS: f32 = 0.17;
 const JUMP_SPEED: f32 = 4.7;
+const SLOWEST_EVASION: f32 = 1.5;
 const FLIP_SPEED: f32 = 1.0;
 const FLIP_ENDS_EARLY: f32 = 1.12;
 const FLIP_RATE: f32 = 60.0;
 const STRIKING_FLIP_RATE: f32 = 26.0;
-const HIDDEN_PITCH: f32 = 0.35;
+const FASTEST_RISE: f32 = 1.6;
+const DEEPEST_IN_GROUND: f32 = 0.045;
+const HIDDEN_TIP: f32 = 0.35;
 const LANDING_STIFFNESS: f32 = 200.0;
 const LANDING_DAMPING: f32 = 23.0;
 const HEAVY_LANDING: f32 = 1.7;
 // While a new action takes over.
 const TAKEOVER_ACCELERATION: f32 = 80.0;
 const TAKEOVER_TRUNK_ACCELERATION: f32 = 85.0;
-const CALM_LIMITS: MotionLimits = MotionLimits { acceleration: 105.0, speed: 9.0, pelvis_acceleration: 63.0, trunk_acceleration: 110.0, trunk_speed: 16.0, swivel_speed: 14.0 };
-const LIVELY_LIMITS: MotionLimits = MotionLimits { acceleration: 700.0, speed: 26.0, pelvis_acceleration: 420.0, trunk_acceleration: 500.0, trunk_speed: 32.0, swivel_speed: 28.0 };
+// The recorded rolls and flips are smooth but fast; lagging behind them would bend them out of shape.
+const DODGE_FADE_RATE: f32 = 60.0;
+const DODGE_TAKEOVER_ACCELERATION: f32 = 150.0;
+// The second hand hurries back to the handle.
+const HANDLE_FADE_RATE: f32 = 80.0;
+const CALM_LIMITS: MotionLimits = MotionLimits { fade_rate: 20.0, acceleration: 105.0, speed: 9.0, pelvis_acceleration: 63.0, trunk_acceleration: 110.0, trunk_speed: 16.0, swivel_speed: 14.0 };
+const LIVELY_LIMITS: MotionLimits = MotionLimits { fade_rate: 20.0, acceleration: 700.0, speed: 26.0, pelvis_acceleration: 420.0, trunk_acceleration: 500.0, trunk_speed: 32.0, swivel_speed: 28.0 };
 // A held body goes where the hands of its thrower are.
-const CARRIED_LIMITS: MotionLimits = MotionLimits { acceleration: 6000.0, speed: 60.0, pelvis_acceleration: 6000.0, trunk_acceleration: 6000.0, trunk_speed: 90.0, swivel_speed: 28.0 };
+const CARRIED_LIMITS: MotionLimits = MotionLimits { fade_rate: 20.0, acceleration: 6000.0, speed: 60.0, pelvis_acceleration: 6000.0, trunk_acceleration: 6000.0, trunk_speed: 90.0, swivel_speed: 28.0 };
+const AFTER_ROLL_TAKEOVER_RATE: f32 = 20.0;
 const NEW_ACTION_SECONDS: f32 = 0.055;
 const FIST_FROM_BODY: f32 = 0.08;
 const THROWN_FROM_TOP_SECONDS: f32 = 0.42;
 const THROWN_FROM_TOP_GAP: f32 = 0.15;
-const FLINCH_STIFFNESS: f32 = 170.0;
-const FLINCH_DAMPING: f32 = 13.0;
-const SPRING_STEP_SECONDS: f32 = 1.0 / 240.0;
+const LONGEST_FALL_SECONDS: f32 = 0.6;
 const HIPS_PULL_IN_AIR: f32 = 7.0;
 const HIPS_PULL_ON_GROUND: f32 = 22.0;
 const LARGEST_HAND_CORRECTION: f32 = 0.08;
 const HIGHEST_RAISE: f32 = 0.4;
 const LARGEST_LOOSE_GRIP: f32 = 0.018;
-const GRIP_PASSES: usize = 6;
-const GRIP_SLIDE_RATE: f32 = 40.0;
+const GRIP_PASSES: usize = 12;
+const GRIP_SLIDE_RATE: f32 = 70.0;
 const FASTEST_STRIKE_CORRECTION: f32 = 8.0;
 const LONGEST_THROWING_REACH: f32 = 0.36;
 const FASTEST_BLADE_AIM: f32 = 16.0;
 const LONGEST_LUNGE: f32 = 0.28;
+const WIDEST_AIM: f32 = 0.9;
 const GETTING_UP_HEADING_RATE: f32 = 9.0;
+const STAYS_DOWN_SECONDS: f32 = 0.3;
 const HAND_WIDTH_ON_HANDLE: f32 = 0.09;
 const ARM_STRETCH: f32 = 0.95;
 
 const BLOCK_DIRECTION: Vec3 = vec3(0.5, 0.8, 0.3);
 const PARRY_DIRECTION: Vec3 = vec3(-0.55, 0.8, 0.2);
 const THROWING_DIRECTION: Vec3 = vec3(-0.92, 0.3, -0.24);
-
-const FLINCH_SHARES: [(Joint, f32); 10] = [
-    (Joint::Neck, 0.75), (Joint::LeftShoulder, 0.7), (Joint::RightShoulder, 0.7), (Joint::LeftElbow, 0.5), (Joint::RightElbow, 0.5),
-    (Joint::LeftWrist, 0.35), (Joint::RightWrist, 0.35), (Joint::LeftHand, 0.35), (Joint::RightHand, 0.35), (Joint::Head, 1.25),
-];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BodyPoints {
@@ -107,6 +116,8 @@ impl BodyPoints {
 
 #[derive(Clone, Debug, Default)]
 pub struct PuppetFrame {
+    // Which of `points.hands` throws the tools: 0 left, 1 right.
+    pub tossing_hand: usize,
     pub root_position: Vec3,
     pub root_heading: f32,
     pub bone_rotations: Vec<Quat>,
@@ -140,6 +151,8 @@ impl Action {
             FighterState::Strike => 20.0,
             FighterState::Stunned => 22.0,
             FighterState::Throwing | FighterState::Held => 18.0,
+            FighterState::Dodging => 26.0,
+            FighterState::Tossing | FighterState::Protecting => 20.0,
             FighterState::GettingUp | FighterState::Victory => 6.0,
             FighterState::Cast => 13.0,
             FighterState::Charging => 16.0,
@@ -151,14 +164,6 @@ impl Action {
     fn is_loose(self) -> bool {
         matches!(self.state, FighterState::Fallen | FighterState::Lifted | FighterState::Held)
     }
-}
-
-#[derive(Default)]
-struct Flinch {
-    offset: Vec3,
-    speed: Vec3,
-    health_after_blow: f32,
-    seconds_since_blow: f32,
 }
 
 #[derive(Default)]
@@ -195,9 +200,11 @@ pub struct Puppet {
     pub(crate) pose: Pose,
     joint_velocities: [Vec3; JOINT_COUNT],
     flinch: Flinch,
+    health_after_blow: f32,
+    since_blow_seconds: f32,
     ragdoll: Option<Ragdoll>,
     footwork: Footwork,
-    stride: Stride,
+    gait: Gait,
     rush_phase: f32,
     block: Pursuit<f32>,
     parry: Pursuit<f32>,
@@ -216,18 +223,23 @@ pub struct Puppet {
     settling: Settling,
     since_new_action: f32,
     motion_limits: MotionLimits,
-    strike_correction: Vec3,
     settled_direction: Vec3,
     blade_aim: f32,
     blade_target: Vec3,
     above_fight: f32,
+    raised: f32,
+    lifted_joints: f32,
     landing: Landing,
     // Turned so far by a flip; whole turns are taken off on the ground.
     flip: Pursuit<f32>,
-    pub(crate) pitch: f32,
+    flip_axis: Vec3,
+    // How far the whole body is turned away from standing upright.
+    tipped: Quat,
+    evading: Vec3,
+    lies_on_front: bool,
     held_place: Option<VictimPlace>,
     held_before: Option<HeldMoment>,
-    thrower: (f32, f32),
+    thrower: Thrower,
     is_presenting: bool,
     pub(crate) grasp_lock: Pursuit<f32>,
     left_grip_below: Option<Pursuit<f32>>,
@@ -254,9 +266,11 @@ impl Puppet {
             pose: Pose::ZERO,
             joint_velocities: [Vec3::ZERO; JOINT_COUNT],
             flinch: Flinch::default(),
+            health_after_blow: 0.0,
+            since_blow_seconds: 0.0,
             ragdoll: None,
             footwork: Footwork::default(),
-            stride: Stride::default(),
+            gait: Gait::default(),
             rush_phase: 0.0,
             block: Pursuit::default(),
             parry: Pursuit::default(),
@@ -275,17 +289,21 @@ impl Puppet {
             settling: Settling::default(),
             since_new_action: 1.0,
             motion_limits: CALM_LIMITS,
-            strike_correction: Vec3::ZERO,
             settled_direction: Vec3::Y,
             blade_aim: 0.0,
             blade_target: Vec3::ZERO,
             above_fight: 0.0,
+            raised: 0.0,
+            lifted_joints: 0.0,
             landing: Landing::default(),
             flip: Pursuit::default(),
-            pitch: 0.0,
+            flip_axis: Vec3::X,
+            tipped: Quat::IDENTITY,
+            evading: Vec3::NEG_Z,
+            lies_on_front: false,
             held_place: None,
             held_before: None,
-            thrower: (0.0, 1.0),
+            thrower: Thrower { spot: Vec3::ZERO, forward: Vec3::Z },
             is_presenting: false,
             grasp_lock: Pursuit::default(),
             left_grip_below: None,
@@ -316,17 +334,20 @@ impl Puppet {
         self.settling.forget();
         self.since_new_action = 1.0;
         self.landing = Landing::default();
+        self.raised = 0.0;
+        self.lifted_joints = 0.0;
         self.flip = Pursuit::default();
-        self.pitch = 0.0;
+        self.tipped = Quat::IDENTITY;
         self.held_place = None;
         self.held_before = None;
         self.is_presenting = false;
         self.joint_velocities = [Vec3::ZERO; JOINT_COUNT];
         self.flinch = Flinch::default();
+        self.health_after_blow = f32::INFINITY;
         self.ragdoll = None;
         self.footwork.release();
         self.body.forget_turning();
-        self.stride = Stride::default();
+        self.gait = Gait::default();
         self.rush_phase = 0.0;
         for weight in [&mut self.block, &mut self.parry, &mut self.duck, &mut self.victory, &mut self.grasp_lock] {
             *weight = Pursuit::default();
@@ -352,8 +373,8 @@ impl Puppet {
 
     pub fn reset(&mut self, view: &FighterView) {
         self.forget_the_past();
-        self.root = vec3(view.x, view.height, 0.0);
-        self.heading = Pursuit::resting_at(view.facing * FRAC_PI_2);
+        self.root = view.spot + Vec3::Y * view.height;
+        self.heading = Pursuit::resting_at(view.facing);
         self.view_before = Some(*view);
         self.weapon.rest_in_guard();
         self.animate(Timing { seconds: 0.0, fight_seconds: 0.0 }, view, None);
@@ -379,6 +400,11 @@ impl Puppet {
         &self.frame.points
     }
 
+    // Tells the puppet where the blow landed that is about to take health, and which way it went in the world.
+    pub fn feel_hit(&mut self, zone: HitZone, direction: Vec3) {
+        self.flinch.expect(zone, direction);
+    }
+
     pub fn update(&mut self, seconds: f32, view: &FighterView, opponent: &FighterView, opponent_points: OpponentPoints) {
         let Some(before) = self.view_before else {
             return self.reset(view);
@@ -402,11 +428,16 @@ impl Puppet {
         let is_ragdoll = view.state == FighterState::Fallen;
         let is_carried_by_pose = has_height_in_pose(view.state);
         let height = if is_carried_by_pose { 0.0 } else { view.height };
-        let fight_position = vec3(view.x, height, 0.0);
-        let is_snapping = (fight_position.x + self.correction.position.x - self.root.x).abs() > SNAP_DISTANCE;
+        let fight_position = view.spot + Vec3::Y * height;
+        let is_snapping = ((fight_position + self.correction.position - self.root) * LEVEL).length() > SNAP_DISTANCE;
         if is_snapping {
             self.correction = Pursuit::default();
             self.footwork.release();
+        }
+        if is_snapping && view.path.is_teleport {
+            self.settling.forget();
+            self.body.forget_turning();
+            self.heading = Pursuit::resting_at(view.facing);
         }
         if is_carried_by_pose {
             self.correction.position.y = 0.0;
@@ -430,29 +461,34 @@ impl Puppet {
         }
         let moved = if is_snapping { Vec3::ZERO } else { self.root - root_before };
         if let Some(ragdoll) = &mut self.ragdoll {
-            ragdoll.stay_behind(Quat::from_rotation_y(-self.heading.position) * (moved * vec3(1.0, 0.0, 1.0)) / self.body.pose_scale);
+            ragdoll.stay_behind(Quat::from_rotation_y(-self.heading.position) * (moved * LEVEL) / self.body.pose_scale);
         }
-        self.advance_strides(view, moved.x, timing.seconds);
+        self.advance_gait(view, moved, timing.seconds);
         self.advance_jump(before, view, timing);
-        let to_opponent = opponent.x - view.x;
-        let looks_at = if view.state == FighterState::Strike && to_opponent.abs() > 0.1 { to_opponent.signum() } else { view.facing };
-        let wanted_heading = if is_ragdoll { self.heading.position } else { looks_at * FRAC_PI_2 };
+        if view.state == FighterState::GettingUp && was_ragdoll {
+            self.turn_root_along_lying_body();
+        }
+        let is_lying = is_ragdoll || (view.state == FighterState::GettingUp && view.state_seconds < STAYS_DOWN_SECONDS);
+        let looks_at = if view.state == FighterState::Strike { aimed_heading(view, opponent) } else { view.facing };
+        let wanted_heading = if is_lying { self.heading.position } else { self.heading.position + shortest_angle(self.heading.position, looks_at) };
         let heading_rate = if view.state == FighterState::GettingUp { GETTING_UP_HEADING_RATE } else { HEADING_RATE };
         self.heading.follow(wanted_heading, heading_rate, timing.seconds);
     }
 
-    fn advance_strides(&mut self, view: &FighterView, moved_x: f32, seconds: f32) {
-        let forward_speed = view.speed * view.facing;
+    fn advance_gait(&mut self, view: &FighterView, moved: Vec3, seconds: f32) {
         let keeps_stance = view.strike.is_some_and(|strike| !uses_whole_body_clip(strike.spec, Clip::of_strike(strike.spec)));
-        let is_stepping = view.is_grounded && (matches!(view.state, FighterState::Stand | FighterState::Stunned) || keeps_stance);
-        let wanted = if is_stepping { (forward_speed.abs() / 1.7).min(1.0) } else { 0.0 };
-        let walk = self.personality().walk;
-        self.stride.weight += (wanted - self.stride.weight) * approach_share(12.0, seconds);
-        self.stride.phase = (self.stride.phase + moved_x * view.facing / walk.stride).rem_euclid(1.0);
-        self.stride.forward += (forward_speed.clamp(-0.3, 0.3) / 0.3 - self.stride.forward) * approach_share(14.0, seconds);
-        self.stride.reach = walk.stride * PLANTED_SHARE / 2.0 / self.body.pose_scale;
-        self.stride.walk = walk;
-        self.rush_phase = (self.rush_phase + moved_x * view.facing / RUSH_STRIDE_METRES).rem_euclid(1.0);
+        let is_stepping = view.is_grounded && (matches!(view.state, FighterState::Stand | FighterState::Stunned | FighterState::Tossing) || keeps_stance);
+        let from_world = Quat::from_rotation_y(-self.heading.position);
+        let movement = Movement {
+            velocity: from_world * view.velocity,
+            travelled: from_world * (moved * LEVEL),
+            is_stepping,
+            is_limping: view.is_limping,
+            pose_scale: self.body.pose_scale,
+            run: self.moves.run,
+        };
+        self.gait.advance(&movement, self.personality().walk, seconds);
+        self.rush_phase = (self.rush_phase + movement.travelled.z / RUSH_STRIDE_METRES).rem_euclid(1.0);
     }
 
     // The flip follows from height and lift speed alone, so a corrected fight never turns it twice.
@@ -462,16 +498,17 @@ impl Puppet {
         if has_landed {
             self.landing.speed += before.lift_speed.min(0.0).abs() * if is_heavy { HEAVY_LANDING } else { 1.0 };
         }
-        let steps = (timing.fight_seconds / SPRING_STEP_SECONDS).ceil().max(1.0);
-        let step_seconds = timing.fight_seconds / steps;
+        let (steps, step_seconds) = spring_steps(timing.fight_seconds);
         let Landing { depth, speed } = &mut self.landing;
-        for _ in 0..steps as usize {
+        for _ in 0..steps {
             *speed -= (*depth * LANDING_STIFFNESS + *speed * LANDING_DAMPING) * step_seconds;
             *depth = (*depth + *speed * step_seconds).max(0.0);
         }
 
         let mut rate = FLIP_RATE;
         let wanted_turn = if self.is_flipping(view) {
+            let travel = Quat::from_rotation_y(-self.heading.position) * view.velocity;
+            self.flip_axis = Vec3::Y.cross(travel).normalize_or(Vec3::X);
             let progress = (1.0 - view.lift_speed / JUMP_SPEED) * 0.5 * FLIP_ENDS_EARLY;
             let turned = if view.strike.is_some() {
                 rate = STRIKING_FLIP_RATE;
@@ -479,7 +516,7 @@ impl Puppet {
             } else {
                 smooth(progress)
             };
-            turned * TAU * (view.speed * view.facing).signum()
+            turned * TAU
         } else {
             0.0
         };
@@ -491,20 +528,47 @@ impl Puppet {
     fn is_flipping(&self, view: &FighterView) -> bool {
         self.personality().jump == JumpStyle::Flip
             && !view.is_grounded
-            && view.speed.abs() > FLIP_SPEED
+            && view.velocity.length() > FLIP_SPEED
             && matches!(view.state, FighterState::Stand | FighterState::Strike)
     }
 
     fn start_ragdoll(&mut self, before: &FighterView, view: &FighterView) {
         let scale = self.body.pose_scale;
         let sideways = (self.random_share() - 0.5) * 0.7;
-        let fall = Quat::from_rotation_y(-self.heading.position) * vec3(view.speed, 0.0, 0.0) + vec3(sideways, view.lift_speed, 0.0);
-        let hit_height = view.path.from[1].max(0.0) + 1.3;
+        let fall = Quat::from_rotation_y(-self.heading.position) * view.velocity + vec3(sideways, view.lift_speed, 0.0);
+        let hit_height = view.path.from.y.max(0.0) + 1.3;
         let push = match before.state {
             FighterState::Held => [Vec3::ZERO; JOINT_COUNT],
             _ => push_from_hit(&self.pose, fall / scale, hit_height),
         };
         self.ragdoll = Some(Ragdoll::new(&self.pose, &self.joint_velocities, push));
+    }
+
+    // The dodge keeps its way while the fight slows it down.
+    fn follow_evasion(&mut self, view: &FighterView) -> Evasion {
+        let speed = view.velocity.length();
+        if speed > SLOWEST_EVASION {
+            self.evading = Quat::from_rotation_y(-view.facing) * view.velocity / speed;
+        }
+        Evasion::toward(self.evading, self.personality().jump, view.state_seconds)
+    }
+
+    // A body gets up from the way it lies: the root turns with it, so nothing moves in the world.
+    fn turn_root_along_lying_body(&mut self) {
+        let front = (self.pose[Joint::LeftShoulder] - self.pose[Joint::RightShoulder]).cross(self.pose[Joint::Neck] - self.pose[Joint::Hips]);
+        self.lies_on_front = front.y < 0.0;
+        let recorded = self.moves.sample(if self.lies_on_front { Clip::GetUpFromFront } else { Clip::GetUp }, 0.0);
+        // From the feet to the head: a recording that starts sitting says nothing about it with its trunk.
+        let heading_of = |pose: &Pose| {
+            let along = pose[Joint::Neck] - (pose[Joint::LeftAnkle] + pose[Joint::RightAnkle]) * 0.5;
+            along.x.atan2(along.z)
+        };
+        let turn = shortest_angle(heading_of(&recorded), heading_of(&self.pose));
+        self.heading = Pursuit::resting_at(self.heading.position + turn);
+        let turned_back = Quat::from_rotation_y(-turn);
+        self.pose.turn(turned_back);
+        self.takeover.turn(turned_back);
+        self.soft.turn(turned_back);
     }
 
     fn random_share(&mut self) -> f32 {
@@ -515,24 +579,24 @@ impl Puppet {
     }
 
     fn notice_blow(&mut self, before: &FighterView, view: &FighterView, opponent: &FighterView, timing: Timing) {
-        self.flinch.seconds_since_blow += timing.seconds;
-        if self.flinch.seconds_since_blow > BLOW_MEMORY_SECONDS {
-            self.flinch.health_after_blow = before.health;
+        self.flinch.pass_time(timing.seconds);
+        self.since_blow_seconds += timing.seconds;
+        if self.since_blow_seconds > BLOW_MEMORY_SECONDS {
+            self.health_after_blow = before.health;
         }
-        let damage = self.flinch.health_after_blow.min(before.health) - view.health;
+        let damage = self.health_after_blow.min(before.health) - view.health;
         if damage < SMALLEST_BLOW {
             return;
         }
-        self.flinch.health_after_blow = view.health;
-        self.flinch.seconds_since_blow = 0.0;
+        self.health_after_blow = view.health;
+        self.since_blow_seconds = 0.0;
+        let (zone, direction) = self.flinch.take_felt().unwrap_or((HitZone::Body, view.spot - opponent.spot));
+        let away = Quat::from_rotation_y(-self.heading.position) * direction.normalize_or(-view.forward());
         if view.is_blocking {
-            self.flinch.speed.z -= 0.7;
-            return;
+            return self.flinch.strike(zone, away, BLOCKED_PUSH);
         }
-        let is_pushed_back = (view.x - opponent.x) * view.facing <= 0.0;
-        let push = (1.6 + damage * 0.26).min(5.5) * if is_pushed_back { 1.0 } else { -1.0 };
-        let sideways = (self.random_share() - 0.5) * 2.4;
-        self.flinch.speed += vec3(sideways, -damage.min(20.0) * 0.05, -push);
+        let sideways = (self.random_share() - 0.5) * 0.3;
+        self.flinch.strike(zone, Quat::from_rotation_y(sideways) * away, (1.6 + damage * 0.26).min(5.5));
     }
 
     fn notice_parry(&mut self, view: &FighterView, opponent: &FighterView, timing: Timing) {
@@ -554,7 +618,8 @@ impl Puppet {
         let expected_seconds = before.state_seconds + timing.fight_seconds;
         let has_time_jumped = (view.state_seconds - expected_seconds).abs() > 0.045 && view.state != FighterState::Stand;
         if action != Action::of(before) || has_time_jumped {
-            self.takeover.start(action.takeover_rate());
+            let is_out_of_a_roll = before.state == FighterState::Dodging;
+            self.takeover.start(action.takeover_rate().max(if is_out_of_a_roll { AFTER_ROLL_TAKEOVER_RATE } else { 0.0 }));
             self.since_new_action = 0.0;
         }
     }
@@ -572,9 +637,11 @@ impl Puppet {
         let strike = view.strike.map(|strike| self.strike_moment(view, &strike, encounter.as_ref()));
         let grips_world = encounter.as_ref().and_then(|encounter| self.follow_throw(view, encounter, timing));
         let flip_turn = self.flip.position - (self.flip.position / TAU).round() * TAU;
-        self.pitch = self.held_place.map_or(flip_turn, |place| place.pitch);
+        let flip_turn = Quat::from_axis_angle(self.flip_axis, flip_turn);
+        self.tipped = self.held_place.map_or(flip_turn, |place| Quat::from_rotation_x(place.pitch));
+        let evasion = (view.state == FighterState::Dodging).then(|| self.follow_evasion(view));
         let mut pose = if let Some(ragdoll) = &mut self.ragdoll {
-            let full_pull = if ragdoll.has_landed { HIPS_PULL_ON_GROUND } else { HIPS_PULL_IN_AIR };
+            let full_pull = if ragdoll.has_landed || ragdoll.seconds > LONGEST_FALL_SECONDS { HIPS_PULL_ON_GROUND } else { HIPS_PULL_IN_AIR };
             let pull = full_pull * smooth(ragdoll.seconds / 0.25);
             let pose = ragdoll.update(timing.fight_seconds, pull);
             self.takeover.observe(&pose, timing.fight_seconds);
@@ -590,7 +657,7 @@ impl Puppet {
                 style: self.weapon.style,
                 personality: self.moves.personality(self.fighter),
                 strike,
-                stride: self.stride,
+                gait: self.gait,
                 block: self.block.position,
                 parry: self.parry.position,
                 duck: self.duck.position,
@@ -601,6 +668,9 @@ impl Puppet {
                 flips: self.is_flipping(view),
                 flip_turn,
                 rush_phase: self.rush_phase,
+                lies_on_front: self.lies_on_front,
+                evasion,
+                gesture: view.gesture,
                 throw: (view.state == FighterState::Throwing).then(|| self.throw_moment(view, grips)),
                 held,
             };
@@ -612,6 +682,9 @@ impl Puppet {
             self.takeover.apply(&mut pose, timing.fight_seconds);
             pose
         };
+        if evasion.is_some_and(|evasion| evasion.turns_over()) {
+            self.tipped = Quat::IDENTITY.slerp(trunk_turn(&pose), smooth(view.state_seconds / 0.1));
+        }
         self.apply_flinch(&mut pose, action, timing.fight_seconds);
         self.aim_weapon(view, strike.as_ref(), &pose, timing.seconds);
         join_hands(&mut pose, self.weapon.style, self.weapon.local_direction(), self.body.pose_scale, self.both_hands.position);
@@ -622,14 +695,14 @@ impl Puppet {
         } else {
             encounter.as_ref().map_or(vec3(0.0, 1.4, 3.0), |encounter| to_pose(encounter.points.head, self.root))
         };
-        let flip_looseness = (flip_turn.abs() / TAU * 8.0).min(1.0);
+        let flip_looseness = (tip_angle(flip_turn) / TAU * 8.0).min(1.0);
         self.body.apply_pose(
             &pose,
             &PoseOptions {
                 look_at: look_at.with_z(look_at.z.max(0.5)),
                 look_weight: self.looking.position,
                 grounded_weight: self.grounded.position * (1.0 - flip_looseness),
-                planted_weight: self.planted.position,
+                planted_weight: self.planted.position * (1.0 - self.gait.run_share()),
             },
         );
         if let Some(strike) = &strike {
@@ -641,35 +714,38 @@ impl Puppet {
         if view.state == FighterState::Held {
             self.hang_in_the_grip(&mut pose, view);
         }
-        if action.is_loose() || view.state == FighterState::GettingUp {
-            self.body.rise_from_ground(self.root.y);
+        if rests_on_the_ground(view.state) {
+            self.body.raise(self.body.missing_height(self.root.y));
         }
-        let ground = Ground {
+        let footing = Footing {
             root: self.root,
             root_turn,
-            stride: self.stride,
+            gait: self.gait,
             can_plant: stands_on_feet(view),
         };
-        self.footwork.update(&mut self.body, &ground, timing.seconds);
+        self.footwork.update(&mut self.body, &footing, timing.seconds);
         if let Some(grips) = grips_world {
             self.hold_opponent(grips, root_turn);
         }
         self.follow_blade_target(strike.as_ref(), root_turn, timing.seconds);
         self.settle_body(view, root_turn, timing.seconds);
         self.strike_target(strike.as_ref(), root_turn, timing.seconds);
-        self.footwork.keep_planted_feet(&mut self.body, &ground, timing.seconds);
+        self.footwork.keep_planted_feet(&mut self.body, &footing, timing.seconds);
         self.point_blade_at_target(root_turn);
         self.hold_above_ground(root_turn);
-        self.keep_second_hand_on_handle(root_turn);
+        self.bring_second_hand_to_handle(root_turn);
         if let Some(grips) = grips_world {
             self.hold_opponent(grips, root_turn);
         }
+        self.body.keep_knees_forward();
+        self.body.notice_limb_lines(root_turn, timing.seconds);
+        self.holds_with_second_hand = self.both_hands.position > 0.98 && self.second_hand_gap(root_turn).is_some_and(|gap| gap.length() < LARGEST_LOOSE_GRIP);
+        self.keep_joints_above_ground(timing.seconds);
         let placed = |point: Vec3| root_turn * point + Vec3::Y * self.above_fight;
-        self.settling.notice_feet(Side::BOTH.map(|side| placed(self.body.toe_position(side))));
+        self.settling.notice_feet(Side::BOTH.map(|side| placed(self.body.toe_position(side))), self.footwork.planted_feet(), timing.seconds);
         if grips_world.is_some() {
             self.settling.notice_grips(Side::BOTH.map(|side| placed(self.body.grip_position(side))));
         }
-        self.body.keep_knees_forward();
         self.measure_velocities(&pose, timing.fight_seconds);
         self.pose = pose;
         self.carry_weapon(strike.as_ref(), root_turn, timing.seconds);
@@ -686,12 +762,12 @@ impl Puppet {
         self.duck.follow(weight(view.is_ducking), DUCK_RATE, seconds);
         self.victory.follow(weight(view.state == FighterState::Victory), 10.0, seconds);
         let grounding_rate = if view.state == FighterState::GettingUp { 6.0 } else { 18.0 };
-        self.grounded.follow(weight(!action.is_loose()), grounding_rate, seconds);
+        self.grounded.follow(weight(!action.is_loose() && view.state != FighterState::Dodging), grounding_rate, seconds);
         self.planted.follow(weight(stands_on_feet(view)), 18.0, seconds);
-        let sees = !is_down && !action.is_loose() && self.pitch.abs() < HIDDEN_PITCH;
-        self.looking.follow(weight(sees), if self.pitch == 0.0 { 12.0 } else { 40.0 }, seconds);
+        let sees = !is_down && !action.is_loose() && tip_angle(self.tipped) < HIDDEN_TIP;
+        self.looking.follow(weight(sees), if tip_angle(self.tipped) < 0.001 { 12.0 } else { 40.0 }, seconds);
         let holds_with_both = !self.is_presenting && matches!(view.state, FighterState::Stand | FighterState::Stunned | FighterState::Strike);
-        self.both_hands.follow(weight(holds_with_both), 32.0, seconds);
+        self.both_hands.follow(weight(holds_with_both) * (1.0 - smooth(self.gait.arms_run_share() * 2.5)), 32.0, seconds);
     }
 
     fn strike_moment(&self, view: &FighterView, strike: &crate::view::StrikeView, encounter: Option<&Encounter>) -> StrikeMoment {
@@ -700,7 +776,7 @@ impl Puppet {
         let (targets, gap) = encounter.map_or(([Vec3::Z; 3], f32::INFINITY), |encounter| {
             let OpponentPoints { head, chest } = encounter.points;
             let targets = [head, chest.lerp(head, 0.45), chest].map(|point| inverse_turn * (point - self.root) / self.body.pose_scale);
-            (targets, (encounter.opponent.x - view.x).abs())
+            (targets, encounter.opponent.spot.distance(view.spot))
         });
         StrikeMoment {
             clip,
@@ -731,7 +807,7 @@ impl Puppet {
         let is_held = view.state == FighterState::Held && opponent.is_holding_opponent;
         let place = |style: ThrowStyle, thrower: &FighterView, held: &FighterView| VictimPlace::at(style, view.state_seconds, grab_gap(thrower, held));
         self.held_place = is_held.then(|| place(self.moves.personality(opponent.name).throw, opponent, view));
-        self.thrower = (opponent.x, opponent.facing);
+        self.thrower = thrower_at(opponent);
         if !is_held {
             self.held_before = None;
         }
@@ -741,7 +817,7 @@ impl Puppet {
             return None;
         }
         self.grasp_lock.position = self.grasp_lock.position.max(smooth(view.state_seconds / CAUGHT_SECONDS));
-        Some(place(self.personality().throw, view, opponent).grips(vec3(view.x, 0.0, 0.0), view.facing))
+        Some(place(self.personality().throw, view, opponent).grips(&thrower_at(view)))
     }
 
     // The hips of a held body follow the thrower's path; the shown pose is carried along instead of trailing behind it.
@@ -757,9 +833,7 @@ impl Puppet {
     }
 
     fn held_hips(&self, place: &VictimPlace) -> Vec3 {
-        let (thrower_x, thrower_facing) = self.thrower;
-        let world = vec3(thrower_x + thrower_facing * place.distance, place.height, 0.0);
-        Quat::from_rotation_y(-self.heading.position) * (world - self.root)
+        Quat::from_rotation_y(-self.heading.position) * (place.hips(&self.thrower) - self.root)
     }
 
     fn hang_in_the_grip(&mut self, pose: &mut Pose, view: &FighterView) {
@@ -795,21 +869,9 @@ impl Puppet {
     }
 
     fn apply_flinch(&mut self, pose: &mut Pose, action: Action, fight_seconds: f32) {
-        let Flinch { offset, speed, .. } = &mut self.flinch;
-        let steps = (fight_seconds / SPRING_STEP_SECONDS).ceil().max(1.0);
-        let step_seconds = fight_seconds / steps;
-        for _ in 0..steps as usize {
-            *speed = (*speed - *offset * (FLINCH_STIFFNESS * step_seconds)) * (-FLINCH_DAMPING * step_seconds).exp();
-            *offset = (*offset + *speed * step_seconds).clamp_length_max(0.42);
-        }
-        if offset.length_squared() < 1e-8 || action.state == FighterState::Fallen {
-            return;
-        }
-        if action.state != FighterState::GettingUp && !action.is_loose() {
-            lower_body(pose, offset.length() * 0.22, 0.0);
-        }
-        for (joint, share) in FLINCH_SHARES {
-            pose[joint] += *offset * share;
+        self.flinch.settle(fight_seconds);
+        if action.state != FighterState::Fallen {
+            self.flinch.bend(pose, action.state != FighterState::GettingUp && !action.is_loose());
         }
     }
 
@@ -855,7 +917,6 @@ impl Puppet {
     // Whatever the smoothing before it did, a blow meets the body when it takes the health.
     fn strike_target(&mut self, strike: Option<&StrikeMoment>, root_turn: Quat, seconds: f32) {
         let Some(strike) = strike.filter(|strike| !strike.spec.uses_weapon) else {
-            self.strike_correction = Vec3::ZERO;
             return;
         };
         let aim = strike.aim_weight(&self.moves);
@@ -866,18 +927,17 @@ impl Puppet {
         };
         let target = strike.nearest_target(end / self.body.pose_scale) * self.body.pose_scale;
         let missing = target - end;
-        let wanted = missing.normalize_or_zero() * ((missing.length() - thickness) * aim);
-        self.strike_correction += (wanted - self.strike_correction).clamp_length_max(FASTEST_STRIKE_CORRECTION * seconds);
-        if self.strike_correction.length() < 1e-4 {
+        let correction = missing.normalize_or_zero() * ((missing.length() - thickness) * aim).clamp(-FASTEST_STRIKE_CORRECTION * seconds, FASTEST_STRIKE_CORRECTION * seconds);
+        if correction.length() < 1e-4 {
             return;
         }
         let end = match limb {
             StrikingLimb::Hand(side) => {
-                self.body.move_hand(side, end + self.strike_correction);
+                self.body.move_hand(side, end + correction);
                 self.body.grip_position(side)
             }
             StrikingLimb::Foot(side) => {
-                self.body.move_foot(side, self.body.ankle_position(side) + self.strike_correction);
+                self.body.move_foot(side, self.body.ankle_position(side) + correction);
                 self.body.toe_position(side)
             }
         };
@@ -904,7 +964,9 @@ impl Puppet {
                 FighterState::Victory => (self.personality().victory.weapon_direction(), 26.0),
                 FighterState::Throwing => (THROWING_DIRECTION.normalize(), 26.0),
                 _ => {
-                    let guarded = self.weapon.style.guard_direction.lerp(BLOCK_DIRECTION.normalize(), self.block.position);
+                    let style = self.weapon.style;
+                    let carried = turned_share(style.guard_direction, style.run_carry.direction, self.gait.arms_run_share());
+                    let guarded = carried.lerp(BLOCK_DIRECTION.normalize(), self.block.position);
                     (guarded.lerp(PARRY_DIRECTION.normalize(), self.parry.position), 26.0 + 40.0 * self.parry.position)
                 }
             }
@@ -914,7 +976,7 @@ impl Puppet {
 
     fn settle_body(&mut self, view: &FighterView, root_turn: Quat, seconds: f32) {
         use FighterState::*;
-        let is_lively = matches!(view.state, Strike | Fallen | Lifted | Throwing | Held | Stunned) || !view.is_grounded;
+        let is_lively = matches!(view.state, Strike | Fallen | Lifted | Throwing | Held | Stunned | Dodging | Tossing | Protecting) || !view.is_grounded || self.gait.running > 0.2;
         let mut limits = if is_lively { LIVELY_LIMITS } else { CALM_LIMITS };
         self.since_new_action += seconds;
         if self.since_new_action < NEW_ACTION_SECONDS {
@@ -928,18 +990,39 @@ impl Puppet {
         if view.state == Held && view.state_seconds > CAUGHT_SECONDS {
             limits = CARRIED_LIMITS;
         }
-        self.motion_limits = limits;
-        let shape = self.settling.follow_body(&self.body.shape(root_turn, above_fight), &limits, seconds);
-        self.body.take_shape(&shape, root_turn, above_fight);
-        if Action::of(view).is_loose() || view.state == GettingUp {
-            self.body.rise_from_ground(self.root.y);
+        if view.state == Dodging {
+            limits.fade_rate = DODGE_FADE_RATE;
+            limits.acceleration = limits.acceleration.max(DODGE_TAKEOVER_ACCELERATION);
+            limits.pelvis_acceleration = limits.pelvis_acceleration.max(DODGE_TAKEOVER_ACCELERATION);
+            limits.trunk_acceleration = limits.trunk_acceleration.max(DODGE_TAKEOVER_ACCELERATION);
         }
+        self.motion_limits = limits;
+        let holds_handle = self.weapon.style.second_grip_below().is_some() && self.both_hands.position > 0.005;
+        let shape = self.settling.follow_body(&self.body.shape(root_turn, above_fight), holds_handle, &limits, seconds);
+        self.body.take_shape(&shape, root_turn, above_fight, &limits, seconds);
         self.hold_weapon(root_turn, seconds);
-        let lifted = Vec3::Y * above_fight;
-        let left = self.settling.follow_left_grip(root_turn * self.body.grip_position(Side::Left) + lifted, &limits, seconds);
-        self.body.move_hand(Side::Left, root_turn.inverse() * (left - lifted));
-        let wanted = self.body.settled_limbs(&limits, root_turn, self.root.y, seconds);
-        self.body.take_limb_turns(&wanted, root_turn);
+        if holds_handle {
+            let lifted = Vec3::Y * above_fight;
+            let limits = MotionLimits { fade_rate: limits.fade_rate.max(HANDLE_FADE_RATE), ..limits };
+            let left = self.settling.follow_left_grip(root_turn * self.body.grip_position(Side::Left) + lifted, &limits, seconds);
+            self.body.move_hand(Side::Left, root_turn.inverse() * (left - lifted));
+        }
+        self.body.settle_limbs(&limits, root_turn, self.root.y, seconds);
+        self.rise_from_ground(seconds);
+    }
+
+    // Lifts the whole body when a part of it would be in the ground, quickly but not at once.
+    fn rise_from_ground(&mut self, seconds: f32) {
+        let missing = self.body.missing_height(self.root.y);
+        let step = FASTEST_RISE * seconds;
+        self.raised = missing.clamp(self.raised - step, self.raised + step).max(missing - DEEPEST_IN_GROUND).max(0.0);
+        self.body.raise(self.raised);
+    }
+
+    // Later corrections may still have turned a knee into the ground.
+    fn keep_joints_above_ground(&mut self, seconds: f32) {
+        self.lifted_joints = self.body.sunken_depth(self.root.y).max(self.lifted_joints - FASTEST_RISE * seconds).max(0.0);
+        self.body.raise(self.lifted_joints);
     }
 
     fn measure_velocities(&mut self, pose: &Pose, fight_seconds: f32) {
@@ -959,7 +1042,7 @@ impl Puppet {
         if !self.weapon.style.is_held() {
             return;
         }
-        let wanted = self.weapon.clear_direction(self.weapon.wanted_direction(root_turn, self.pitch), self.world_grips(root_turn), root_turn);
+        let wanted = self.weapon.clear_direction(self.weapon.wanted_direction(root_turn, self.tipped), self.world_grips(root_turn), root_turn);
         self.settled_direction = self.settling.follow_weapon(wanted, &self.motion_limits, seconds);
         self.point_blade_at_target(root_turn);
         self.hold_above_ground(root_turn);
@@ -967,19 +1050,19 @@ impl Puppet {
     }
 
     // After an abrupt change the second hand lets go of the handle until its arm has caught up.
-    fn keep_second_hand_on_handle(&mut self, root_turn: Quat) {
-        self.holds_with_second_hand = false;
-        let Some(below) = self.left_grip_below.filter(|_| self.both_hands.position > 0.005).map(|slide| slide.position) else {
-            return;
-        };
+    fn bring_second_hand_to_handle(&mut self, root_turn: Quat) {
+        if let Some(gap) = self.second_hand_gap(root_turn) {
+            let nearness = 1.0 - smooth(gap.length() / LARGEST_HAND_CORRECTION);
+            let left = self.body.grip_position(Side::Left);
+            self.body.move_hand(Side::Left, left + gap * (nearness * self.both_hands.position));
+        }
+    }
+
+    // From the left hand to its place on the handle.
+    fn second_hand_gap(&self, root_turn: Quat) -> Option<Vec3> {
+        let below = self.left_grip_below.filter(|_| self.both_hands.position > 0.005)?.position;
         let handle_down = root_turn.inverse() * -self.weapon.world_direction;
-        let left = self.body.grip_position(Side::Left);
-        let gap = self.body.grip_position(Side::Right) + handle_down * below - left;
-        let nearness = 1.0 - smooth(gap.length() / LARGEST_HAND_CORRECTION);
-        let correction = gap * (nearness * self.both_hands.position);
-        self.body.move_hand(Side::Left, left + correction);
-        let still_missing = (left + gap).distance(self.body.grip_position(Side::Left));
-        self.holds_with_second_hand = self.both_hands.position > 0.98 && still_missing < LARGEST_LOOSE_GRIP;
+        Some(self.body.grip_position(Side::Right) + handle_down * below - self.body.grip_position(Side::Left))
     }
 
     fn hold_above_ground(&mut self, root_turn: Quat) {
@@ -1039,7 +1122,7 @@ impl Puppet {
     fn write_frame(&mut self, root_turn: Quat, seconds: f32) {
         let root = self.root;
         let to_world = |point: Vec3| root + root_turn * point;
-        let wind_x = -self.heading.position.sin() * WIND_STRENGTH;
+        let wind = root_turn * Vec3::NEG_Z * WIND_STRENGTH;
         self.frame.cloth.clear();
         for cloth in &mut self.cloth {
             let tied_to = match cloth.tied_at.region {
@@ -1047,10 +1130,11 @@ impl Puppet {
                 _ => self.body.pelvis_position,
             };
             let anchor = tied_to + self.body.region(cloth.tied_at.region) * cloth.tied_at.offset;
-            cloth.update(to_world(anchor), seconds, wind_x);
+            cloth.update(to_world(anchor), seconds, wind);
             self.frame.cloth.push(cloth.strip());
         }
         self.body.write_local_rotations(&mut self.frame.bone_rotations);
+        self.frame.tossing_hand = tossing_side(self.weapon.weapon).index();
         self.frame.root_position = root;
         self.frame.root_heading = self.heading.position;
         self.frame.pelvis_translation = self.body.pelvis_translation();
@@ -1078,39 +1162,66 @@ fn has_height_in_pose(state: FighterState) -> bool {
     matches!(state, FighterState::Fallen | FighterState::Held)
 }
 
+// Part of the way around from one direction to the other, passing in front of the body on the right.
+fn turned_share(from: Vec3, to: Vec3, share: f32) -> Vec3 {
+    let between = Vec3::new(-1.0, 0.0, 0.2) * (share * (1.0 - share) * 2.0 * from.normalize().distance(to.normalize()) / 2.0);
+    from.normalize().lerp(to.normalize(), share) + between
+}
+
+fn tip_angle(turn: Quat) -> f32 {
+    turn.angle_between(Quat::IDENTITY)
+}
+
+fn thrower_at(view: &FighterView) -> Thrower {
+    Thrower { spot: view.spot, forward: view.forward() }
+}
+
+// A blow looks for the opponent even when the fight has stopped turning the fighter.
+fn aimed_heading(view: &FighterView, opponent: &FighterView) -> f32 {
+    let to_opponent = opponent.spot - view.spot;
+    if to_opponent.length() < 0.1 {
+        return view.facing;
+    }
+    view.facing + shortest_angle(view.facing, to_opponent.x.atan2(to_opponent.z)).clamp(-WIDEST_AIM, WIDEST_AIM)
+}
+
 // The fight moves the held body in a straight line from the distance at the grab, so that distance can be read back.
 fn grab_gap(thrower: &FighterView, held: &FighterView) -> f32 {
     let moved = (held.state_seconds / THROWN_FROM_TOP_SECONDS).clamp(0.0, 0.8);
-    let gap = (held.x - thrower.x).abs();
+    let gap = held.spot.distance(thrower.spot);
     ((gap - THROWN_FROM_TOP_GAP * moved) / (1.0 - moved)).clamp(0.4, 1.0)
+}
+
+// Any part of the body may touch the ground.
+fn rests_on_the_ground(state: FighterState) -> bool {
+    use FighterState::*;
+    matches!(state, Fallen | Lifted | Held | GettingUp | Dodging)
 }
 
 fn stands_on_feet(view: &FighterView) -> bool {
     use FighterState::*;
-    view.is_grounded && matches!(view.state, Stand | Strike | Stunned | Cast | Super | Victory | Throwing)
+    view.is_grounded && matches!(view.state, Stand | Strike | Stunned | Cast | Super | Victory | Throwing | Tossing | Protecting)
 }
 
 // How far the fight moved its own past: the shown position keeps this offset and lets it fade.
 fn rollback_correction(before: &FighterView, view: &FighterView, seconds: f32) -> Vec3 {
     let (old, new) = (before.path, view.path);
     if old.is_teleport && old.to == new.from {
-        return vec3(old.from[0] - old.to[0], old.from[1] - old.to[1], 0.0);
+        return old.from - old.to;
     }
     if old.from == new.from && old.to == new.to || old.to == new.from {
         return Vec3::ZERO;
     }
     let ticks_passed = (seconds * TICKS_PER_SECOND + old.share - new.share).round();
-    let correction = |axis: usize| {
-        let tick_step = old.to[axis] - old.from[axis];
-        if ticks_passed < 1.0 {
-            return old.from[axis] + tick_step * new.share - (new.from[axis] + (new.to[axis] - new.from[axis]) * new.share);
-        }
-        let skipped_ticks = ticks_passed - 1.0;
-        let missing = old.to[axis] + tick_step * skipped_ticks - new.from[axis];
-        let unsure = (0.03 + tick_step.abs()) * skipped_ticks;
-        missing.signum() * (missing.abs() - unsure).max(0.0)
-    };
-    vec3(correction(0), correction(1), 0.0)
+    let tick_step = old.to - old.from;
+    if ticks_passed < 1.0 {
+        return old.from + tick_step * new.share - new.from.lerp(new.to, new.share);
+    }
+    let skipped_ticks = ticks_passed - 1.0;
+    let missing = old.to + tick_step * skipped_ticks - new.from;
+    let unsure = |step: Vec3| (0.03 + step.length()) * skipped_ticks;
+    let certain = |missing: Vec3, step: Vec3| missing.normalize_or_zero() * (missing.length() - unsure(step)).max(0.0);
+    certain(missing * LEVEL, tick_step * LEVEL) + certain(missing * Vec3::Y, tick_step * Vec3::Y)
 }
 
 // The other hand slides along the handle when the arm is too short for its usual place.

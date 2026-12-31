@@ -8,7 +8,8 @@ use glam::{Quat, Vec3};
 use serde::Deserialize;
 
 use crate::body::{FighterBody, PoseOptions};
-use crate::choreography::{Airborne, Moment, PLANTED_SHARE, Stride, compose_pose, join_hands};
+use crate::choreography::{Airborne, Moment, compose_pose, join_hands};
+use crate::gait::Gait;
 use crate::joints::{JOINT_NAMES, Side};
 use crate::moves::{Clip, MoveLibrary};
 use crate::personality::emote_pose;
@@ -40,8 +41,6 @@ struct BrowserPose {
     step: Option<u8>,
     strike_seconds: f32,
     stride: f32,
-    stride_phase: f32,
-    forward: f32,
     block: f32,
     victory: f32,
     height: f32,
@@ -59,17 +58,17 @@ struct BrowserPose {
     direction: [f32; 3],
 }
 
-pub fn preview_file(path: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../preview/assets").join(path)
+pub fn asset_file(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../shadow_powers/assets").join(path)
 }
 
 pub fn load_moves() -> Arc<MoveLibrary> {
-    let text = |name: &str| std::fs::read_to_string(preview_file(&format!("motion/{name}.json"))).unwrap();
+    let text = |name: &str| std::fs::read_to_string(asset_file(&format!("motion/{name}.json"))).unwrap();
     Arc::new(MoveLibrary::from_json(&text("moves"), &text("personalities")).unwrap())
 }
 
 pub fn load_skeleton(model: &str) -> Arc<Skeleton> {
-    let bytes = std::fs::read(preview_file(&format!("warriors/{model}.glb"))).unwrap();
+    let bytes = std::fs::read(asset_file(&format!("warriors/{model}.glb"))).unwrap();
     Arc::new(Skeleton::from_glb(&bytes).unwrap())
 }
 
@@ -95,7 +94,8 @@ fn poses_match_the_browser_version() {
     let (mut worst_distance, mut worst_degrees) = (0.0_f32, 0.0_f32);
     let mut failures = Vec::new();
     let root_turn = Quat::from_rotation_y(FRAC_PI_2);
-    for (index, expected) in fixture.poses.iter().enumerate() {
+    // The browser version only knew steps along a line; they are done differently now.
+    for (index, expected) in fixture.poses.iter().enumerate().filter(|(_, pose)| pose.stride == 0.0) {
         let body = bodies
             .entry(expected.model.clone())
             .or_insert_with(|| FighterBody::new(load_skeleton(&expected.model)).unwrap());
@@ -131,7 +131,6 @@ fn poses_match_the_browser_version() {
             _ => FighterName::Kenji,
         };
         let personality = moves.personality(fighter);
-        let walk = personality.walk;
         let expected_hips = Vec3::from(expected.joints[0]);
         let mut pose = compose_pose(
             &moves,
@@ -146,13 +145,7 @@ fn poses_match_the_browser_version() {
                 },
                 style,
                 strike,
-                stride: Stride {
-                    weight: expected.stride,
-                    phase: expected.stride_phase,
-                    forward: expected.forward,
-                    reach: walk.stride * PLANTED_SHARE / 2.0 / BROWSER_POSE_SCALE,
-                    walk,
-                },
+                gait: Gait::default(),
                 block: expected.block,
                 parry: 0.0,
                 duck: expected.duck,
@@ -161,7 +154,10 @@ fn poses_match_the_browser_version() {
                 victory: expected.victory,
                 airborne: (expected.height > 0.0).then(|| Airborne { height: expected.height, climb: (expected.lift_speed / 4.7).clamp(-1.0, 1.0) }),
                 flips: false,
-                flip_turn: 0.0,
+                flip_turn: Quat::IDENTITY,
+                lies_on_front: false,
+                evasion: None,
+                gesture: None,
                 rush_phase: 0.0,
                 throw: (state == FighterState::Throwing).then(|| ThrowMoment {
                     style: personality.throw,

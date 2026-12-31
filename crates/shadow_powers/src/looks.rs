@@ -4,8 +4,10 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
 
-pub const LIMB_COUNT_MAXIMUM: usize = 40;
-pub const FLOOR_LIGHT_COUNT_MAXIMUM: usize = 6;
+pub const WARRIOR_COUNT_MAXIMUM: usize = 4;
+pub const LIMBS_PER_WARRIOR: usize = 16;
+pub const LIMB_COUNT_MAXIMUM: usize = WARRIOR_COUNT_MAXIMUM * LIMBS_PER_WARRIOR;
+pub const FLOOR_LIGHT_COUNT_MAXIMUM: usize = 8;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins((
@@ -44,15 +46,26 @@ impl Material for ArenaLayerMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
     }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
 }
 
-/// eye: distance, height, reach. picture_range: low, high, brightness, shadow strength. counts: limbs, lights.
+/// Each warrior: place, then how many limbs are in use. A limb start carries the limb's radius.
 #[derive(Clone, Copy, Debug, ShaderType)]
 pub struct FloorLook {
-    pub eye: Vec4,
-    pub picture_range: Vec4,
-    pub sun: Vec4,
-    pub counts: Vec4,
+    pub sun: Vec3,
+    pub brightness: f32,
+    pub shadow_strength: f32,
+    pub light_count: u32,
+    pub warriors: [Vec4; WARRIOR_COUNT_MAXIMUM],
     pub limb_starts: [Vec4; LIMB_COUNT_MAXIMUM],
     pub limb_ends: [Vec4; LIMB_COUNT_MAXIMUM],
     pub light_places: [Vec4; FLOOR_LIGHT_COUNT_MAXIMUM],
@@ -163,6 +176,16 @@ impl Material for MistMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::events::FightEvent;
-use crate::fighter::FighterState;
+use crate::fighter::{ARENA_RADIUS_UM, FighterState};
+use crate::ground::Ground;
 use crate::hits::HitSource;
 use crate::input::Buttons;
 use crate::roster::{FighterName, Weapon};
@@ -65,7 +66,7 @@ fn the_slam_lands_620_ms_after_the_grab_and_the_thrower_needs_420_ms_to_recover(
     let slam_ticks = ticks_until(&mut scenario, 1, FighterState::Fallen);
     assert!((36..=38).contains(&slam_ticks), "{slam_ticks}");
     let fighters = &scenario.fight.fighters;
-    let gap_um = (fighters[1].x_um - fighters[0].x_um).abs();
+    let gap_um = fighters[0].spot.distance_um(fighters[1].spot);
     assert!((600_000..750_000).contains(&gap_um), "{gap_um}");
     scenario.events.clear();
     let recovery_ticks = ticks_until(&mut scenario, 0, FighterState::Stand);
@@ -75,11 +76,13 @@ fn the_slam_lands_620_ms_after_the_grab_and_the_thrower_needs_420_ms_to_recover(
 #[test]
 fn a_throw_at_the_wall_moves_the_thrower_back_instead_of_shortening_the_slam() {
     let mut scenario = grabbed_after_a_tap();
-    scenario.fight.fighters[0].x_um = 4_000_000;
+    scenario.fight.fighters[0].spot = Ground::new(8_700_000, 0);
     scenario.run(45, NONE, NONE);
-    let [thrower, thrown] = &scenario.fight.fighters;
-    assert!(thrown.x_um <= 4_300_000);
-    assert!(thrown.x_um - thrower.x_um > 600_000);
+    let [thrower, thrown] = &scenario.fight.fighters[..] else {
+        unreachable!()
+    };
+    assert!(thrown.spot.length_um() <= ARENA_RADIUS_UM);
+    assert!(thrown.spot.distance_um(thrower.spot) > 600_000);
 }
 
 #[test]
@@ -137,8 +140,10 @@ fn pressing_throw_soon_after_the_grab_escapes_without_damage() {
         );
         assert_eq!(scenario.health_lost(0), 0);
         if has_escaped {
-            let [first, second] = &scenario.fight.fighters;
-            assert!(second.x_um - first.x_um > 1_200_000);
+            let [first, second] = &scenario.fight.fighters[..] else {
+                unreachable!()
+            };
+            assert!(second.spot.distance_um(first.spot) > 1_200_000);
             assert_eq!(
                 [first.state, second.state],
                 [FighterState::Stand; 2],
@@ -153,8 +158,10 @@ fn two_throws_at_once_break_each_other_and_the_earlier_one_wins_otherwise() {
     let mut together = fists_duel(850);
     together.run(1, THROW, THROW);
     together.run(12, NONE, NONE);
-    let [first, second] = &together.fight.fighters;
-    assert_eq!(first.x_um, -second.x_um);
+    let [first, second] = &together.fight.fighters[..] else {
+        unreachable!()
+    };
+    assert_eq!(first.spot, -second.spot);
     assert_eq!([first.state, second.state], [FighterState::Stunned; 2]);
     assert_eq!(together.health_lost(0) + together.health_lost(1), 0);
 
@@ -181,8 +188,8 @@ fn high_strikes_pass_over_a_duck_and_the_others_do_not() {
         for (button, step) in [
             (Buttons::ATTACK, StrikeKind::Attack { step: 0 }),
             (Buttons::KICK, StrikeKind::Kick { step: 0 }),
-            (Buttons::RIGHT | Buttons::ATTACK, StrikeKind::HeavyAttack),
-            (Buttons::RIGHT | Buttons::KICK, StrikeKind::FrontKick),
+            (Buttons::FORWARD | Buttons::ATTACK, StrikeKind::HeavyAttack),
+            (Buttons::FORWARD | Buttons::KICK, StrikeKind::FrontKick),
         ] {
             let mut scenario = Scenario::new(
                 (FighterName::Leo, weapon),
@@ -209,11 +216,11 @@ fn high_strikes_pass_over_a_duck_and_the_others_do_not() {
 #[test]
 fn ducking_stops_walking_gives_way_to_block_and_allows_attacks() {
     let mut scenario = fists_duel(2600);
-    scenario.run(10, Buttons::RIGHT, NONE);
-    scenario.run(15, Buttons::RIGHT | Buttons::DUCK, NONE);
-    let x_um = scenario.fight.fighters[0].x_um;
-    scenario.run(10, Buttons::RIGHT | Buttons::DUCK, NONE);
-    assert!((scenario.fight.fighters[0].x_um - x_um).abs() < 5000);
+    scenario.run(10, Buttons::FORWARD, NONE);
+    scenario.run(15, Buttons::FORWARD | Buttons::DUCK, NONE);
+    let spot = scenario.fight.fighters[0].spot;
+    scenario.run(10, Buttons::FORWARD | Buttons::DUCK, NONE);
+    assert!(scenario.fight.fighters[0].spot.distance_um(spot) < 5000);
 
     scenario.run(1, Buttons::DUCK | Buttons::BLOCK, NONE);
     let fighter = &scenario.fight.fighters[0];
@@ -233,8 +240,8 @@ fn void_pull_drags_the_opponent_close() {
         4000,
     );
     scenario.tap(Buttons::POWER, 80);
-    let [first, second] = &scenario.fight.fighters;
-    assert!(second.x_um - first.x_um < 1_100_000);
+    let fighters = &scenario.fight.fighters;
+    assert!(fighters[1].spot.distance_um(fighters[0].spot) < 1_100_000);
 }
 
 #[test]
@@ -243,7 +250,8 @@ fn throwing_over_and_over_always_leaves_a_chance_to_act() {
     let (mut free_ticks, mut grabs) = (0, 0);
     let mut fewest_free_ticks = u32::MAX;
     for tick in 0..900 {
-        let gap_um = scenario.fight.fighters[1].x_um - scenario.fight.fighters[0].x_um;
+        let fighters = &scenario.fight.fighters;
+        let gap_um = fighters[1].spot.distance_um(fighters[0].spot);
         let press = if tick % 2 == 0 && gap_um < 900_000 {
             THROW
         } else {
@@ -251,7 +259,7 @@ fn throwing_over_and_over_always_leaves_a_chance_to_act() {
         };
         scenario.events.clear();
         scenario.fight.fighters[1].health_milli = 100_000;
-        scenario.run(1, Buttons::RIGHT | press, NONE);
+        scenario.run(1, Buttons::FORWARD | press, NONE);
         if has_grabbed(&scenario) {
             if grabs > 0 {
                 fewest_free_ticks = fewest_free_ticks.min(free_ticks);

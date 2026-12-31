@@ -1,22 +1,31 @@
 use crate::checksum::checksum_of;
 use crate::events::FightEvent;
 use crate::fighter::{Fighter, FighterActions, FighterState, SUPER_CHARGE_CENTITICKS, push_apart};
-use crate::hits::Hit;
+use crate::ground::Ground;
+use crate::hits::{Hit, HitOutcome, HitSource};
 use crate::input::{Buttons, Controls, InputReader, PlayerInput};
+use crate::players::{PLAYERS_MAXIMUM, TEAM_COUNT, are_opponents, first_target, team_of};
 use crate::powers::{ActivePower, PowerScene};
+use crate::protection::{Protection, TEAM_PROTECTION_REACH_UM};
 use crate::random::SeededRandom;
 use crate::roster::{FighterName, Weapon};
 use crate::throws::resolve_throws;
-use crate::units::{CENTITICKS_PER_TICK, centiticks_from_ms, um_from_mm};
+use crate::tools::FlyingTool;
+use crate::units::{CENTITICKS_PER_TICK, amount_over, centiticks_from_ms, um_from_mm};
 
 pub const ROUND_CENTITICKS: i32 = centiticks_from_ms(60_000);
+pub const TEAM_ROUND_CENTITICKS: i32 = centiticks_from_ms(120_000);
 pub const WINS_NEEDED: u32 = 2;
 const LOWEST_HEALTH_PERCENT: i32 = 10;
 const HIGHEST_HEALTH_PERCENT: i32 = 1000;
 pub const SUDDEN_DEATH_HEALTH_PERCENT: i32 = 25;
 const DRAWS_BEFORE_SUDDEN_DEATH: u32 = 2;
 
-const START_X_UM: [i32; 2] = [-um_from_mm(1350), um_from_mm(1350)];
+const ENERGY_PER_SECOND_MILLI: i32 = 1300;
+const DUEL_START: Ground = Ground::new(um_from_mm(-1500), 0);
+const TEAM_START: Ground = Ground::new(um_from_mm(-2800), um_from_mm(1300));
+const TIME_TO_ANSWER_A_SUPER_CENTITICKS: i32 = centiticks_from_ms(170);
+const TELEPORTED_BEYOND_UM: i32 = um_from_mm(350);
 const INTRO_TICKS: u32 = 72;
 const VICTORY_POSE_TICKS: u32 = 114;
 const ROUND_END_TICKS: u32 = 240;
@@ -46,9 +55,10 @@ impl FighterChoice {
     }
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+/// Players 0 and 2 are one team, players 1 and 3 the other.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct MatchSetup {
-    pub choices: [FighterChoice; 2],
+    pub choices: Vec<FighterChoice>,
     pub seed: u64,
 }
 
@@ -81,35 +91,98 @@ pub struct Match {
     phase: MatchPhase,
     phase_ticks: u32,
     clock_centiticks: i32,
-    hit_stop_centiticks: i32,
     slow_motion_centiticks: i32,
     super_pause_centiticks: i32,
-    super_pause_casters: [bool; 2],
-    pub(crate) fighters: [Fighter; 2],
+    super_pause_casters: Vec<usize>,
+    wins: [u32; TEAM_COUNT],
+    pub(crate) damage_dealt_milli: [i32; TEAM_COUNT],
+    pub(crate) fighters: Vec<Fighter>,
     powers: Vec<ActivePower>,
-    input_readers: [InputReader; 2],
+    flying_tools: Vec<FlyingTool>,
+    input_readers: Vec<InputReader>,
     random: SeededRandom,
+}
+
+fn start_spot(player: usize, player_count: usize) -> Ground {
+    let place = if player_count <= TEAM_COUNT {
+        DUEL_START
+    } else {
+        TEAM_START
+    };
+    let row = if player < TEAM_COUNT { 1 } else { -1 };
+    if team_of(player) == 0 {
+        Ground::new(place.x_um, place.z_um * row)
+    } else {
+        Ground::new(-place.x_um, place.z_um * row)
+    }
 }
 
 impl Match {
     pub fn new(setup: &MatchSetup) -> Self {
-        Self {
+        let player_count = setup.choices.len();
+        assert!((TEAM_COUNT..=PLAYERS_MAXIMUM).contains(&player_count));
+        let mut fight = Self {
             tick: 0,
             round: 1,
             drawn_rounds: 0,
             phase: MatchPhase::Intro,
             phase_ticks: 0,
-            clock_centiticks: ROUND_CENTITICKS,
-            hit_stop_centiticks: 0,
+            clock_centiticks: 0,
             slow_motion_centiticks: 0,
             super_pause_centiticks: 0,
-            super_pause_casters: [false; 2],
-            fighters: [0, 1]
-                .map(|player| Fighter::new(player, setup.choices[player], START_X_UM[player])),
+            super_pause_casters: Vec::new(),
+            wins: [0; TEAM_COUNT],
+            damage_dealt_milli: [0; TEAM_COUNT],
+            fighters: setup
+                .choices
+                .iter()
+                .enumerate()
+                .map(|(player, choice)| {
+                    Fighter::new(
+                        player,
+                        *choice,
+                        first_target(player, player_count),
+                        start_spot(player, player_count),
+                    )
+                })
+                .collect(),
             powers: Vec::new(),
-            input_readers: Default::default(),
+            flying_tools: Vec::new(),
+            input_readers: vec![InputReader::default(); player_count],
             random: SeededRandom::new(setup.seed),
+        };
+        fight.clock_centiticks = fight.round_centiticks();
+        fight
+    }
+
+    pub fn is_team_fight(&self) -> bool {
+        self.fighters.len() > TEAM_COUNT
+    }
+
+    fn round_centiticks(&self) -> i32 {
+        if self.is_team_fight() {
+            TEAM_ROUND_CENTITICKS
+        } else {
+            ROUND_CENTITICKS
         }
+    }
+
+    pub fn wins(&self, team: usize) -> u32 {
+        self.wins[team]
+    }
+
+    pub fn flying_tools(&self) -> &[FlyingTool] {
+        &self.flying_tools
+    }
+
+    fn is_team_defeated(&self, team: usize) -> bool {
+        self.team(team).all(Fighter::is_defeated)
+    }
+
+    fn team(&self, team: usize) -> impl Iterator<Item = &Fighter> {
+        self.fighters
+            .iter()
+            .filter(move |fighter| team_of(fighter.player) == team)
     }
 
     pub fn tick(&self) -> u32 {
@@ -136,7 +209,7 @@ impl Match {
         (self.clock_centiticks as u32).div_ceil(6000)
     }
 
-    pub fn fighters(&self) -> &[Fighter; 2] {
+    pub fn fighters(&self) -> &[Fighter] {
         &self.fighters
     }
 
@@ -144,16 +217,12 @@ impl Match {
         &self.powers
     }
 
-    pub fn is_in_hit_stop(&self) -> bool {
-        self.hit_stop_centiticks > 0
-    }
-
     pub fn is_in_slow_motion(&self) -> bool {
         self.slow_motion_centiticks > 0
     }
 
-    pub fn super_pause_casters(&self) -> Option<[bool; 2]> {
-        (self.super_pause_centiticks > 0).then_some(self.super_pause_casters)
+    pub fn is_paused_for_super(&self) -> bool {
+        self.super_pause_centiticks > 0
     }
 
     pub fn winner(&self) -> Option<usize> {
@@ -168,20 +237,19 @@ impl Match {
         checksum_of(self)
     }
 
-    pub fn advance(&mut self, inputs: [PlayerInput; 2], events: &mut Vec<FightEvent>) {
+    pub fn advance(&mut self, inputs: &[PlayerInput], events: &mut Vec<FightEvent>) {
         self.tick += 1;
         self.phase_ticks += 1;
+        let nobody_moves = vec![Controls::default(); self.fighters.len()];
         if self.winner().is_some() {
-            return self.advance_world(CENTITICKS_PER_TICK, Default::default(), events);
+            return self.advance_world(CENTITICKS_PER_TICK, &nobody_moves, events);
         }
-        let controls = [0, 1].map(|player: usize| {
-            let forward = if self.fighters[player].facing > 0 {
-                Buttons::RIGHT
-            } else {
-                Buttons::LEFT
-            };
-            self.input_readers[player].read(inputs[player], forward)
-        });
+        let controls: Vec<Controls> = self
+            .input_readers
+            .iter_mut()
+            .zip(inputs)
+            .map(|(reader, input)| reader.read(*input))
+            .collect();
         self.slow_motion_centiticks = (self.slow_motion_centiticks - CENTITICKS_PER_TICK).max(0);
         self.advance_phase(events);
         if self.phase_ticks == 0 || self.winner().is_some() {
@@ -189,12 +257,13 @@ impl Match {
         }
         let centiticks = self.next_time_step();
         if self.phase == MatchPhase::Fight {
-            self.advance_world(centiticks, controls, events);
-            if self.clock_centiticks == 0 || self.fighters.iter().any(Fighter::is_defeated) {
+            self.advance_world(centiticks, &controls, events);
+            if self.clock_centiticks == 0 || (0..TEAM_COUNT).any(|team| self.is_team_defeated(team))
+            {
                 self.end_round(events);
             }
         } else {
-            self.advance_world(centiticks, Default::default(), events);
+            self.advance_world(centiticks, &nobody_moves, events);
         }
     }
 
@@ -215,23 +284,24 @@ impl Match {
             MatchPhase::RoundOver(RoundOutcome {
                 winner: Some(winner),
                 ..
-            }) if self.phase_ticks > VICTORY_POSE_TICKS => self.pose_if_standing(winner),
+            }) if self.phase_ticks > VICTORY_POSE_TICKS => self.pose_winners(winner),
             _ => {}
         }
     }
 
-    fn pose_if_standing(&mut self, winner: usize) {
-        let fighter = &mut self.fighters[winner];
-        if fighter.state == FighterState::Stand && fighter.is_grounded() {
-            fighter.enter(FighterState::Victory);
+    fn pose_winners(&mut self, winner: usize) {
+        for fighter in &mut self.fighters {
+            if team_of(fighter.player) == winner
+                && fighter.state == FighterState::Stand
+                && fighter.is_grounded()
+            {
+                fighter.enter(FighterState::Victory);
+            }
         }
     }
 
-    fn next_time_step(&mut self) -> i32 {
-        if self.hit_stop_centiticks > 0 {
-            self.hit_stop_centiticks = (self.hit_stop_centiticks - CENTITICKS_PER_TICK).max(0);
-            HIT_STOP_CENTITICKS_PER_TICK
-        } else if self.slow_motion_centiticks > 0 {
+    fn next_time_step(&self) -> i32 {
+        if self.slow_motion_centiticks > 0 {
             SLOW_MOTION_CENTITICKS_PER_TICK
         } else {
             CENTITICKS_PER_TICK
@@ -241,57 +311,116 @@ impl Match {
     fn advance_world(
         &mut self,
         centiticks: i32,
-        controls: [Controls; 2],
+        controls: &[Controls],
         events: &mut Vec<FightEvent>,
     ) {
         let mut actions = FighterActions::default();
-        let views = [1, 0].map(|opponent: usize| self.fighters[opponent].seen_by_opponent());
-        let x_before_um = [0, 1].map(|player: usize| self.fighters[player].x_um);
-        let health_before_milli = [0, 1].map(|player: usize| self.fighters[player].health_milli);
-        let is_paused_for_super = self.super_pause_centiticks > 0;
-        for player in 0..2 {
-            if !is_paused_for_super {
-                self.fighters[player].update(
-                    centiticks,
-                    controls[player],
-                    views[player],
-                    &mut actions,
-                    events,
-                );
-            } else {
-                self.fighters[player].note_presses(controls[player].pressed);
-                if self.super_pause_casters[player] {
-                    self.fighters[player].update(
-                        centiticks,
-                        Controls::default(),
-                        views[player],
-                        &mut actions,
-                        events,
-                    );
+        let everyone: Vec<_> = self.fighters.iter().map(Fighter::sighting).collect();
+        let mut spots_before: Vec<Ground> =
+            self.fighters.iter().map(|fighter| fighter.spot).collect();
+        let could_be_passed: Vec<bool> = self.fighters.iter().map(Fighter::can_be_passed).collect();
+        let health_before_milli: Vec<i32> = self
+            .fighters
+            .iter()
+            .map(|fighter| fighter.health_milli)
+            .collect();
+        let is_paused_for_super = self.is_paused_for_super();
+        let is_fighting = self.phase == MatchPhase::Fight;
+        for (fighter, controls) in self.fighters.iter_mut().zip(controls) {
+            let mut controls = *controls;
+            if is_paused_for_super {
+                fighter.note_presses(controls.pressed);
+                if !self.super_pause_casters.contains(&fighter.player) {
+                    continue;
                 }
+                controls = Controls::default();
+            } else if is_fighting && !fighter.is_defeated() {
+                fighter.gain_energy(amount_over(ENERGY_PER_SECOND_MILLI, centiticks));
+                fighter.belt.refill(fighter.name.tool(), centiticks);
             }
+            let own_centiticks = if fighter.hit_stop_centiticks > 0 {
+                fighter.hit_stop_centiticks = (fighter.hit_stop_centiticks - centiticks).max(0);
+                centiticks.min(HIT_STOP_CENTITICKS_PER_TICK)
+            } else {
+                centiticks
+            };
+            fighter.update(own_centiticks, controls, &everyone, &mut actions, events);
         }
         if is_paused_for_super {
             self.super_pause_centiticks = (self.super_pause_centiticks - centiticks).max(0);
-        } else if self.phase == MatchPhase::Fight {
+        } else if is_fighting {
             self.clock_centiticks = (self.clock_centiticks - centiticks).max(0);
         }
-        if actions.has_started_super.contains(&true) {
-            self.super_pause_centiticks = SUPER_CHARGE_CENTITICKS;
-            self.super_pause_casters = actions.has_started_super;
+        if !actions.super_casters.is_empty() && !self.is_team_fight() {
+            self.super_pause_centiticks =
+                SUPER_CHARGE_CENTITICKS - TIME_TO_ANSWER_A_SUPER_CENTITICKS;
+            self.super_pause_casters = std::mem::take(&mut actions.super_casters);
         }
-        push_apart(&mut self.fighters, x_before_um, centiticks);
         self.land_hits(&actions.hits, events);
         if !is_paused_for_super {
-            let is_fighting = self.phase == MatchPhase::Fight;
-            let slam = resolve_throws(
-                &mut self.fighters,
-                controls.map(|controls| controls.pressed),
-                is_fighting,
-                events,
-            );
-            self.land_hits(slam.as_slice(), events);
+            let pressed: Vec<Buttons> = controls.iter().map(|controls| controls.pressed).collect();
+            let slams = resolve_throws(&mut self.fighters, &pressed, is_fighting, events);
+            self.land_hits(&slams, events);
         }
+        self.begin_protections(&actions.protections, events);
+        self.release_powers(&actions, events);
+        self.advance_powers(centiticks, events);
+        self.advance_tools(centiticks, events);
+        for ((fighter, spot_before), could_be_passed) in self
+            .fighters
+            .iter()
+            .zip(&mut spots_before)
+            .zip(could_be_passed)
+        {
+            let has_teleported = fighter.spot.distance_um(*spot_before) > TELEPORTED_BEYOND_UM;
+            if has_teleported || could_be_passed {
+                *spot_before = fighter.spot;
+            }
+        }
+        push_apart(&mut self.fighters, &spots_before, centiticks);
+        for (fighter, health_milli) in self.fighters.iter().zip(health_before_milli) {
+            self.damage_dealt_milli[1 - team_of(fighter.player)] +=
+                (health_milli - fighter.health_milli).max(0);
+        }
+    }
+
+    fn begin_protections(
+        &mut self,
+        protections: &[(usize, Buttons)],
+        events: &mut Vec<FightEvent>,
+    ) {
+        for &(player, held) in protections {
+            let kind = self.fighters[player].name.protection();
+            let from = self.fighters[player].spot;
+            if self.fighters[player].state != FighterState::Protecting {
+                continue;
+            }
+            for fighter in &mut self.fighters {
+                let is_covered = fighter.player == player
+                    || kind.spec().covers_team
+                        && !are_opponents(fighter.player, player)
+                        && !fighter.is_defeated()
+                        && fighter.spot.distance_um(from) < TEAM_PROTECTION_REACH_UM;
+                if is_covered {
+                    fighter.begin_protection(Protection::begin(kind));
+                }
+            }
+            events.push(FightEvent::Protected {
+                player,
+                protection: kind,
+            });
+            if kind.spec().blinks {
+                self.fighters[player].blink(held);
+                events.push(FightEvent::ShadowStepped {
+                    player,
+                    from,
+                    to: self.fighters[player].spot,
+                });
+            }
+        }
+    }
+
+    fn release_powers(&mut self, actions: &FighterActions, events: &mut Vec<FightEvent>) {
         for release in &actions.releases {
             if matches!(
                 self.fighters[release.caster].state,
@@ -305,10 +434,10 @@ impl Match {
                 });
             }
         }
-        self.advance_powers(centiticks, events);
-        for (player, health_milli) in health_before_milli.into_iter().enumerate() {
-            self.fighters[1 - player].damage_dealt_milli +=
-                health_milli - self.fighters[player].health_milli;
+        for &player in &actions.tosses {
+            if self.fighters[player].state == FighterState::Tossing {
+                FlyingTool::thrown_by(&self.fighters, player, &mut self.flying_tools, events);
+            }
         }
     }
 
@@ -328,29 +457,57 @@ impl Match {
         self.land_hits(&hits, events);
     }
 
+    fn advance_tools(&mut self, centiticks: i32, events: &mut Vec<FightEvent>) {
+        let mut hits = Vec::new();
+        let fighters = &self.fighters;
+        self.flying_tools
+            .retain_mut(|tool| tool.advance(centiticks, fighters, &mut hits));
+        self.land_hits(&hits, events);
+    }
+
     fn land_hits(&mut self, hits: &[Hit], events: &mut Vec<FightEvent>) {
         if self.phase != MatchPhase::Fight {
             return;
         }
+        let mut paybacks = Vec::new();
         for hit in hits {
-            if let Some(hit_stop_centiticks) = hit.land(&mut self.fighters, events) {
-                self.hit_stop_centiticks = hit_stop_centiticks;
+            match hit.land(&mut self.fighters, events) {
+                HitOutcome::PaidBack(payback) => paybacks.push((hit, payback)),
+                HitOutcome::Reflected => self.send_back(hit),
+                HitOutcome::Missed | HitOutcome::Landed => {}
             }
+        }
+        for (hit, payback) in paybacks {
+            hit.pay_back(&payback, &mut self.fighters[hit.attacker], events);
+        }
+    }
+
+    fn send_back(&mut self, hit: &Hit) {
+        match hit.source {
+            HitSource::Tool(kind) => {
+                self.flying_tools
+                    .push(FlyingTool::reflected(hit, kind, &self.fighters));
+            }
+            HitSource::Power(kind) => {
+                self.powers
+                    .push(ActivePower::reflected(hit, kind, &self.fighters));
+            }
+            _ => {}
         }
     }
 
     fn end_round(&mut self, events: &mut Vec<FightEvent>) {
-        let [first, second] = &self.fighters;
+        let [first, second] = [0, 1].map(|team| self.share_of_health(team));
         let outcome = RoundOutcome {
-            winner: match share_of_health(first, second).cmp(&share_of_health(second, first)) {
+            winner: match first.cmp(&second) {
                 std::cmp::Ordering::Greater => Some(0),
                 std::cmp::Ordering::Less => Some(1),
                 std::cmp::Ordering::Equal => None,
             },
-            is_knockout: first.is_defeated() || second.is_defeated(),
+            is_knockout: (0..TEAM_COUNT).any(|team| self.is_team_defeated(team)),
         };
         if let Some(winner) = outcome.winner {
-            self.fighters[winner].wins += 1;
+            self.wins[winner] += 1;
         }
         if outcome.is_knockout {
             self.slow_motion_centiticks = KNOCKOUT_SLOW_MOTION_CENTITICKS;
@@ -360,19 +517,28 @@ impl Match {
         events.push(FightEvent::RoundEnded(outcome));
     }
 
+    // Millionths of the team's full health, so handicaps count the same on both sides.
+    fn share_of_health(&self, team: usize) -> i64 {
+        let total = |health: fn(&Fighter) -> i32| -> i64 {
+            self.team(team)
+                .map(|fighter| i64::from(health(fighter)))
+                .sum()
+        };
+        total(|fighter| fighter.health_milli) * 1_000_000 / total(Fighter::full_health_milli)
+    }
+
     fn finish_round(&mut self, outcome: RoundOutcome, events: &mut Vec<FightEvent>) {
         self.powers.clear();
+        self.flying_tools.clear();
         self.phase_ticks = 0;
-        self.hit_stop_centiticks = 0;
         self.slow_motion_centiticks = 0;
         self.super_pause_centiticks = 0;
         if let Some(winner) = outcome.winner {
-            if self.fighters[winner].wins >= WINS_NEEDED {
+            if self.wins[winner] >= WINS_NEEDED {
                 return self.end_match(winner, MatchDecider::Wins, events);
             }
         } else if self.is_sudden_death() {
-            let [first, second] =
-                [0, 1].map(|player: usize| self.fighters[player].damage_dealt_milli);
+            let [first, second] = self.damage_dealt_milli;
             return if first == second {
                 let winner = self.random.between(0, 1) as usize;
                 self.end_match(winner, MatchDecider::CoinToss, events)
@@ -388,24 +554,24 @@ impl Match {
         }
         self.round += 1;
         self.phase = MatchPhase::Intro;
-        self.clock_centiticks = ROUND_CENTITICKS;
+        self.clock_centiticks = self.round_centiticks();
         let start_health_percent = if self.is_sudden_death() {
             SUDDEN_DEATH_HEALTH_PERCENT
         } else {
             100
         };
-        self.fighters = [0, 1].map(|player| {
-            self.fighters[player].ready_for_next_round(START_X_UM[player], start_health_percent)
-        });
+        let player_count = self.fighters.len();
+        for fighter in &mut self.fighters {
+            *fighter = fighter.ready_for_next_round(
+                first_target(fighter.player, player_count),
+                start_spot(fighter.player, player_count),
+                start_health_percent,
+            );
+        }
     }
 
     fn end_match(&mut self, winner: usize, decided_by: MatchDecider, events: &mut Vec<FightEvent>) {
         self.phase = MatchPhase::MatchOver { winner };
         events.push(FightEvent::MatchEnded { winner, decided_by });
     }
-}
-
-// Compares health as a share of each fighter's own full health without dividing.
-fn share_of_health(fighter: &Fighter, opponent: &Fighter) -> i64 {
-    i64::from(fighter.health_milli) * i64::from(opponent.full_health_milli())
 }

@@ -1,52 +1,28 @@
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 use fight_core::{FighterState, PowerKind};
 use glam::{Quat, Vec3, vec3};
 
 use crate::casts::pose_cast;
+use crate::evasion::{Evasion, pose_evasion};
 use crate::filters::smooth;
+use crate::gait::{Gait, pose_steps};
+use crate::gestures::{Gesture, pose_gesture};
 use crate::joints::{COMMON_POSE_SCALE, Joint, Pose, Side};
 use crate::limb_reach::{lower_body, move_ankle, move_wrist, shift_ankle, twist_upper_body};
 use crate::moves::{Clip, MoveLibrary, StrikingLimb};
-use crate::personality::{Personality, Walk, emote_pose, guard_with_hands, pitch_body, take_stance};
+use crate::personality::{Personality, emote_pose, guard_with_hands, take_stance, turn_body};
 use crate::strike_motion::{StrikeMoment, pose_strike};
 use crate::throwing::{HeldMoment, ThrowMoment, pose_held, pose_throw};
 use crate::weapon_style::{Carry, WeaponStyle};
 
 pub const GET_UP_PLAYBACK_SPEED: f32 = 1.35;
-pub const PLANTED_SHARE: f32 = 0.55;
 const GUARD_PLAYBACK_SPEED: f32 = 0.85;
 const RUSH_SECONDS: f32 = 0.48;
 const RUSH_PLANTED_SHARE: f32 = 0.35;
-const HEEL_RISE: f32 = 0.09;
-const HEEL_RISES_AFTER: f32 = 0.72;
 const DUCK_DEPTH: f32 = 0.42;
 const DUCK_LEAN: f32 = 0.2;
 const DEEPEST_LANDING: f32 = 0.34;
-
-#[derive(Clone, Copy, Default)]
-pub struct Stride {
-    pub weight: f32,
-    pub phase: f32,
-    pub forward: f32,
-    pub reach: f32,
-    pub walk: Walk,
-}
-
-impl Stride {
-    pub fn is_swinging(&self, side: Side) -> bool {
-        self.weight > 0.25 && self.cycle(side) >= PLANTED_SHARE
-    }
-
-    pub fn lift(&self, side: Side) -> f32 {
-        let swing_progress = ((self.cycle(side) - PLANTED_SHARE) / (1.0 - PLANTED_SHARE)).max(0.0);
-        (swing_progress * PI).sin() * self.walk.lift * self.weight
-    }
-
-    fn cycle(&self, side: Side) -> f32 {
-        (self.phase + if side == Side::Left { 0.0 } else { 0.5 }).rem_euclid(1.0)
-    }
-}
 
 pub struct Airborne {
     pub height: f32,
@@ -57,12 +33,13 @@ pub struct Airborne {
 pub struct Moment<'a> {
     pub state: FighterState,
     pub state_seconds: f32,
+    pub lies_on_front: bool,
     pub guard_seconds: f32,
     pub power: PowerKind,
     pub style: &'a WeaponStyle,
     pub personality: &'a Personality,
     pub strike: Option<StrikeMoment>,
-    pub stride: Stride,
+    pub gait: Gait,
     pub block: f32,
     pub parry: f32,
     pub duck: f32,
@@ -70,23 +47,26 @@ pub struct Moment<'a> {
     pub landing_depth: f32,
     pub airborne: Option<Airborne>,
     pub flips: bool,
-    // How far a flip has turned, between half a turn back and half a turn forward.
-    pub flip_turn: f32,
+    // How far a flip has turned the body.
+    pub flip_turn: Quat,
     pub rush_phase: f32,
+    pub evasion: Option<Evasion>,
+    pub gesture: Option<Gesture>,
     pub throw: Option<ThrowMoment>,
     pub held: Option<HeldMoment>,
 }
 
 pub fn compose_pose(moves: &MoveLibrary, moment: &Moment) -> Pose {
     let mut pose = if moment.state == FighterState::GettingUp {
-        moves.sample(Clip::GetUp, moment.state_seconds * GET_UP_PLAYBACK_SPEED)
+        pose_getting_up(moves, moment)
     } else {
         pose_guard(moves, moment)
     };
     if let Some(strike) = &moment.strike {
         pose_strike(&mut pose, moves, strike);
     }
-    pose_steps(&mut pose, &moment.stride);
+    pose_steps(&mut pose, moves, &moment.gait);
+    pose_weapon_in_run(&mut pose, moment);
     pose_block(&mut pose, moment);
     pose_parry(&mut pose, moment);
     if moment.duck > 0.005 {
@@ -94,6 +74,9 @@ pub fn compose_pose(moves: &MoveLibrary, moment: &Moment) -> Pose {
     }
     if let Some(throw) = &moment.throw {
         pose_throw(&mut pose, throw);
+    }
+    if let Some(gesture) = &moment.gesture {
+        pose_gesture(&mut pose, gesture);
     }
     match moment.state {
         FighterState::Cast | FighterState::Super => pose_cast(&mut pose, moment.power, moment.state_seconds),
@@ -110,13 +93,21 @@ pub fn compose_pose(moves: &MoveLibrary, moment: &Moment) -> Pose {
     if let Some(airborne) = &moment.airborne {
         pose_airborne(&mut pose, moment, airborne);
     }
-    if moment.flip_turn.abs() > 0.001 {
-        pitch_body(&mut pose, moment.flip_turn);
+    turn_body(&mut pose, moment.flip_turn);
+    if let Some(evasion) = &moment.evasion {
+        pose_evasion(&mut pose, moves, evasion);
     }
     if let Some(held) = &moment.held {
         pose_held(&mut pose, held);
     }
     pose
+}
+
+// Both recordings take the same time, because the fight decides how long it takes.
+fn pose_getting_up(moves: &MoveLibrary, moment: &Moment) -> Pose {
+    let clip = if moment.lies_on_front { Clip::GetUpFromFront } else { Clip::GetUp };
+    let share = moment.state_seconds * GET_UP_PLAYBACK_SPEED / moves.duration_seconds(Clip::GetUp);
+    moves.sample(clip, share * moves.duration_seconds(clip))
 }
 
 fn pose_guard(moves: &MoveLibrary, moment: &Moment) -> Pose {
@@ -151,27 +142,16 @@ fn pose_weapon_hold(pose: &mut Pose, moment: &Moment, guard_wrist: Vec3) {
     move_wrist(pose, Side::Right, target, 1.0, 0.55);
 }
 
-fn pose_steps(pose: &mut Pose, stride: &Stride) {
-    let Stride { weight, forward, reach, walk, .. } = *stride;
-    if weight < 0.005 {
+// The weapon swings a little with the shoulders of the runner.
+fn pose_weapon_in_run(pose: &mut Pose, moment: &Moment) {
+    let share = moment.gait.arms_run_share();
+    if share < 0.005 || !moment.style.is_held() {
         return;
     }
-    let angle = stride.phase * TAU;
-    let middle = (pose[Joint::LeftAnkle].z + pose[Joint::RightAnkle].z) / 2.0;
-    let dip = 0.02 + reach * 0.12 + (angle * 2.0 + 0.5).cos() * walk.bob;
-    lower_body(pose, dip * weight, (walk.lean + 0.05 * forward) * weight);
-    for side in Side::BOTH {
-        let cycle = stride.cycle(side);
-        let swung = ((cycle - PLANTED_SHARE) / (1.0 - PLANTED_SHARE)).max(0.0);
-        let is_planted = cycle < PLANTED_SHARE;
-        let along = if is_planted { 1.0 - cycle / PLANTED_SHARE * 2.0 } else { -(swung * PI).cos() };
-        let heel_share = if is_planted { (cycle / PLANTED_SHARE - HEEL_RISES_AFTER) / (1.0 - HEEL_RISES_AFTER) } else { 1.0 - swung * 1.7 };
-        let heel_rise = heel_share.max(0.0) * HEEL_RISE * weight;
-        let forward_shift = (along * reach + (middle - pose[side.ankle()].z) * 0.8) * weight;
-        shift_ankle(pose, side, vec3(0.0, heel_rise + stride.lift(side), forward_shift));
-        pose[side.toe()].y -= heel_rise * 0.9;
-    }
-    twist_upper_body(pose, -(angle + 1.3).sin() * walk.twist * weight);
+    let from_shoulder = pose[Joint::RightWrist] - pose[Joint::RightShoulder];
+    let swing = vec3(0.0, 0.2, 0.35) * from_shoulder.z.clamp(-0.4, 0.4);
+    let target = pose[Joint::Neck] + moment.style.run_carry.wrist + swing;
+    move_wrist(pose, Side::Right, target, share, 0.8);
 }
 
 fn pose_block(pose: &mut Pose, moment: &Moment) {

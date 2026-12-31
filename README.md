@@ -1,8 +1,8 @@
 # Shadow Powers
 
-A 1v1 shadow fighting game. Play the story, fight the computer, or fight a friend on the same Wi-Fi.
+A 3D shadow fighting game in round arenas. Play the story, fight the computer, or play with your friends on the same Wi-Fi: 1 against 1 or 2 against 2, up to four players.
 
-12 fighters with their own ability and super, 14 weapons, 6 arenas.
+12 fighters, each with an own power, super, thrown weapon and protection. 14 weapons, 6 arenas. Only the keyboard is needed; your fighter always aims at the opponent.
 
 ## Download
 
@@ -45,22 +45,38 @@ Everything else is inside the one file. The game needs a graphics card or built-
 
 | Key | Move |
 |---|---|
-| W | Jump |
-| A, D | Walk |
-| S | Duck (high attacks pass over you) |
-| Q | Block (a block just before the hit is a parry) |
-| E | Ability; super when the energy bar is full |
-| J | Weapon attack; press again for a combo, hold forward for a heavy attack |
-| K | Kick; hold forward for a front kick |
+| W, S | Closer to the opponent, away |
+| A, D | Circle around the opponent |
+| Space | Jump |
+| C | Duck: high hits and thrown weapons pass over you |
+| O | Dodge in the direction you hold |
+| Q | Block hits from the front; just before the hit it is a parry |
+| J | Weapon attack; press again for a combo, hold W for a heavy attack |
+| K | Kick; hold W for a front kick |
 | L | Grab and throw, also through a block; press L quickly to escape a grab |
+| U | Throw your fighter's own weapon: ninja stars, harpoon, chakram and others |
+| E | Power; super when the energy bar is full |
+| I | Protection against hits and powers |
+| Tab | Aim at the other opponent (2 against 2) |
 | Esc | Pause or leave |
 
-## Play with a friend on the same Wi-Fi
+Keys work together, for example D and Q to circle while you block.
 
-1. Both computers join the same Wi-Fi and use the same version of the game.
-2. One player chooses Play with a friend on Wi-Fi, then Create a game.
-3. The other player chooses Join a game and picks it from the list. If the list stays empty, choose Type the address myself and enter the address shown in the lobby.
-4. If Windows asks about the network, allow the game. If your friend still cannot join, open PowerShell as administrator and run `New-NetFirewallRule -DisplayName "Shadow Powers" -Direction Inbound -Protocol UDP -LocalPort 27800,27801 -RemoteAddress LocalSubnet -Action Allow -Profile Any`.
+## How to win
+
+- Head hits hurt most. Leg hits hurt less, but the opponent limps for a moment.
+- A parry or a dodge at the last moment makes your next hit stronger.
+- Block covers only the front. Walk around a blocking opponent, or throw them with L.
+- Keep 25 energy for your protection when the opponent's bar is full.
+- Every protection is different: some burn, freeze or poison the attacker, some throw powers back, Kenji's smoke hides him, Ishani heals her friend too.
+
+## Play with friends on the same Wi-Fi
+
+1. All computers join the same Wi-Fi and use the same version of the game.
+2. One player chooses Play with friends on Wi-Fi, then Create a game, and picks 1 against 1 or 2 against 2.
+3. The others choose Join a game and pick it from the list. If the list stays empty, choose Type the address myself and enter the address shown in the lobby.
+4. In the lobby everybody can go to the other team. Computers take the free places in 2 against 2. The fight starts when everybody is ready.
+5. If Windows asks about the network, allow the game. If a friend still cannot join, open PowerShell as administrator on the computer that created the game and run `New-NetFirewallRule -DisplayName "Shadow Powers" -Direction Inbound -Protocol UDP -LocalPort 27800,27801 -RemoteAddress LocalSubnet -Action Allow -Profile Any`.
 
 Office and guest Wi-Fi often stops computers from seeing each other. In that case use a phone hotspot.
 

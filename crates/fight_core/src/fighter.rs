@@ -1,31 +1,70 @@
 use crate::events::FightEvent;
 use crate::fight::FighterChoice;
+use crate::ground::{Ground, Heading};
 use crate::hits::{Hit, HitSource};
 use crate::input::{Buttons, Controls};
 use crate::move_timings::GET_UP_LAST_FRAME;
+use crate::players::{PlayerSet, are_opponents};
 use crate::powers::{PowerKind, PowerRelease};
+use crate::protection::{
+    PROTECTING_CENTITICKS, PROTECTION_COST_MILLI, PROTECTION_STARTS_CENTITICKS, Protection,
+};
 use crate::roster::{FighterName, Weapon};
 use crate::strikes::{StrikeKind, StrikeSpec};
 use crate::throws::THROW_MISSED_CENTITICKS;
+use crate::tools::{
+    TOSS_RELEASE_CENTITICKS, TOSS_TOTAL_CENTITICKS, ToolBelt, slowed_while_tossing,
+};
 use crate::units::{amount_over, approach, centiticks_from_ms, um_from_mm};
+use crate::zones::{HitZone, LIMPING_CENTITICKS, LIMPING_SPEED_PERCENT};
 
 pub const FULL_HEALTH_MILLI: i32 = 100_000;
 pub const FULL_ENERGY_MILLI: i32 = 100_000;
 pub const POWER_COST_MILLI: i32 = 35_000;
 pub const START_ENERGY_MILLI: i32 = 30_000;
-pub const ARENA_HALF_WIDTH_UM: i32 = um_from_mm(4300);
+pub const ARENA_RADIUS_UM: i32 = um_from_mm(9000);
 pub const MINIMUM_GAP_UM: i32 = um_from_mm(620);
 pub const SUPER_CHARGE_CENTITICKS: i32 = centiticks_from_ms(950);
 pub const SUPER_TOTAL_CENTITICKS: i32 = centiticks_from_ms(2500);
 pub const CAST_CHARGE_CENTITICKS: i32 = centiticks_from_ms(300);
 pub const CAST_TOTAL_CENTITICKS: i32 = centiticks_from_ms(720);
 pub const CHARGE_RUN_CENTITICKS: i32 = centiticks_from_ms(480);
+pub const DODGE_CENTITICKS: i32 = centiticks_from_ms(430);
 pub const CLIP_UNITS_PER_FRAME: i32 = 10_000;
 
 const PASSABLE_HEIGHT_UM: i32 = um_from_mm(1000);
 const PUSH_APART_UM_PER_S: i32 = um_from_mm(2400);
-const WALK_UM_PER_S: i32 = um_from_mm(2300);
-const BACK_UM_PER_S: i32 = um_from_mm(1800);
+const NEAR_UM: i32 = um_from_mm(2600);
+const FAR_UM: i32 = um_from_mm(4200);
+const NEAR_PACE: Pace = Pace {
+    ahead_um_per_s: um_from_mm(2300),
+    aside_um_per_s: um_from_mm(2100),
+    back_um_per_s: um_from_mm(1900),
+};
+const FAR_PACE: Pace = Pace {
+    ahead_um_per_s: um_from_mm(5200),
+    aside_um_per_s: um_from_mm(3800),
+    back_um_per_s: um_from_mm(2700),
+};
+const GUARDED_PACE_PERCENT: i32 = 42;
+const HIDDEN_PACE_PERCENT: i32 = 125;
+const DIAGONAL_PERCENT: i32 = 71;
+const CIRCLING_TURNS_LATE_BY_CENTITICKS: i32 = 560;
+const TURN_PERCENT_PER_TICK: i32 = 30;
+const STRIKE_TURN_PERCENT_PER_TICK: i32 = 14;
+const THRUST_ANGLE_ABOVE_PERCENT: i32 = 60;
+const SWING_ANGLE_ABOVE_PERCENT: i32 = 25;
+const TOUCHING_UM: i32 = um_from_mm(700);
+const OTHER_TARGET_WITHIN_UM: i32 = um_from_mm(2000);
+const TARGET_TOO_FAR_UM: i32 = um_from_mm(2500);
+const DODGE_UM_PER_S: i32 = um_from_mm(7200);
+const DODGE_SLOWS_AFTER_CENTITICKS: i32 = centiticks_from_ms(230);
+const DODGE_INVINCIBLE_FROM_CENTITICKS: i32 = centiticks_from_ms(30);
+const DODGE_INVINCIBLE_UNTIL_CENTITICKS: i32 = centiticks_from_ms(310);
+const DODGE_REST_CENTITICKS: i32 = centiticks_from_ms(600);
+const PERFECT_DODGE_ENERGY_MILLI: i32 = 9000;
+const EMPOWERED_CENTITICKS: i32 = centiticks_from_ms(1500);
+const BLINK_UM: i32 = um_from_mm(3200);
 const JUMP_UM_PER_S: i32 = um_from_mm(4700);
 const JUMP_GRAVITY_UM_PER_S2: i32 = um_from_mm(12_800);
 const FALL_GRAVITY_UM_PER_S2: i32 = um_from_mm(9810);
@@ -52,7 +91,7 @@ const ARMOUR_DAMAGE_PERCENT: i32 = 60;
 
 const WALK_RATE: i32 = 26;
 const FLINCH_CENTITICKS: i32 = 700;
-const PARRY_WINDOW_CENTITICKS: i32 = 600;
+const PARRY_WINDOW_CENTITICKS: i32 = 800;
 const PARRY_REARM_CENTITICKS: i32 = 1800;
 const ATTACK_LOCK_AFTER_CANCEL_CENTITICKS: i32 = 800;
 const LATE_CANCEL_AFTER_IMPACT: i32 = 140_000;
@@ -60,12 +99,15 @@ const STUN_SHARE_PERCENT_BY_HIT: [i32; 4] = [100, 85, 70, 45];
 const PUSH_GROWTH_PERCENT_PER_HIT: i32 = 25;
 const PUSH_MAXIMUM_UM_PER_S: i32 = um_from_mm(6000);
 const HITS_BEFORE_PROTECTION: usize = 4;
-const LOCKED_BEFORE_PROTECTION_CENTITICKS: i32 = 9000;
+const LOCKED_BEFORE_PROTECTION_CENTITICKS: i32 = 8000;
 const FREE_TIME_ENDING_HIT_STRING_CENTITICKS: i32 = 3000;
 const PROTECTED_AFTER_HIT_STRING_CENTITICKS: i32 = 2400;
 const PROTECTED_AFTER_GETTING_UP_CENTITICKS: i32 = 2000;
 
-const REMEMBERED_BUTTONS: [Buttons; 4] = [
+const REMEMBERED_BUTTONS: [Buttons; 7] = [
+    Buttons::DODGE,
+    Buttons::PROTECT,
+    Buttons::TOOL,
     Buttons::POWER,
     Buttons::THROW,
     Buttons::KICK,
@@ -79,6 +121,9 @@ pub enum FighterState {
     Cast,
     Super,
     Charging,
+    Dodging,
+    Tossing,
+    Protecting,
     Stunned,
     Throwing,
     Held,
@@ -93,21 +138,35 @@ pub struct Strike {
     pub kind: StrikeKind,
     pub clip_position: i32,
     pub has_hit: bool,
+    struck: PlayerSet,
 }
 
+struct Pace {
+    ahead_um_per_s: i32,
+    aside_um_per_s: i32,
+    back_um_per_s: i32,
+}
+
+/// What everybody can see of a fighter while the tick is worked out.
 #[derive(Clone, Copy)]
-pub(crate) struct OpponentView {
-    x_um: i32,
-    height_um: i32,
-    can_be_hit: bool,
-    is_ducking: bool,
+pub(crate) struct Sighting {
+    pub player: usize,
+    pub spot: Ground,
+    pub height_um: i32,
+    pub can_be_hit: bool,
+    pub is_ducking: bool,
+    pub is_defeated: bool,
+    pub is_hidden: bool,
+    pub is_dodging: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct FighterActions {
     pub hits: Vec<Hit>,
     pub releases: Vec<PowerRelease>,
-    pub has_started_super: [bool; 2],
+    pub tosses: Vec<usize>,
+    pub protections: Vec<(usize, Buttons)>,
+    pub super_casters: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Hash)]
@@ -115,20 +174,21 @@ pub struct Fighter {
     pub player: usize,
     pub name: FighterName,
     pub weapon: Weapon,
-    pub x_um: i32,
+    pub target: usize,
+    pub spot: Ground,
     pub height_um: i32,
-    pub speed_um_per_s: i32,
+    pub velocity: Ground,
     pub lift_speed_um_per_s: i32,
-    pub facing: i32,
+    pub facing: Heading,
     pub health_milli: i32,
     pub energy_milli: i32,
-    pub wins: u32,
     pub state: FighterState,
     pub state_centiticks: i32,
     pub strike: Option<Strike>,
     pub is_blocking: bool,
     pub is_ducking: bool,
-    pub is_holding_opponent: bool,
+    pub holding: Option<usize>,
+    pub held_by: Option<usize>,
     pub is_invincible: bool,
     pub stun_centiticks: i32,
     pub flinch_centiticks: i32,
@@ -138,12 +198,19 @@ pub struct Fighter {
     pub poisoned_centiticks: i32,
     pub combo_hits: u32,
     pub combo_hits_centiticks: i32,
-    pub damage_dealt_milli: i32,
+    pub belt: ToolBelt,
+    pub protection: Option<Protection>,
+    pub hit_stop_centiticks: i32,
+    pub limping_centiticks: i32,
+    pub empowered_centiticks: i32,
+    pub dodge_rest_centiticks: i32,
+    dodge_heading: Heading,
+    has_dodged_perfectly: bool,
     pub health_percent: i32,
     pub(crate) grab_gap_um: i32,
     combo_follow_up: Option<StrikeKind>,
     combo_window_centiticks: i32,
-    remembered_centiticks: [i32; 4],
+    remembered_centiticks: [i32; 7],
     has_released_power: bool,
     landed_centiticks: i32,
     since_block_press_centiticks: i32,
@@ -155,26 +222,32 @@ pub struct Fighter {
 }
 
 impl Fighter {
-    pub(crate) fn new(player: usize, choice: FighterChoice, x_um: i32) -> Self {
+    pub(crate) fn new(player: usize, choice: FighterChoice, target: usize, spot: Ground) -> Self {
         let health_percent = choice.allowed_health_percent();
+        let facing = if spot.x_um < 0 {
+            Heading::EAST
+        } else {
+            -Heading::EAST
+        };
         Self {
             player,
             name: choice.fighter,
             weapon: choice.weapon,
-            x_um,
+            target,
+            spot,
             height_um: 0,
-            speed_um_per_s: 0,
+            velocity: Ground::CENTRE,
             lift_speed_um_per_s: 0,
-            facing: if x_um < 0 { 1 } else { -1 },
+            facing,
             health_milli: FULL_HEALTH_MILLI / 100 * health_percent,
             energy_milli: START_ENERGY_MILLI,
-            wins: 0,
             state: FighterState::Stand,
             state_centiticks: 0,
             strike: None,
             is_blocking: false,
             is_ducking: false,
-            is_holding_opponent: false,
+            holding: None,
+            held_by: None,
             is_invincible: false,
             stun_centiticks: 0,
             flinch_centiticks: 0,
@@ -184,12 +257,19 @@ impl Fighter {
             poisoned_centiticks: 0,
             combo_hits: 0,
             combo_hits_centiticks: 0,
-            damage_dealt_milli: 0,
+            belt: ToolBelt::full(choice.fighter.tool()),
+            protection: None,
+            hit_stop_centiticks: 0,
+            limping_centiticks: 0,
+            empowered_centiticks: 0,
+            dodge_rest_centiticks: 0,
+            dodge_heading: facing,
+            has_dodged_perfectly: false,
             health_percent,
             grab_gap_um: 0,
             combo_follow_up: None,
             combo_window_centiticks: 0,
-            remembered_centiticks: [0; 4],
+            remembered_centiticks: [0; 7],
             has_released_power: false,
             landed_centiticks: 0,
             since_block_press_centiticks: PARRY_REARM_CENTITICKS,
@@ -201,7 +281,12 @@ impl Fighter {
         }
     }
 
-    pub(crate) fn ready_for_next_round(&self, x_um: i32, start_health_percent: i32) -> Self {
+    pub(crate) fn ready_for_next_round(
+        &self,
+        target: usize,
+        spot: Ground,
+        start_health_percent: i32,
+    ) -> Self {
         let choice = FighterChoice {
             fighter: self.name,
             weapon: self.weapon,
@@ -210,9 +295,7 @@ impl Fighter {
         Self {
             health_milli: self.full_health_milli() * start_health_percent / 100,
             energy_milli: self.energy_milli,
-            wins: self.wins,
-            damage_dealt_milli: self.damage_dealt_milli,
-            ..Self::new(self.player, choice, x_um)
+            ..Self::new(self.player, choice, target, spot)
         }
     }
 
@@ -233,7 +316,26 @@ impl Fighter {
             self.state,
             FighterState::Held | FighterState::Fallen | FighterState::GettingUp
         ) && !self.is_invincible
+            && !self.is_hidden()
             && self.protected_centiticks == 0
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.protection
+            .is_some_and(|protection| protection.kind.spec().hides)
+    }
+
+    pub(crate) fn is_dodging(&self) -> bool {
+        self.state == FighterState::Dodging && self.is_invincible
+    }
+
+    /// The fighter this one is dealing with: held, holding, or the target.
+    pub fn partner(&self) -> usize {
+        self.holding.or(self.held_by).unwrap_or(self.target)
+    }
+
+    pub fn is_holding_opponent(&self) -> bool {
+        self.holding.is_some()
     }
 
     pub fn is_unable_to_act(&self) -> bool {
@@ -256,13 +358,23 @@ impl Fighter {
     pub fn can_be_passed(&self) -> bool {
         matches!(
             self.state,
-            FighterState::Held | FighterState::Fallen | FighterState::Lifted
+            FighterState::Held
+                | FighterState::Fallen
+                | FighterState::Lifted
+                | FighterState::Dodging
         ) || self.height_um > PASSABLE_HEIGHT_UM
     }
 
     pub fn is_armoured(&self) -> bool {
         self.state == FighterState::Charging
             || (self.state == FighterState::Cast && self.name.power() == PowerKind::IronCharge)
+    }
+
+    fn keeps_footing(&self) -> bool {
+        self.is_armoured()
+            || self
+                .protection
+                .is_some_and(|protection| protection.kind.spec().keeps_footing)
     }
 
     pub fn strike_spec(&self) -> Option<&'static StrikeSpec> {
@@ -288,12 +400,16 @@ impl Fighter {
         }
     }
 
-    pub(crate) fn seen_by_opponent(&self) -> OpponentView {
-        OpponentView {
-            x_um: self.x_um,
+    pub(crate) fn sighting(&self) -> Sighting {
+        Sighting {
+            player: self.player,
+            spot: self.spot,
             height_um: self.height_um,
             can_be_hit: self.can_be_hit(),
             is_ducking: self.is_ducking,
+            is_defeated: self.is_defeated(),
+            is_hidden: self.is_hidden(),
+            is_dodging: self.is_dodging(),
         }
     }
 
@@ -302,7 +418,9 @@ impl Fighter {
         self.state_centiticks = 0;
         self.is_blocking = false;
         self.is_ducking = false;
-        self.is_holding_opponent = false;
+        self.holding = None;
+        self.held_by = None;
+        self.is_invincible = false;
         if state != FighterState::Strike {
             self.strike = None;
         }
@@ -336,7 +454,20 @@ impl Fighter {
     fn pass_time(&mut self, centiticks: i32) {
         self.since_block_press_centiticks =
             (self.since_block_press_centiticks + centiticks).min(PARRY_REARM_CENTITICKS);
-        self.attack_lock_centiticks = (self.attack_lock_centiticks - centiticks).max(0);
+        for left_centiticks in [
+            &mut self.attack_lock_centiticks,
+            &mut self.limping_centiticks,
+            &mut self.empowered_centiticks,
+            &mut self.dodge_rest_centiticks,
+        ] {
+            *left_centiticks = (*left_centiticks - centiticks).max(0);
+        }
+        if let Some(protection) = &mut self.protection {
+            protection.left_centiticks -= centiticks;
+            if protection.left_centiticks <= 0 {
+                self.protection = None;
+            }
+        }
         self.protected_centiticks = (self.protected_centiticks - centiticks).max(0);
         let is_waiting_to_act =
             matches!(self.state, FighterState::Stunned | FighterState::GettingUp);
@@ -366,10 +497,11 @@ impl Fighter {
         &mut self,
         centiticks: i32,
         controls: Controls,
-        opponent: OpponentView,
+        everyone: &[Sighting],
         actions: &mut FighterActions,
         events: &mut Vec<FightEvent>,
     ) {
+        self.choose_target(controls.pressed, everyone);
         self.combo_window_centiticks = (self.combo_window_centiticks - centiticks).max(0);
         self.combo_hits_centiticks = (self.combo_hits_centiticks - centiticks).max(0);
         if self.combo_hits_centiticks == 0 {
@@ -390,9 +522,9 @@ impl Fighter {
         }
         self.state_centiticks += centiticks;
         match self.state {
-            FighterState::Stand => self.stand(centiticks, held, opponent, actions, events),
+            FighterState::Stand => self.stand(centiticks, held, everyone, actions, events),
             FighterState::Strike => {
-                self.continue_strike(centiticks, held, opponent, actions, events)
+                self.continue_strike(centiticks, held, everyone, actions, events)
             }
             FighterState::Cast => {
                 self.continue_cast(CAST_CHARGE_CENTITICKS, CAST_TOTAL_CENTITICKS, held, actions)
@@ -404,13 +536,16 @@ impl Fighter {
                 actions,
             ),
             FighterState::Charging => self.continue_charge(held),
+            FighterState::Dodging => self.continue_dodge(centiticks, held),
+            FighterState::Tossing => self.continue_toss(centiticks, held, everyone, actions),
+            FighterState::Protecting => self.continue_protecting(held, actions),
             FighterState::Stunned => self.recover_from_stun(centiticks, held),
             FighterState::Throwing => self.continue_throw(held),
-            FighterState::Held => self.speed_um_per_s = 0,
+            FighterState::Held => self.velocity = Ground::CENTRE,
             FighterState::Lifted => self.hang_in_the_air(centiticks, events),
             FighterState::Fallen => self.fall_and_lie(centiticks, events),
             FighterState::GettingUp => self.get_up(held, events),
-            FighterState::Victory => self.speed_um_per_s = 0,
+            FighterState::Victory => self.velocity = Ground::CENTRE,
         }
         if !matches!(
             self.state,
@@ -418,7 +553,8 @@ impl Fighter {
         ) {
             self.fly(centiticks, events);
         }
-        self.x_um = within_arena(self.x_um + amount_over(self.speed_um_per_s, centiticks));
+        self.spot =
+            within_arena(self.spot + self.velocity.each(|speed| amount_over(speed, centiticks)));
     }
 
     fn suffer_burn_and_poison(&mut self, centiticks: i32) {
@@ -452,54 +588,153 @@ impl Fighter {
             .is_some_and(|index| std::mem::take(&mut self.remembered_centiticks[index]) > 0)
     }
 
+    fn choose_target(&mut self, pressed: Buttons, everyone: &[Sighting]) {
+        let is_alive_opponent =
+            |other: &&Sighting| are_opponents(other.player, self.player) && !other.is_defeated;
+        if pressed.contains(Buttons::TARGET) {
+            let others = everyone.iter().filter(is_alive_opponent);
+            let next = others
+                .clone()
+                .find(|other| other.player > self.target)
+                .or(others.clone().next());
+            self.target = next.map_or(self.target, |other| other.player);
+        } else if everyone[self.target].is_defeated {
+            let nearest = everyone
+                .iter()
+                .filter(is_alive_opponent)
+                .min_by_key(|other| self.spot.distance_um(other.spot));
+            self.target = nearest.map_or(self.target, |other| other.player);
+        }
+    }
+
+    fn way_to_target(&self, everyone: &[Sighting]) -> Option<Heading> {
+        let target = &everyone[self.target];
+        (!target.is_hidden)
+            .then(|| self.spot.heading_to(target.spot))
+            .flatten()
+    }
+
+    fn turn_to_target(&mut self, everyone: &[Sighting], percent_per_tick: i32, centiticks: i32) {
+        if let Some(way) = self.way_to_target(everyone) {
+            self.facing = self
+                .facing
+                .turned_toward(way, (percent_per_tick * centiticks / 100).max(1));
+        }
+    }
+
+    fn wanted_heading(&self, held: Buttons) -> Option<Heading> {
+        let step = |first: Buttons, second: Buttons| {
+            i32::from(held.contains(first)) - i32::from(held.contains(second))
+        };
+        let ahead = step(Buttons::FORWARD, Buttons::BACK);
+        let left = step(Buttons::LEFT, Buttons::RIGHT);
+        (self.facing.times(ahead * 1_000_000) + self.facing.left().times(left * 1_000_000))
+            .heading()
+    }
+
+    fn wanted_velocity(&self, held: Buttons, gap_um: i32) -> Ground {
+        let pace = |near_um_per_s: i32, far_um_per_s: i32| {
+            let farness = (gap_um.clamp(NEAR_UM, FAR_UM) - NEAR_UM) / 1000;
+            near_um_per_s
+                + (far_um_per_s - near_um_per_s) / 1000 * farness / ((FAR_UM - NEAR_UM) / 1000)
+                    * 1000
+        };
+        let (near, far) = (NEAR_PACE, FAR_PACE);
+        let ahead_um_per_s = if held.contains(Buttons::FORWARD) {
+            pace(near.ahead_um_per_s, far.ahead_um_per_s)
+        } else if held.contains(Buttons::BACK) {
+            -pace(near.back_um_per_s, far.back_um_per_s)
+        } else {
+            0
+        };
+        let aside = pace(near.aside_um_per_s, far.aside_um_per_s);
+        let left_um_per_s = if held.contains(Buttons::LEFT) {
+            aside
+        } else if held.contains(Buttons::RIGHT) {
+            -aside
+        } else {
+            0
+        };
+        let is_diagonal = ahead_um_per_s != 0 && left_um_per_s != 0;
+        let drift_um_per_s = i64::from(left_um_per_s) * i64::from(left_um_per_s)
+            / i64::from(gap_um.max(MINIMUM_GAP_UM))
+            * i64::from(CIRCLING_TURNS_LATE_BY_CENTITICKS)
+            / 6000;
+        let ahead_um_per_s = if ahead_um_per_s == 0 {
+            drift_um_per_s as i32
+        } else {
+            ahead_um_per_s
+        };
+        let mut percent = if is_diagonal { DIAGONAL_PERCENT } else { 100 };
+        if self.is_blocking {
+            percent = percent * GUARDED_PACE_PERCENT / 100;
+        }
+        if self.is_ducking {
+            percent = 0;
+        }
+        if self.limping_centiticks > 0 {
+            percent = percent * LIMPING_SPEED_PERCENT / 100;
+        }
+        if self.is_hidden() {
+            percent = percent * HIDDEN_PACE_PERCENT / 100;
+        }
+        (self.facing.times(ahead_um_per_s) + self.facing.left().times(left_um_per_s))
+            .scaled(percent, 100)
+    }
+
     fn stand(
         &mut self,
         centiticks: i32,
         held: Buttons,
-        opponent: OpponentView,
+        everyone: &[Sighting],
         actions: &mut FighterActions,
         events: &mut Vec<FightEvent>,
     ) {
-        let (forward, back) = if self.facing > 0 {
-            (Buttons::RIGHT, Buttons::LEFT)
-        } else {
-            (Buttons::LEFT, Buttons::RIGHT)
-        };
-        let wants_forward = held.contains(forward);
+        let wants_forward = held.contains(Buttons::FORWARD);
         let is_grounded = self.is_grounded();
         self.guard_or_duck(held);
-        let wanted_speed = self.facing
-            * match () {
-                () if self.is_blocking || self.is_ducking => 0,
-                () if wants_forward => WALK_UM_PER_S,
-                () if held.contains(back) => -BACK_UM_PER_S,
-                () => 0,
-            };
+        let gap_um = self.spot.distance_um(everyone[self.target].spot);
+        let wanted_velocity = self.wanted_velocity(held, gap_um);
         if is_grounded {
-            if opponent.x_um != self.x_um {
-                self.facing = (opponent.x_um - self.x_um).signum();
+            self.turn_to_target(everyone, TURN_PERCENT_PER_TICK, centiticks);
+            self.velocity = self.velocity_toward(wanted_velocity, WALK_RATE, centiticks);
+            if self.try_to_dodge(held, events) {
+                return;
             }
-            self.speed_um_per_s =
-                approach(self.speed_um_per_s, wanted_speed, WALK_RATE, centiticks);
         }
         if self.attack_lock_centiticks > 0 {
             return;
+        }
+        if is_grounded
+            && self.energy_milli >= PROTECTION_COST_MILLI
+            && self.protection.is_none()
+            && self.take_press(Buttons::PROTECT)
+        {
+            self.energy_milli -= PROTECTION_COST_MILLI;
+            self.velocity = Ground::CENTRE;
+            return self.enter(FighterState::Protecting);
         }
         if is_grounded && self.energy_milli >= POWER_COST_MILLI && self.take_press(Buttons::POWER) {
             return self.start_strongest_power(actions, events);
         }
         if is_grounded && self.take_press(Buttons::THROW) {
-            self.speed_um_per_s = 0;
-            self.protected_centiticks = 0;
+            self.velocity = Ground::CENTRE;
+            self.show_oneself();
             self.enter(FighterState::Throwing);
             events.push(FightEvent::ThrowStarted {
                 player: self.player,
             });
             return;
         }
+        if self.belt.carried > 0 && self.take_press(Buttons::TOOL) {
+            self.belt.carried -= 1;
+            self.show_oneself();
+            self.has_released_power = false;
+            return self.enter(FighterState::Tossing);
+        }
         if held.contains(Buttons::JUMP) && is_grounded && !self.is_blocking && !self.is_ducking {
             self.lift_speed_um_per_s = JUMP_UM_PER_S;
-            self.speed_um_per_s = wanted_speed / 100 * JUMP_RUN_UP_PERCENT;
+            self.velocity = wanted_velocity.scaled(JUMP_RUN_UP_PERCENT, 100);
             events.push(FightEvent::Jumped {
                 player: self.player,
             });
@@ -511,6 +746,7 @@ impl Fighter {
             } else {
                 self.combo_strike(StrikeKind::Kick { step: 0 })
             };
+            self.aim_at_nearer_opponent(everyone);
             return self.start_strike(strike, events);
         }
         if self.take_press(Buttons::ATTACK) {
@@ -519,8 +755,134 @@ impl Fighter {
             } else {
                 self.combo_strike(StrikeKind::Attack { step: 0 })
             };
+            self.aim_at_nearer_opponent(everyone);
             self.start_strike(strike, events);
         }
+    }
+
+    fn velocity_toward(&self, wanted: Ground, rate: i32, centiticks: i32) -> Ground {
+        Ground::new(
+            approach(self.velocity.x_um, wanted.x_um, rate, centiticks),
+            approach(self.velocity.z_um, wanted.z_um, rate, centiticks),
+        )
+    }
+
+    fn show_oneself(&mut self) {
+        self.protected_centiticks = 0;
+        if self.is_hidden() {
+            self.protection = None;
+        }
+    }
+
+    fn aim_at_nearer_opponent(&mut self, everyone: &[Sighting]) {
+        if self.spot.distance_um(everyone[self.target].spot) < TARGET_TOO_FAR_UM {
+            return;
+        }
+        let nearest = everyone
+            .iter()
+            .filter(|other| are_opponents(other.player, self.player) && other.can_be_hit)
+            .map(|other| (self.spot.distance_um(other.spot), other.player))
+            .min();
+        if let Some((gap_um, player)) = nearest
+            && gap_um < OTHER_TARGET_WITHIN_UM
+        {
+            self.target = player;
+        }
+    }
+
+    fn try_to_dodge(&mut self, held: Buttons, events: &mut Vec<FightEvent>) -> bool {
+        if self.dodge_rest_centiticks > 0 || !self.take_press(Buttons::DODGE) {
+            return false;
+        }
+        self.dodge_heading = self.wanted_heading(held).unwrap_or(-self.facing);
+        self.velocity = self.dodge_heading.times(DODGE_UM_PER_S);
+        self.has_dodged_perfectly = false;
+        self.enter(FighterState::Dodging);
+        events.push(FightEvent::Dodged {
+            player: self.player,
+        });
+        true
+    }
+
+    fn continue_dodge(&mut self, centiticks: i32, held: Buttons) {
+        self.is_invincible = (DODGE_INVINCIBLE_FROM_CENTITICKS..DODGE_INVINCIBLE_UNTIL_CENTITICKS)
+            .contains(&self.state_centiticks);
+        if self.state_centiticks > DODGE_SLOWS_AFTER_CENTITICKS {
+            self.velocity = self.velocity_toward(Ground::CENTRE, 9, centiticks);
+        }
+        if self.state_centiticks >= DODGE_CENTITICKS {
+            self.dodge_rest_centiticks = DODGE_REST_CENTITICKS;
+            self.become_free(held);
+        }
+    }
+
+    pub(crate) fn notice_dodged_hit(&mut self, events: &mut Vec<FightEvent>) {
+        if self.is_dodging() && !self.has_dodged_perfectly {
+            self.has_dodged_perfectly = true;
+            self.gain_energy(PERFECT_DODGE_ENERGY_MILLI);
+            self.become_empowered();
+            events.push(FightEvent::DodgedPerfectly {
+                player: self.player,
+            });
+        }
+    }
+
+    pub(crate) fn become_empowered(&mut self) {
+        self.empowered_centiticks = EMPOWERED_CENTITICKS;
+    }
+
+    fn continue_toss(
+        &mut self,
+        centiticks: i32,
+        held: Buttons,
+        everyone: &[Sighting],
+        actions: &mut FighterActions,
+    ) {
+        self.turn_to_target(everyone, TURN_PERCENT_PER_TICK, centiticks);
+        if self.is_grounded() {
+            self.velocity = slowed_while_tossing(self.velocity, centiticks);
+        }
+        if self.state_centiticks >= TOSS_RELEASE_CENTITICKS && !self.has_released_power {
+            self.has_released_power = true;
+            actions.tosses.push(self.player);
+        }
+        if self.state_centiticks >= TOSS_TOTAL_CENTITICKS {
+            self.become_free(held);
+        }
+    }
+
+    fn continue_protecting(&mut self, held: Buttons, actions: &mut FighterActions) {
+        self.velocity = Ground::CENTRE;
+        if self.state_centiticks >= PROTECTION_STARTS_CENTITICKS && self.protection.is_none() {
+            actions.protections.push((self.player, held));
+        }
+        if self.state_centiticks >= PROTECTING_CENTITICKS {
+            self.become_free(held);
+        }
+    }
+
+    pub(crate) fn begin_protection(&mut self, protection: Protection) {
+        let spec = protection.kind.spec();
+        if spec.cleanses {
+            self.burning_centiticks = 0;
+            self.poisoned_centiticks = 0;
+            self.limping_centiticks = 0;
+        }
+        self.health_milli = (self.health_milli
+            + self.full_health_milli() / 100 * spec.heal_percent)
+            .min(self.full_health_milli());
+        self.protection = Some(protection);
+    }
+
+    pub(crate) fn blink(&mut self, held: Buttons) {
+        let heading = self.wanted_heading(held).unwrap_or(-self.facing);
+        self.spot = within_arena(self.spot + heading.times(BLINK_UM));
+    }
+
+    pub(crate) fn lose_health_but_live(&mut self, damage_milli: i32) {
+        self.health_milli = (self.health_milli - damage_milli)
+            .max(1000)
+            .min(self.health_milli);
     }
 
     fn start_strongest_power(
@@ -533,15 +895,15 @@ impl Fighter {
             return self.start_power(FighterState::Cast, self.name.power(), events);
         }
         self.energy_milli = 0;
-        actions.has_started_super[self.player] = true;
+        actions.super_casters.push(self.player);
         self.start_power(FighterState::Super, self.name.super_power(), events);
         self.is_invincible = true;
     }
 
     fn start_power(&mut self, state: FighterState, power: PowerKind, events: &mut Vec<FightEvent>) {
         self.has_released_power = false;
-        self.protected_centiticks = 0;
-        self.speed_um_per_s = 0;
+        self.show_oneself();
+        self.velocity = Ground::CENTRE;
         self.enter(state);
         events.push(FightEvent::PowerStarted {
             player: self.player,
@@ -560,11 +922,12 @@ impl Fighter {
 
     fn start_strike(&mut self, kind: StrikeKind, events: &mut Vec<FightEvent>) {
         self.enter(FighterState::Strike);
-        self.protected_centiticks = 0;
+        self.show_oneself();
         self.strike = Some(Strike {
             kind,
             clip_position: 0,
             has_hit: false,
+            struck: PlayerSet::NOBODY,
         });
         self.combo_window_centiticks = 0;
         events.push(FightEvent::StrikeStarted {
@@ -577,7 +940,7 @@ impl Fighter {
         &mut self,
         centiticks: i32,
         held: Buttons,
-        opponent: OpponentView,
+        everyone: &[Sighting],
         actions: &mut FighterActions,
         events: &mut Vec<FightEvent>,
     ) {
@@ -588,7 +951,10 @@ impl Fighter {
         let impact = spec.timing.impact_frame * CLIP_UNITS_PER_FRAME;
         let travel_before_um = clip_travel_um(spec, strike.clip_position);
         strike.clip_position += centiticks * spec.speed_percent;
-        let gap_um = (opponent.x_um - self.x_um).abs();
+        let gap_um = self.spot.distance_um(everyone[self.target].spot);
+        if strike.clip_position < impact {
+            self.turn_to_target(everyone, STRIKE_TURN_PERCENT_PER_TICK, centiticks);
+        }
         if self.is_grounded() {
             let is_stepping_in =
                 strike.clip_position < impact && gap_um < spec.ideal_gap_um + STEP_IN_DISTANCE_UM;
@@ -597,33 +963,25 @@ impl Fighter {
             } else {
                 0
             };
-            self.speed_um_per_s = approach(
-                self.speed_um_per_s,
-                self.facing * step_in_speed,
-                22,
-                centiticks,
-            );
+            self.velocity = self.velocity_toward(self.facing.times(step_in_speed), 22, centiticks);
             if gap_um > spec.ideal_gap_um {
-                self.x_um += self.facing
-                    * (clip_travel_um(spec, strike.clip_position) - travel_before_um).max(0)
-                    * CLIP_TRAVEL_PERCENT
-                    / 100;
+                let travelled_um =
+                    (clip_travel_um(spec, strike.clip_position) - travel_before_um).max(0);
+                self.spot += self.facing.times(travelled_um * CLIP_TRAVEL_PERCENT / 100);
             }
         }
         let is_open_to_hit = (impact - HIT_OPENS_BEFORE_IMPACT..impact + HIT_CLOSES_AFTER_IMPACT)
             .contains(&strike.clip_position);
-        let is_level = (opponent.height_um - self.height_um).abs() < STRIKE_HEIGHT_GAP_UM;
-        if is_open_to_hit
-            && !strike.has_hit
-            && gap_um < spec.reach_um
-            && is_level
-            && opponent.can_be_hit
-            && !(spec.is_high && opponent.is_ducking)
-        {
-            strike.has_hit = true;
-            actions
-                .hits
-                .push(self.strike_hit(strike.kind, spec, opponent.x_um));
+        if is_open_to_hit {
+            for victim in everyone {
+                if !strike.struck.contains(victim.player) && self.is_striking(spec, victim) {
+                    strike.has_hit |= victim.can_be_hit;
+                    strike.struck.add(victim.player);
+                    actions
+                        .hits
+                        .push(self.strike_hit(strike.kind, spec, victim));
+                }
+            }
         }
         self.strike = Some(strike);
         let follow_up = strike.kind.next_in_combo();
@@ -642,27 +1000,45 @@ impl Fighter {
             self.combo_window_centiticks = COMBO_WINDOW_CENTITICKS;
             return self.become_free(held);
         }
-        let back = if self.facing > 0 {
-            Buttons::LEFT
-        } else {
-            Buttons::RIGHT
-        };
         let cancel_opens_after_impact = if spec.knocks_down {
             LATE_CANCEL_AFTER_IMPACT
         } else {
             HIT_CLOSES_AFTER_IMPACT
         };
-        if strike.clip_position >= impact + cancel_opens_after_impact
-            && self.is_grounded()
-            && (held.contains(Buttons::BLOCK) || held.contains(back))
-        {
+        let can_cancel =
+            strike.clip_position >= impact + cancel_opens_after_impact && self.is_grounded();
+        if can_cancel && self.try_to_dodge(held, events) {
+            return;
+        }
+        if can_cancel && held.overlaps(Buttons::BLOCK | Buttons::BACK) {
             self.attack_lock_centiticks = ATTACK_LOCK_AFTER_CANCEL_CENTITICKS;
             self.become_free(held);
         }
     }
 
-    fn strike_hit(&self, kind: StrikeKind, spec: &StrikeSpec, opponent_x_um: i32) -> Hit {
-        let contact_x_um = opponent_x_um - self.facing * um_from_mm(100);
+    fn is_striking(&self, spec: &StrikeSpec, victim: &Sighting) -> bool {
+        let gap_um = self.spot.distance_um(victim.spot);
+        let angle_above_percent = match gap_um {
+            gap_um if gap_um < TOUCHING_UM => 0,
+            _ if spec.is_high && spec.uses_weapon => SWING_ANGLE_ABOVE_PERCENT,
+            _ => THRUST_ANGLE_ABOVE_PERCENT,
+        };
+        let is_ahead = self
+            .spot
+            .heading_to(victim.spot)
+            .is_none_or(|way| self.facing.agreement_percent(way) >= angle_above_percent);
+        are_opponents(victim.player, self.player)
+            && gap_um < spec.reach_um
+            && is_ahead
+            && (victim.height_um - self.height_um).abs() < STRIKE_HEIGHT_GAP_UM
+            && (victim.can_be_hit || victim.is_dodging)
+            && !(spec.is_high && victim.is_ducking)
+    }
+
+    fn strike_hit(&self, kind: StrikeKind, spec: &StrikeSpec, victim: &Sighting) -> Hit {
+        const CONTACT_BEFORE_MIDDLE_UM: i32 = um_from_mm(100);
+        let gap_um = self.spot.distance_um(victim.spot);
+        let heading = self.spot.heading_to(victim.spot).unwrap_or(self.facing);
         Hit {
             source: if spec.uses_weapon {
                 HitSource::Weapon(self.weapon)
@@ -675,9 +1051,11 @@ impl Fighter {
             is_light: kind.is_light(),
             ..Hit::new(
                 self.player,
+                victim.player,
                 spec.damage_milli,
                 spec.push_um_per_s,
-                contact_x_um.clamp(self.x_um.min(opponent_x_um), self.x_um.max(opponent_x_um)),
+                heading,
+                self.spot + heading.times((gap_um - CONTACT_BEFORE_MIDDLE_UM).max(0)),
                 self.height_um + spec.hit_height_um,
             )
         }
@@ -690,7 +1068,7 @@ impl Fighter {
         held: Buttons,
         actions: &mut FighterActions,
     ) {
-        self.speed_um_per_s = 0;
+        self.velocity = Ground::CENTRE;
         if self.state_centiticks >= charge_centiticks && !self.has_released_power {
             self.has_released_power = true;
             self.is_invincible = false;
@@ -711,7 +1089,7 @@ impl Fighter {
 
     fn continue_charge(&mut self, held: Buttons) {
         if self.state_centiticks >= CHARGE_RUN_CENTITICKS {
-            self.speed_um_per_s = 0;
+            self.velocity = Ground::CENTRE;
         }
         if self.state_centiticks >= CHARGE_RUN_CENTITICKS + centiticks_from_ms(150) {
             self.become_free(held);
@@ -721,7 +1099,7 @@ impl Fighter {
     fn recover_from_stun(&mut self, centiticks: i32, held: Buttons) {
         self.stun_centiticks = (self.stun_centiticks - centiticks).max(0);
         self.flinch_centiticks = (self.flinch_centiticks - centiticks).max(0);
-        self.speed_um_per_s = approach(self.speed_um_per_s, 0, 6, centiticks);
+        self.velocity = self.velocity_toward(Ground::CENTRE, 6, centiticks);
         if self.stun_centiticks == 0 {
             if self.hits_in_string >= HITS_BEFORE_PROTECTION
                 || self.locked_centiticks >= LOCKED_BEFORE_PROTECTION_CENTITICKS
@@ -736,8 +1114,8 @@ impl Fighter {
     }
 
     fn continue_throw(&mut self, held: Buttons) {
-        self.speed_um_per_s = 0;
-        if !self.is_holding_opponent && self.state_centiticks >= THROW_MISSED_CENTITICKS {
+        self.velocity = Ground::CENTRE;
+        if self.holding.is_none() && self.state_centiticks >= THROW_MISSED_CENTITICKS {
             self.become_free(held);
         }
     }
@@ -747,7 +1125,7 @@ impl Fighter {
     }
 
     fn hang_in_the_air(&mut self, centiticks: i32, events: &mut Vec<FightEvent>) {
-        self.speed_um_per_s = 0;
+        self.velocity = Ground::CENTRE;
         self.height_um =
             (self.height_um + amount_over(LIFT_UM_PER_S, centiticks)).min(LIFTED_HEIGHT_UM);
         if self.state_centiticks >= LIFTED_MAXIMUM_CENTITICKS {
@@ -769,12 +1147,12 @@ impl Fighter {
             });
         }
         self.landed_centiticks += centiticks;
-        self.speed_um_per_s = approach(self.speed_um_per_s, 0, 6, centiticks);
+        self.velocity = self.velocity_toward(Ground::CENTRE, 6, centiticks);
         if self.state_centiticks >= LYING_CENTITICKS
             && self.landed_centiticks >= LYING_AFTER_LANDING_CENTITICKS
             && !self.is_defeated()
         {
-            self.speed_um_per_s = 0;
+            self.velocity = Ground::CENTRE;
             self.enter(FighterState::GettingUp);
         }
     }
@@ -808,13 +1186,14 @@ impl Fighter {
 
     pub(crate) fn fall_down(
         &mut self,
-        direction: i32,
+        heading: Heading,
         push_um_per_s: i32,
         lift_um_per_s: i32,
         events: &mut Vec<FightEvent>,
     ) {
-        self.speed_um_per_s = direction * (um_from_mm(700) + push_um_per_s / 100 * 27);
-        self.lift_speed_um_per_s = um_from_mm(1500) + push_um_per_s / 100 * 24 + lift_um_per_s;
+        self.velocity = heading.times(um_from_mm(700) + push_um_per_s / 100 * 27);
+        self.lift_speed_um_per_s =
+            um_from_mm(1500) + push_um_per_s.max(0) / 100 * 24 + lift_um_per_s;
         self.landed_centiticks = 0;
         self.stun_centiticks = 0;
         self.enter(FighterState::Fallen);
@@ -823,7 +1202,7 @@ impl Fighter {
         });
     }
 
-    pub(crate) fn block_hit(&mut self, hit: &Hit, direction: i32, is_parried: bool) {
+    pub(crate) fn block_hit(&mut self, hit: &Hit, is_parried: bool) {
         if is_parried {
             return;
         }
@@ -832,10 +1211,8 @@ impl Fighter {
         } else {
             12
         };
-        self.health_milli = (self.health_milli - hit.damage_milli * share_percent / 100)
-            .max(1000)
-            .min(self.health_milli);
-        self.speed_um_per_s = direction * (hit.push_um_per_s / 100 * 70);
+        self.lose_health_but_live(hit.damage_milli * share_percent / 100);
+        self.velocity = hit.heading.times(hit.push_um_per_s / 100 * 70);
     }
 
     pub(crate) fn stagger(&mut self, centiticks: i32) {
@@ -847,23 +1224,31 @@ impl Fighter {
     pub(crate) fn stun_completely(&mut self, centiticks: i32) {
         self.stun_centiticks = centiticks;
         self.flinch_centiticks = centiticks;
-        self.speed_um_per_s = 0;
+        self.velocity = Ground::CENTRE;
         self.enter(FighterState::Stunned);
     }
 
-    pub(crate) fn suffer_hit(&mut self, hit: &Hit, direction: i32, events: &mut Vec<FightEvent>) {
-        let is_armoured = self.is_armoured();
-        let damage_milli = if is_armoured {
+    pub(crate) fn suffer_hit(&mut self, hit: &Hit, zone: HitZone, events: &mut Vec<FightEvent>) {
+        let damage_milli = if self.is_armoured() {
             hit.damage_milli * ARMOUR_DAMAGE_PERCENT / 100
         } else {
             hit.damage_milli
         };
         self.health_milli = (self.health_milli - damage_milli).max(0);
-        self.energy_milli = (self.energy_milli + hit.damage_milli / 10 * 9).min(FULL_ENERGY_MILLI);
+        self.gain_energy(hit.damage_milli / 10 * 9);
         self.burning_centiticks = self.burning_centiticks.max(hit.burn_centiticks);
         self.poisoned_centiticks = self.poisoned_centiticks.max(hit.poison_centiticks);
-        if is_armoured && !self.is_defeated() {
+        if zone == HitZone::Legs {
+            self.limping_centiticks = LIMPING_CENTITICKS;
+        }
+        if self.keeps_footing() && !self.is_defeated() {
             return;
+        }
+        if self.is_defeated() {
+            self.protection = None;
+            events.push(FightEvent::Defeated {
+                player: self.player,
+            });
         }
         self.is_invincible = false;
         self.frozen_centiticks = 0;
@@ -875,7 +1260,7 @@ impl Fighter {
             return;
         }
         if self.is_defeated() || hit.knocks_down || !self.is_grounded() {
-            return self.fall_down(direction, hit.push_um_per_s, hit.lift_um_per_s, events);
+            return self.fall_down(hit.heading, hit.push_um_per_s, hit.lift_um_per_s, events);
         }
         let earlier_hits = self.hits_in_string.min(STUN_SHARE_PERCENT_BY_HIT.len() - 1);
         self.hits_in_string += 1;
@@ -890,8 +1275,9 @@ impl Fighter {
         } else {
             100 + PUSH_GROWTH_PERCENT_PER_HIT * earlier_hits as i32
         };
-        self.speed_um_per_s =
-            direction * (hit.push_um_per_s / 100 * push_percent).min(PUSH_MAXIMUM_UM_PER_S);
+        self.velocity = hit
+            .heading
+            .times((hit.push_um_per_s / 100 * push_percent).min(PUSH_MAXIMUM_UM_PER_S));
         self.stun_centiticks = hit.stun_centiticks * stun_percent / 100;
         self.flinch_centiticks = if hit.is_light {
             self.stun_centiticks.min(FLINCH_CENTITICKS)
@@ -903,8 +1289,8 @@ impl Fighter {
     }
 }
 
-pub fn within_arena(x_um: i32) -> i32 {
-    x_um.clamp(-ARENA_HALF_WIDTH_UM, ARENA_HALF_WIDTH_UM)
+pub fn within_arena(spot: Ground) -> Ground {
+    spot.no_longer_than(ARENA_RADIUS_UM)
 }
 
 fn clip_travel_um(spec: &StrikeSpec, clip_position: i32) -> i32 {
@@ -912,45 +1298,59 @@ fn clip_travel_um(spec: &StrikeSpec, clip_position: i32) -> i32 {
     spec.timing.travel_um[frame.min(spec.timing.travel_um.len() - 1)]
 }
 
-pub(crate) fn push_apart(fighters: &mut [Fighter; 2], x_before_um: [i32; 2], centiticks: i32) {
-    let [first, second] = fighters;
-    if first.can_be_passed() || second.can_be_passed() {
-        return;
-    }
-    let gap_before_um = (x_before_um[1] - x_before_um[0]).abs();
-    let side_of_second = if gap_before_um > 0 {
-        (x_before_um[1] - x_before_um[0]).signum()
-    } else {
-        first.facing
-    };
-    let missing_um = MINIMUM_GAP_UM - side_of_second * (second.x_um - first.x_um);
-    if missing_um <= 0 {
-        return;
-    }
-    let first_advance_um = (side_of_second * (first.x_um - x_before_um[0])).max(0);
-    let second_advance_um = (side_of_second * (x_before_um[1] - second.x_um)).max(0);
+/// Two standing bodies never share a place. Whoever walked into the other one is moved back.
+pub(crate) fn push_apart(fighters: &mut [Fighter], spots_before: &[Ground], centiticks: i32) {
+    const PASSES: usize = 3;
     let most_um = amount_over(PUSH_APART_UM_PER_S, centiticks);
-    let share_um = (missing_um / 2 + 1).min(most_um);
-    let room_first_um = ARENA_HALF_WIDTH_UM + side_of_second * first.x_um;
-    let room_second_um = ARENA_HALF_WIDTH_UM - side_of_second * second.x_um;
-    let first_um = share_um
-        .max((missing_um - room_second_um).min(most_um))
-        .min(room_first_um);
-    let second_um = share_um
-        .max((missing_um - room_first_um).min(most_um))
-        .min(room_second_um);
-    first.x_um -= side_of_second * first_um;
-    second.x_um += side_of_second * second_um;
-    let deepened_by_um =
-        gap_before_um.min(MINIMUM_GAP_UM) - side_of_second * (second.x_um - first.x_um);
-    let advance_um = first_advance_um + second_advance_um;
-    if deepened_by_um > 0 && advance_um > 0 {
-        let first_share_um = (i64::from(deepened_by_um) * i64::from(first_advance_um)
-            / i64::from(advance_um)) as i32;
-        let first_back_um = first_share_um
-            .max(deepened_by_um - (room_second_um - second_um))
-            .min(room_first_um - first_um);
-        first.x_um -= side_of_second * first_back_um;
-        second.x_um += side_of_second * (deepened_by_um - first_back_um);
+    for _ in 0..PASSES {
+        for first in 0..fighters.len() {
+            for second in first + 1..fighters.len() {
+                push_pair_apart(fighters, spots_before, first, second, most_um);
+            }
+        }
+    }
+}
+
+fn push_pair_apart(
+    fighters: &mut [Fighter],
+    spots_before: &[Ground],
+    first: usize,
+    second: usize,
+    most_um: i32,
+) {
+    if fighters[first].can_be_passed() || fighters[second].can_be_passed() {
+        return;
+    }
+    let gap_um = fighters[first].spot.distance_um(fighters[second].spot);
+    if gap_um >= MINIMUM_GAP_UM {
+        return;
+    }
+    let gap_before = spots_before[second] - spots_before[first];
+    let apart = fighters[first]
+        .spot
+        .heading_to(fighters[second].spot)
+        .or(gap_before.heading())
+        .unwrap_or(fighters[first].facing);
+    let deepened_um = (gap_before.length_um().min(MINIMUM_GAP_UM) - gap_um).max(0);
+    let still_missing_um = (MINIMUM_GAP_UM - gap_um - deepened_um).min(most_um);
+    let advance_um = |fighter: usize, toward: Heading| {
+        toward
+            .along(fighters[fighter].spot - spots_before[fighter])
+            .max(0)
+    };
+    let (first_advance_um, second_advance_um) =
+        (advance_um(first, apart), advance_um(second, -apart));
+    let advances_um = i64::from(first_advance_um) + i64::from(second_advance_um);
+    let first_deepened_um = if advances_um > 0 {
+        (i64::from(deepened_um) * i64::from(first_advance_um) / advances_um) as i32
+    } else {
+        deepened_um / 2
+    };
+    let half_um = still_missing_um / 2 + 1;
+    for (fighter, away, um) in [
+        (first, -apart, first_deepened_um + half_um),
+        (second, apart, deepened_um - first_deepened_um + half_um),
+    ] {
+        fighters[fighter].spot = within_arena(fighters[fighter].spot + away.times(um));
     }
 }

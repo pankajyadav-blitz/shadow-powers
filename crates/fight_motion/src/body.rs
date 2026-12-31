@@ -7,7 +7,7 @@ use crate::error::MotionError;
 use crate::filters::smooth;
 use crate::joints::{Joint, Pose, Side};
 use crate::limb_reach::{LEG_LENGTH, bend_limb, softly_reached};
-use crate::settling::{LimbTurn, LimbTurns, MotionLimits};
+use crate::settling::{LimbTurn, MotionLimits};
 use crate::skeleton::Skeleton;
 
 const PALM_THICKNESS: f32 = 0.03;
@@ -30,6 +30,7 @@ const CLOSEST_ANKLE: f32 = 0.36;
 const SWIVEL_RATE: f32 = 28.0;
 const SWIVEL_ACCELERATION: f32 = 280.0;
 const FASTEST_KNEE_RETURN: f32 = 30.0;
+const OPPOSITE_SIDE: f32 = 2.2;
 const CERTAIN_BEND_METRES: f32 = 0.03;
 // Sines of the angles. A leg that points further sideways has no front for its knee.
 const WIDEST_LEG: f32 = 0.65;
@@ -151,6 +152,8 @@ pub struct FighterBody {
     pub pose_scale: f32,
     regions: [Quat; REGION_COUNT],
     bends: [LimbBend; 4],
+    // Both arms, then both legs.
+    limb_lines: [Option<LimbLine>; 4],
     pub pelvis_position: Vec3,
     pub bone_positions: Vec<Vec3>,
     pub bone_turns: Vec<Quat>,
@@ -271,6 +274,7 @@ impl FighterBody {
             pose_scale: (thigh_length + calf_length) / LEG_LENGTH,
             regions: [Quat::IDENTITY; REGION_COUNT],
             bends: [LimbBend::default(); 4],
+            limb_lines: [None; 4],
             pelvis_position: pelvis_bone.world_translation,
             bone_positions: bones.iter().map(|bone| bone.world_translation).collect(),
             bone_turns: bones.iter().map(|bone| bone.world_rotation).collect(),
@@ -388,7 +392,7 @@ impl FighterBody {
         }
     }
 
-    pub fn take_shape(&mut self, shape: &BodyShape, root_turn: Quat, above_fight: f32) {
+    pub fn take_shape(&mut self, shape: &BodyShape, root_turn: Quat, above_fight: f32, limits: &MotionLimits, seconds: f32) {
         let turned_back = root_turn.inverse();
         let local = |point: Vec3| turned_back * (point - Vec3::Y * above_fight);
         for (region, turn) in TRUNK.into_iter().zip(shape.trunk) {
@@ -406,10 +410,14 @@ impl FighterBody {
             let leg = ankle - hip;
             let stretched = softly_reached(leg.length(), self.leg_length(), 0.95, 0.99);
             let leg = leg.clamp_length_max(stretched);
-            let ankle = hip + less_sideways(leg, self.region(Region::Pelvis));
+            let leg = kept_away(Vec3::ZERO, less_sideways(leg, self.region(Region::Pelvis)), CLOSEST_ANKLE);
             let arm = self.clear_of_shoulder(side, local(shape.grips[index])) - shoulder;
-            let grip = shoulder + arm.clamp_length_max(softly_reached(arm.length(), self.arm_reach(side), 0.88, 0.985));
-            let ankle = kept_away(hip, ankle, CLOSEST_ANKLE);
+            let arm = arm.clamp_length_max(softly_reached(arm.length(), self.arm_reach(side), 0.88, 0.985));
+            let in_front = root_turn * self.region(Region::Pelvis) * Vec3::new(side.outward() * 0.2, -0.7, 1.0);
+            let led_around = |limb: usize, wanted: Vec3| {
+                turned_back * self.limb_lines[limb].map_or(root_turn * wanted, |line| line.led_to(root_turn * wanted, in_front, limits, seconds))
+            };
+            let (ankle, grip) = (hip + led_around(2 + index, leg), shoulder + led_around(index, arm));
             self.reach_with_leg(side, ankle);
             self.reach_with_grip(side, grip);
         }
@@ -418,7 +426,7 @@ impl FighterBody {
 
     // Hands and feet stay where they are. Elbows and knees swing around them only at a believable speed, and both bones of a
     // limb are rolled so that the joint always bends the way it is built.
-    pub fn settled_limbs(&mut self, limits: &MotionLimits, root_turn: Quat, root_height: f32, seconds: f32) -> LimbTurns {
+    pub fn settle_limbs(&mut self, limits: &MotionLimits, root_turn: Quat, root_height: f32, seconds: f32) {
         let placed = |point: Vec3| root_turn * point;
         let mut limbs = [LimbTurn { upper: Quat::IDENTITY, bent: 0.0 }; 4];
         let mut feet = [Quat::IDENTITY; 2];
@@ -430,29 +438,28 @@ impl FighterBody {
             let arm = [at(bones.upper_arm), at(bones.forearm), placed(self.grip_position(side))];
             let leg = [at(bones.thigh), at(bones.calf), at(bones.foot)];
             let foot_direction = (at(bones.toe) - at(bones.foot)).normalize_or(Vec3::Z);
-            let pelvis = root_turn * self.region(Region::Pelvis);
-            let leftward = pelvis * Vec3::X;
+            let leftward = root_turn * self.region(Region::Pelvis) * Vec3::X;
             limbs[index] = self.bends[index].settle(arm, None, floor, limits, seconds);
-            let leg = self.bends[2 + index].settle(leg, Some(leftward), floor, limits, seconds);
-            limbs[2 + index] = LimbTurn { upper: pelvis.inverse() * leg.upper, ..leg };
-            feet[index] = (limb_frame(foot_direction, leg.upper * Vec3::Z) * self.foot_inverse[index]).normalize();
+            limbs[2 + index] = self.bends[2 + index].settle(leg, Some(leftward), floor, limits, seconds);
+            feet[index] = (limb_frame(foot_direction, limbs[2 + index].upper * Vec3::Z) * self.foot_inverse[index]).normalize();
         }
-        LimbTurns { limbs, feet }
+        for side in Side::BOTH {
+            self.regions[Region::foot(side) as usize] = (root_turn.inverse() * feet[side.index()]).normalize();
+        }
+        self.take_limb_turns(&limbs, root_turn);
     }
 
-    pub fn take_limb_turns(&mut self, turns: &LimbTurns, root_turn: Quat) {
+    fn take_limb_turns(&mut self, limbs: &[LimbTurn; 4], root_turn: Quat) {
         let turned_back = root_turn.inverse();
         for side in Side::BOTH {
             let index = side.index();
-            let [arm, leg] = [turns.limbs[index], turns.limbs[2 + index]];
-            let leg = LimbTurn { upper: root_turn * self.region(Region::Pelvis) * leg.upper, ..leg };
+            let [arm, leg] = [limbs[index], limbs[2 + index]];
             let lower = |limb: LimbTurn| limb.upper * Quat::from_rotation_z(limb.bent);
             let regions = [
                 (Region::upper_arm(side), arm.upper * self.arms[index].upper_inverse),
                 (Region::forearm(side), lower(arm) * self.grip_inverse[index]),
                 (Region::thigh(side), leg.upper * self.legs[index].upper_inverse),
                 (Region::calf(side), lower(leg) * self.legs[index].lower_inverse),
-                (Region::foot(side), turns.feet[index]),
             ];
             for (region, turn) in regions {
                 self.regions[region as usize] = (turned_back * turn).normalize();
@@ -506,17 +513,42 @@ impl FighterBody {
         }
     }
 
+    // Has to know how arms and legs are shown at last.
+    pub fn notice_limb_lines(&mut self, root_turn: Quat, seconds: f32) {
+        for side in Side::BOTH {
+            let index = side.index();
+            let arm = self.grip_position(side) - self.shoulder_position(side);
+            let leg = self.ankle_position(side) - self.hip_position(side);
+            for (limb, line) in [(index, arm), (2 + index, leg)] {
+                let line = root_turn * line;
+                let turned = self.limb_lines[limb].map_or(0.0, |before| before.line.angle_between(line));
+                let spin = if seconds > 1e-4 { turned / seconds } else { 0.0 };
+                self.limb_lines[limb] = Some(LimbLine { line, spin });
+            }
+        }
+    }
+
     pub fn forget_turning(&mut self) {
+        self.limb_lines = [None; 4];
         self.bends = [LimbBend::default(); 4];
     }
 
-    // Lifts the whole body until hips, head, shoulders and knees rest on the ground instead of in it.
-    pub fn rise_from_ground(&mut self, root_height: f32) {
+    // How far the body must rise until hips, head, shoulders, elbows and knees rest on the ground instead of in it.
+    pub fn missing_height(&self, root_height: f32) -> f32 {
         let [left, right] = &self.sides;
-        let thick = [self.pelvis, self.head, left.upper_arm, right.upper_arm, left.calf, right.calf];
-        let missing = thick.iter().map(|&bone| BODY_THICKNESS - self.bone_positions[bone].y - root_height).fold(0.0, f32::max);
-        if missing > 0.0 {
-            self.pelvis_position.y += missing;
+        let thick = [self.pelvis, self.head, left.upper_arm, right.upper_arm, left.forearm, right.forearm, left.calf, right.calf];
+        thick.iter().map(|&bone| BODY_THICKNESS - self.bone_positions[bone].y - root_height).fold(0.0, f32::max)
+    }
+
+    // How deep the middle of an elbow or knee is in the ground.
+    pub fn sunken_depth(&self, root_height: f32) -> f32 {
+        let joints = self.sides.iter().flat_map(|side| [side.forearm, side.calf]);
+        joints.map(|bone| 0.001 - self.bone_positions[bone].y - root_height).fold(0.0, f32::max)
+    }
+
+    pub fn raise(&mut self, height: f32) {
+        if height > 0.0 {
+            self.pelvis_position.y += height;
             self.place_bones();
         }
     }
@@ -651,6 +683,31 @@ fn finger_curl(side: Side, is_thumb: bool, segment: usize) -> Quat {
     Quat::from_axis_angle(axis.normalize(), -side.outward() * FINGER_CURL[segment] * share)
 }
 
+// From shoulder to fist or from hip to ankle, turned like the world, and how fast it turns in radians per second.
+#[derive(Clone, Copy)]
+struct LimbLine {
+    line: Vec3,
+    spin: f32,
+}
+
+impl LimbLine {
+    // A fist that would cross its own shoulder is on the other side at once. It has to go around instead.
+    fn led_to(&self, wanted: Vec3, in_front: Vec3, limits: &MotionLimits, seconds: f32) -> Vec3 {
+        let radius = wanted.length().max(1e-3);
+        let fastest = (self.spin + limits.acceleration * seconds / radius).min(limits.speed / radius);
+        let angle = self.line.angle_between(wanted);
+        let allowed = fastest * seconds;
+        if angle <= allowed || seconds < 1e-4 {
+            return wanted;
+        }
+        let line = self.line.normalize_or(Vec3::NEG_Y);
+        // To the opposite side it passes in front of the body.
+        let toward = if angle > OPPOSITE_SIDE { in_front.normalize() } else { wanted / radius };
+        let share = (allowed / line.angle_between(toward).max(1e-3)).min(1.0);
+        Quat::IDENTITY.slerp(Quat::from_rotation_arc(line, toward), share) * line * radius
+    }
+}
+
 // Which way an elbow or knee bends, remembered from frame to frame.
 #[derive(Clone, Copy, Default)]
 struct LimbBend {
@@ -675,6 +732,9 @@ impl LimbBend {
         let radius = offset.length();
         let front = leftward.map(|leftward| line.cross(leftward));
         let wanted = offset.try_normalize().or(front.and_then(Vec3::try_normalize)).unwrap_or_else(|| line.any_orthonormal_vector());
+        let base_height = start.y + line.y * (middle - start).dot(line);
+        // An elbow looks for a way out of the ground.
+        let wanted = if leftward.is_none() { risen_bend(base_height, wanted * radius, line, floor) * wanted } else { wanted };
         let before = self.before.unwrap_or(BendBefore { line, bend: wanted, spin: 0.0 });
 
         let turned_along = across(Quat::from_rotation_arc(before.line, line) * before.bend).normalize_or(wanted);
@@ -696,13 +756,10 @@ impl LimbBend {
         if let Some(turn) = leftward.and_then(|leftward| forward_turn(limb, leftward)) {
             bend = turn * bend;
         }
-        let foot_of_bend = start + line * (middle - start).dot(line);
         let mut radius = radius;
-        if leftward.is_none() {
-            bend = risen_bend(foot_of_bend.y, bend * radius, line, floor) * bend;
-        } else if foot_of_bend.y + bend.y * radius < floor && bend.y < 0.0 {
+        if leftward.is_some() && base_height + bend.y * radius < floor && bend.y < 0.0 {
             // A knee that points into the ground straightens the leg.
-            radius = ((foot_of_bend.y - floor) / -bend.y).clamp(0.0, radius);
+            radius = ((base_height - floor) / -bend.y).clamp(0.0, radius);
         }
         self.before = Some(BendBefore { line, bend, spin });
         let middle = start + line * (middle - start).dot(line) + bend * radius;

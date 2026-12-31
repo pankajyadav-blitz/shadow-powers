@@ -33,25 +33,32 @@ pub(crate) struct Controls {
     pub pressed: Buttons,
 }
 
+const OPPOSITES: [(Buttons, Buttons); 2] = [
+    (Buttons::FORWARD, Buttons::BACK),
+    (Buttons::RIGHT, Buttons::LEFT),
+];
+
 #[derive(Clone, Debug, Default, Hash)]
 pub(crate) struct InputReader {
     held_before: Buttons,
-    latest_direction: Buttons,
+    latest_directions: [Buttons; 2],
 }
 
 impl InputReader {
-    pub fn read(&mut self, input: PlayerInput, forward: Buttons) -> Controls {
-        const BOTH_DIRECTIONS: Buttons = Buttons(Buttons::LEFT.0 | Buttons::RIGHT.0);
+    pub fn read(&mut self, input: PlayerInput) -> Controls {
         let pressed = input.pressed_since_last_tick | input.held.without(self.held_before);
         self.held_before = input.held;
         let mut held = input.held | input.pressed_since_last_tick;
-        if pressed.contains(BOTH_DIRECTIONS) {
-            self.latest_direction = forward;
-        } else if pressed.overlaps(BOTH_DIRECTIONS) {
-            self.latest_direction = Buttons(pressed.0 & BOTH_DIRECTIONS.0);
-        }
-        if held.contains(BOTH_DIRECTIONS) {
-            held = held.without(BOTH_DIRECTIONS) | self.latest_direction;
+        for ((first, second), latest) in OPPOSITES.into_iter().zip(&mut self.latest_directions) {
+            if pressed.contains(first) {
+                *latest = first;
+            } else if pressed.contains(second) {
+                *latest = second;
+            }
+            let both = first | second;
+            if held.contains(both) {
+                held = held.without(both) | *latest;
+            }
         }
         Controls { held, pressed }
     }
@@ -68,7 +75,13 @@ impl Buttons {
     pub const KICK: Self = Self(1 << 6);
     pub const POWER: Self = Self(1 << 7);
     pub const THROW: Self = Self(1 << 8);
-    pub const ALL: Self = Self((1 << 9) - 1);
+    pub const FORWARD: Self = Self(1 << 9);
+    pub const BACK: Self = Self(1 << 10);
+    pub const TOOL: Self = Self(1 << 11);
+    pub const PROTECT: Self = Self(1 << 12);
+    pub const DODGE: Self = Self(1 << 13);
+    pub const TARGET: Self = Self(1 << 14);
+    pub const ALL: Self = Self((1 << 15) - 1);
 
     pub const fn from_bits(bits: u16) -> Self {
         Self(bits & Self::ALL.0)

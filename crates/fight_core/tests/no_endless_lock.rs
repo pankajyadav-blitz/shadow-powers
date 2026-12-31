@@ -25,18 +25,13 @@ fn attacker_input(
     held: &mut Buttons,
     may_use_powers: bool,
 ) -> PlayerInput {
-    let powers = Buttons::POWER;
+    let powers = Buttons::POWER | Buttons::TOOL | Buttons::PROTECT;
     let mut input = bot.next_input(fight);
     if is_masher {
-        let toward = if fight.fighters()[1].x_um > fight.fighters()[0].x_um {
-            Buttons::RIGHT
-        } else {
-            Buttons::LEFT
-        };
         if random.happens(25) {
             *held = Buttons::from_bits(random.next_u64() as u16 & random.next_u64() as u16)
                 | if random.happens(60) {
-                    toward
+                    Buttons::FORWARD
                 } else {
                     Buttons::NONE
                 };
@@ -70,7 +65,7 @@ fn a_passive_defender_is_never_locked_for_long() {
         let may_use_powers = attempt / 168 % 2 == 0;
         let is_masher = attempt / 336 % 2 == 0;
         let mut fight = Match::new(&MatchSetup {
-            choices: [attacker, defender],
+            choices: vec![attacker, defender],
             seed: attempt as u64,
         });
         let mut bot = Bot::new(0, BotLevel::Hard, attempt as u64);
@@ -85,7 +80,7 @@ fn a_passive_defender_is_never_locked_for_long() {
                 &mut held,
                 may_use_powers,
             );
-            fight.advance([input, PlayerInput::NONE], &mut Vec::new());
+            fight.advance(&[input, PlayerInput::NONE], &mut Vec::new());
             if matches!(fight.phase(), MatchPhase::RoundOver(_)) {
                 break;
             }

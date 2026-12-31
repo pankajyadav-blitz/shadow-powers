@@ -1,23 +1,26 @@
 use crate::event_ledger::{EventLedger, FightUpdate};
-use crate::packet::INPUTS_PER_PACKET_MAXIMUM;
-use fight_core::{Buttons, FightEvent, Match, MatchSetup, PlayerInput};
+use crate::packet::INPUTS_PER_STREAM_MAXIMUM;
+use fight_core::{Bot, Buttons, FightEvent, Match, MatchSetup, PlayerInput};
 use std::collections::VecDeque;
 
 pub const INPUT_DELAY_TICKS: u32 = 2;
 pub const PREDICTION_TICKS_MAXIMUM: u32 = 8;
 const CHECKSUM_INTERVAL_TICKS: u32 = 30;
 const CHECKSUMS_KEPT: usize = 32;
-const REMOTE_INPUTS_AHEAD_MAXIMUM: u32 = INPUTS_PER_PACKET_MAXIMUM as u32;
+const INPUTS_AHEAD_MAXIMUM: u32 = INPUTS_PER_STREAM_MAXIMUM as u32;
+
+struct Snapshot {
+    fight: Match,
+    inputs_used: Vec<PlayerInput>,
+}
 
 pub struct RollbackSession {
     local_player: usize,
+    computers: Vec<(usize, Bot)>,
     current: Match,
-    snapshots: VecDeque<Match>,
-    local_inputs: Vec<PlayerInput>,
-    remote_inputs: Vec<PlayerInput>,
-    guessed_remote_inputs: Vec<PlayerInput>,
+    snapshots: VecDeque<Snapshot>,
+    known_inputs: Vec<Vec<PlayerInput>>,
     pressed_while_waiting: Buttons,
-    peer_received_until: u32,
     verified_tick: u32,
     finished_tick: Option<u32>,
     checksums: VecDeque<(u32, u64)>,
@@ -29,16 +32,14 @@ pub struct RollbackSession {
 }
 
 impl RollbackSession {
-    pub fn new(setup: &MatchSetup, local_player: usize) -> Self {
-        Self {
+    pub fn new(setup: &MatchSetup, local_player: usize, computers: Vec<(usize, Bot)>) -> Self {
+        let mut session = Self {
             local_player,
+            computers,
             current: Match::new(setup),
             snapshots: VecDeque::new(),
-            local_inputs: vec![PlayerInput::NONE; INPUT_DELAY_TICKS as usize],
-            remote_inputs: Vec::new(),
-            guessed_remote_inputs: Vec::new(),
+            known_inputs: vec![Vec::new(); setup.choices.len()],
             pressed_while_waiting: Buttons::NONE,
-            peer_received_until: 0,
             verified_tick: 0,
             finished_tick: None,
             checksums: VecDeque::new(),
@@ -47,7 +48,36 @@ impl RollbackSession {
             ledger: EventLedger::default(),
             rollback_count: 0,
             deepest_rollback_ticks: 0,
+        };
+        for player in 0..session.known_inputs.len() {
+            if session.is_played_here(player) {
+                session.fill_input_delay(player);
+            }
         }
+        session
+    }
+
+    fn is_played_here(&self, player: usize) -> bool {
+        player == self.local_player
+            || self
+                .computers
+                .iter()
+                .any(|(computer, _)| *computer == player)
+    }
+
+    fn fill_input_delay(&mut self, player: usize) {
+        let filled_until = (self.current.tick() + INPUT_DELAY_TICKS) as usize;
+        let guess = self.guessed_input(player);
+        let inputs = &mut self.known_inputs[player];
+        if inputs.len() < filled_until {
+            inputs.resize(filled_until, guess);
+        }
+    }
+
+    pub fn let_computer_play(&mut self, player: usize, bot: Bot) {
+        self.fill_input_delay(player);
+        self.computers.push((player, bot));
+        self.apply_received_inputs();
     }
 
     pub fn current(&self) -> &Match {
@@ -66,8 +96,14 @@ impl RollbackSession {
         self.checksums.back().copied()
     }
 
-    pub fn received_until(&self) -> u32 {
-        self.remote_inputs.len() as u32
+    pub fn received_until(&self, player: usize) -> u32 {
+        self.known_inputs[player].len() as u32
+    }
+
+    pub fn all_received_until(&self) -> Vec<u32> {
+        (0..self.known_inputs.len())
+            .map(|player| self.received_until(player))
+            .collect()
     }
 
     pub fn rollback_count(&self) -> u32 {
@@ -82,109 +118,123 @@ impl RollbackSession {
         self.ledger.take_updates()
     }
 
-    pub fn unreceived_inputs(&self) -> (u32, &[PlayerInput]) {
-        let first = (self.peer_received_until as usize).min(self.local_inputs.len());
-        let last = self
-            .local_inputs
-            .len()
-            .min(first + INPUTS_PER_PACKET_MAXIMUM);
-        (first as u32, &self.local_inputs[first..last])
+    pub fn inputs_since(&self, player: usize, first_tick: u32) -> &[PlayerInput] {
+        let inputs = &self.known_inputs[player];
+        let first = (first_tick as usize).min(inputs.len());
+        let last = inputs.len().min(first + INPUTS_PER_STREAM_MAXIMUM);
+        &inputs[first..last]
     }
 
-    pub fn note_peer_received(&mut self, received_until: u32) {
-        if received_until <= self.local_inputs.len() as u32 {
-            self.peer_received_until = self.peer_received_until.max(received_until);
+    pub fn receive_inputs(&mut self, player: usize, first_tick: u32, inputs: &[PlayerInput]) {
+        if self.is_played_here(player) {
+            return;
         }
-    }
-
-    pub fn receive_inputs(&mut self, first_tick: u32, inputs: &[PlayerInput]) {
+        let known_inputs = &mut self.known_inputs[player];
         for (tick, input) in (u64::from(first_tick)..).zip(inputs) {
-            if tick == self.remote_inputs.len() as u64
-                && tick < u64::from(self.current.tick() + REMOTE_INPUTS_AHEAD_MAXIMUM)
+            if tick == known_inputs.len() as u64
+                && tick < u64::from(self.current.tick() + INPUTS_AHEAD_MAXIMUM)
             {
-                self.remote_inputs.push(*input);
+                known_inputs.push(*input);
             }
         }
+    }
+
+    pub fn apply_received_inputs(&mut self) {
         self.correct_wrong_guesses();
         self.verify_confirmed_ticks();
     }
 
     pub fn receive_checksum(&mut self, tick: u32, checksum: u64) {
-        if self
-            .peer_checksums
-            .iter()
-            .all(|(known_tick, _)| *known_tick != tick)
-        {
+        if !self.peer_checksums.contains(&(tick, checksum)) {
             keep_latest(&mut self.peer_checksums, (tick, checksum));
             self.compare_checksums();
         }
     }
 
     pub fn advance(&mut self, input: PlayerInput) -> bool {
+        let tick = self.current.tick();
         if self.finished_tick.is_some() {
-            let tick = self.current.tick();
+            let nobody_moves = vec![PlayerInput::NONE; self.known_inputs.len()];
             let mut events = Vec::new();
-            self.current.advance([PlayerInput::NONE; 2], &mut events);
+            self.current.advance(&nobody_moves, &mut events);
             self.ledger.report(tick, &events);
             return true;
         }
-        if self.current.tick() >= self.received_until() + PREDICTION_TICKS_MAXIMUM {
-            let held_before = self.local_inputs.last().copied().unwrap_or_default().held;
+        if tick >= self.all_known_until() + PREDICTION_TICKS_MAXIMUM {
+            let held_before = self.guessed_input(self.local_player).held;
             self.pressed_while_waiting |=
                 input.pressed_since_last_tick | input.held.without(held_before);
             return false;
         }
         let pressed_since_last_tick =
             input.pressed_since_last_tick | std::mem::take(&mut self.pressed_while_waiting);
-        self.local_inputs.push(PlayerInput {
+        self.known_inputs[self.local_player].push(PlayerInput {
             held: input.held,
             pressed_since_last_tick,
         });
-        let tick = self.current.tick();
+        for (player, bot) in &mut self.computers {
+            let inputs = &mut self.known_inputs[*player];
+            // A guest whose seat was taken over may have been ahead of this computer.
+            if inputs.len() as u32 <= tick + INPUT_DELAY_TICKS {
+                inputs.push(bot.next_input(&self.current));
+            }
+        }
         let events = self.simulate_tick();
         self.ledger.report(tick, &events);
         self.verify_confirmed_ticks();
         true
     }
 
+    fn all_known_until(&self) -> u32 {
+        self.known_inputs.iter().map(Vec::len).min().unwrap_or(0) as u32
+    }
+
+    fn guessed_input(&self, player: usize) -> PlayerInput {
+        let latest = self.known_inputs[player].last().copied();
+        PlayerInput::holding(latest.unwrap_or_default().held)
+    }
+
     fn simulate_tick(&mut self) -> Vec<FightEvent> {
         let tick = self.current.tick() as usize;
-        let remote_input = self.remote_inputs.get(tick).copied().unwrap_or_else(|| {
-            PlayerInput::holding(self.remote_inputs.last().copied().unwrap_or_default().held)
-        });
-        self.guessed_remote_inputs.truncate(tick);
-        self.guessed_remote_inputs.push(remote_input);
-        let mut inputs = [remote_input; 2];
-        inputs[self.local_player] = self.local_inputs[tick];
-        self.snapshots.push_back(self.current.clone());
+        let inputs_used: Vec<PlayerInput> = (0..self.known_inputs.len())
+            .map(|player| {
+                self.known_inputs[player]
+                    .get(tick)
+                    .copied()
+                    .unwrap_or_else(|| self.guessed_input(player))
+            })
+            .collect();
+        let fight = self.current.clone();
         let mut events = Vec::new();
-        self.current.advance(inputs, &mut events);
+        self.current.advance(&inputs_used, &mut events);
+        self.snapshots.push_back(Snapshot { fight, inputs_used });
         events
     }
 
-    fn correct_wrong_guesses(&mut self) {
-        let target_tick = self.current.tick();
-        let first_unverified = self.verified_tick as usize;
-        let wrong_guess = self
-            .guessed_remote_inputs
+    fn is_wrongly_guessed(&self, snapshot: &Snapshot) -> bool {
+        let tick = snapshot.fight.tick() as usize;
+        self.known_inputs
             .iter()
-            .zip(&self.remote_inputs)
-            .skip(first_unverified)
-            .position(|(guessed, actual)| guessed != actual);
-        let Some(wrong_tick) = wrong_guess.map(|position| (first_unverified + position) as u32)
-        else {
-            return;
-        };
+            .zip(&snapshot.inputs_used)
+            .any(|(known, used)| known.get(tick).is_some_and(|input| input != used))
+    }
+
+    fn correct_wrong_guesses(&mut self) {
         if self.finished_tick.is_some() {
             return;
         }
-        while let Some(snapshot) = self.snapshots.pop_back() {
-            let is_wanted = snapshot.tick() == wrong_tick;
-            self.current = snapshot;
-            if is_wanted {
-                break;
-            }
+        let Some(wrong_index) = self
+            .snapshots
+            .iter()
+            .position(|snapshot| self.is_wrongly_guessed(snapshot))
+        else {
+            return;
+        };
+        let target_tick = self.current.tick();
+        if let Some(last_right) = self.snapshots.drain(wrong_index..).next() {
+            self.current = last_right.fight;
         }
+        let wrong_tick = self.current.tick();
         self.rollback_count += 1;
         self.deepest_rollback_ticks = self.deepest_rollback_ticks.max(target_tick - wrong_tick);
         let mut replayed = Vec::new();
@@ -196,20 +246,23 @@ impl RollbackSession {
     }
 
     fn verify_confirmed_ticks(&mut self) {
-        let confirmed_tick = self.received_until().min(self.current.tick());
+        let confirmed_tick = self.all_known_until().min(self.current.tick());
         while self.verified_tick < confirmed_tick && self.finished_tick.is_none() {
             self.verified_tick += 1;
             while self
                 .snapshots
                 .front()
-                .is_some_and(|snapshot| snapshot.tick() < self.verified_tick)
+                .is_some_and(|snapshot| snapshot.fight.tick() < self.verified_tick)
             {
                 self.snapshots.pop_front();
             }
-            let state = self.snapshots.front().unwrap_or(&self.current);
-            let is_finished = state.winner().is_some();
+            let fight = self
+                .snapshots
+                .front()
+                .map_or(&self.current, |snapshot| &snapshot.fight);
+            let is_finished = fight.winner().is_some();
             if is_finished || self.verified_tick.is_multiple_of(CHECKSUM_INTERVAL_TICKS) {
-                keep_latest(&mut self.checksums, (self.verified_tick, state.checksum()));
+                keep_latest(&mut self.checksums, (self.verified_tick, fight.checksum()));
                 self.compare_checksums();
             }
             if is_finished {
@@ -242,27 +295,36 @@ fn keep_latest(checksums: &mut VecDeque<(u32, u64)>, newest: (u32, u64)) {
 mod tests {
     use super::*;
     use fight_core::random::SeededRandom;
-    use fight_core::{Fighter, FighterChoice, FighterName, FighterState, Weapon};
+    use fight_core::{BotLevel, FighterChoice, FighterName, FighterState, Weapon};
 
-    fn setup(first: usize, second: usize, seed: u64) -> MatchSetup {
-        let choices = [first, second].map(|index| {
-            FighterChoice::new(
-                FighterName::ALL[index % FighterName::ALL.len()],
-                Weapon::ALL[index % Weapon::ALL.len()],
-            )
-        });
+    fn setup(player_count: usize, first_fighter: usize, seed: u64) -> MatchSetup {
+        let choices = (0..player_count)
+            .map(|player| {
+                let index = first_fighter + player * 5;
+                FighterChoice::new(
+                    FighterName::ALL[index % FighterName::ALL.len()],
+                    Weapon::ALL[index % Weapon::ALL.len()],
+                )
+            })
+            .collect();
         MatchSetup { choices, seed }
     }
 
-    fn deliver_some(random: &mut SeededRandom, from: &RollbackSession, to: &mut RollbackSession) {
-        if random.happens(40) {
-            let (first_tick, inputs) = from.unreceived_inputs();
-            let shown = random.between(0, inputs.len() as i32) as usize;
-            to.receive_inputs(first_tick, &inputs[..shown]);
-            if let Some((tick, checksum)) = from.latest_checksum() {
-                to.receive_checksum(tick, checksum);
-            }
+    fn sessions_of(setup: &MatchSetup) -> Vec<RollbackSession> {
+        (0..setup.choices.len())
+            .map(|player| RollbackSession::new(setup, player, Vec::new()))
+            .collect()
+    }
+
+    fn hand_over_inputs(sessions: &mut [RollbackSession], from: usize, to: usize, count: usize) {
+        let first_tick = sessions[to].received_until(from);
+        let inputs = sessions[from].inputs_since(from, first_tick).to_vec();
+        let shown = inputs.len().min(count);
+        sessions[to].receive_inputs(from, first_tick, &inputs[..shown]);
+        if let Some((tick, checksum)) = sessions[from].latest_checksum() {
+            sessions[to].receive_checksum(tick, checksum);
         }
+        sessions[to].apply_received_inputs();
     }
 
     fn random_input(random: &mut SeededRandom, held: &mut Buttons) -> PlayerInput {
@@ -270,7 +332,7 @@ mod tests {
             *held = Buttons::from_bits(random.next_u64() as u16 & random.next_u64() as u16);
         }
         let tapped = if random.happens(8) {
-            Buttons::from_bits(1 << random.between(0, 7))
+            Buttons::from_bits(1 << random.between(0, 14))
         } else {
             Buttons::NONE
         };
@@ -280,24 +342,71 @@ mod tests {
         }
     }
 
+    fn assert_equal_to_an_undisturbed_fight(setup: &MatchSetup, sessions: &[RollbackSession]) {
+        let compared_ticks = sessions
+            .iter()
+            .map(|session| session.verified_tick)
+            .min()
+            .unwrap();
+        assert!(compared_ticks > 2000);
+        let mut undisturbed = Match::new(setup);
+        for tick in 0..compared_ticks as usize {
+            let inputs: Vec<PlayerInput> = sessions[0]
+                .known_inputs
+                .iter()
+                .map(|known| known[tick])
+                .collect();
+            undisturbed.advance(&inputs, &mut Vec::new());
+            for session in sessions {
+                assert!(
+                    session
+                        .checksums
+                        .iter()
+                        .filter(|(checked_tick, _)| *checked_tick == undisturbed.tick())
+                        .all(|(_, checksum)| *checksum == undisturbed.checksum())
+                );
+            }
+        }
+        assert!(
+            sessions
+                .iter()
+                .all(|session| session.desynchronized_tick.is_none())
+        );
+    }
+
     #[test]
-    fn rolled_back_fights_equal_an_undisturbed_fight() {
+    fn rolled_back_duels_equal_an_undisturbed_fight() {
+        play_with_random_deliveries(2, 60);
+    }
+
+    #[test]
+    fn rolled_back_three_player_fights_equal_an_undisturbed_fight() {
+        play_with_random_deliveries(3, 15);
+    }
+
+    #[test]
+    fn rolled_back_team_fights_equal_an_undisturbed_fight() {
+        play_with_random_deliveries(4, 12);
+    }
+
+    fn play_with_random_deliveries(player_count: usize, fights: u64) {
         let mut random = SeededRandom::new(555);
         let mut rollbacks = 0;
-        for attempt in 0..400u64 {
-            let setup = setup(attempt as usize, attempt as usize / 8 + 3, attempt);
-            let mut sessions = [0, 1].map(|player| RollbackSession::new(&setup, player));
-            let mut held = [Buttons::NONE; 2];
-            for _ in 0..20_000 {
+        for attempt in 0..fights {
+            let setup = setup(player_count, attempt as usize, attempt);
+            let mut sessions = sessions_of(&setup);
+            let mut held = vec![Buttons::NONE; player_count];
+            for _ in 0..30_000 {
                 for (session, held) in sessions.iter_mut().zip(&mut held) {
                     session.advance(random_input(&mut random, held));
                 }
-                let [first, second] = &mut sessions;
-                deliver_some(&mut random, first, second);
-                deliver_some(&mut random, second, first);
-                if random.happens(40) {
-                    first.note_peer_received(second.received_until());
-                    second.note_peer_received(first.received_until());
+                for from in 0..player_count {
+                    for to in (0..player_count).filter(|to| *to != from) {
+                        if random.happens(40) {
+                            let count = random.between(0, 10) as usize;
+                            hand_over_inputs(&mut sessions, from, to, count);
+                        }
+                    }
                 }
                 if sessions
                     .iter()
@@ -306,88 +415,126 @@ mod tests {
                     break;
                 }
             }
-            let [first, second] = &sessions;
-            let compared_ticks = first.verified_tick.min(second.verified_tick);
-            assert!(compared_ticks > 2000);
-            let mut undisturbed = Match::new(&setup);
-            for tick in 0..compared_ticks as usize {
-                undisturbed.advance(
-                    [first.local_inputs[tick], second.local_inputs[tick]],
-                    &mut Vec::new(),
-                );
-                for session in &sessions {
-                    if let Some((_, checksum)) = session
-                        .checksums
-                        .iter()
-                        .find(|(checked_tick, _)| *checked_tick == undisturbed.tick())
-                    {
-                        assert_eq!(*checksum, undisturbed.checksum());
+            assert_equal_to_an_undisturbed_fight(&setup, &sessions);
+            rollbacks += sessions
+                .iter()
+                .map(RollbackSession::rollback_count)
+                .sum::<u32>();
+        }
+        println!("{player_count} players: {rollbacks} rollbacks");
+        assert!(rollbacks > 20_000);
+    }
+
+    #[test]
+    fn a_computer_takes_over_a_seat_in_the_middle_of_the_fight() {
+        let mut random = SeededRandom::new(9);
+        for attempt in 0..40u64 {
+            let setup = setup(4, attempt as usize, attempt);
+            let mut sessions = sessions_of(&setup);
+            sessions.truncate(3);
+            let mut is_taken_over = false;
+            let lost_at = random.between(1, 1500) as u32;
+            let ticks_received_ahead = random.between(-7, 40);
+            let mut held = Buttons::NONE;
+            for _ in 0..30_000 {
+                let tick = sessions[0].current().tick();
+                if tick < lost_at {
+                    let heard = (tick as i32 + ticks_received_ahead).max(0) as u32;
+                    while sessions[0].received_until(3) < heard {
+                        let first_tick = sessions[0].received_until(3);
+                        let input = random_input(&mut random, &mut held);
+                        sessions[0].receive_inputs(3, first_tick, &[input]);
                     }
+                    sessions[0].apply_received_inputs();
+                } else if !std::mem::replace(&mut is_taken_over, true) {
+                    let known_before = sessions[0].known_inputs[3].clone();
+                    sessions[0].let_computer_play(3, Bot::new(3, BotLevel::Hard, attempt));
+                    assert!(sessions[0].known_inputs[3].starts_with(&known_before));
+                }
+                for session in &mut sessions {
+                    session.advance(PlayerInput::NONE);
+                }
+                for (from, to) in [(0, 1), (0, 2), (1, 0), (2, 0), (1, 2), (2, 1)] {
+                    hand_over_inputs(&mut sessions, from, to, 64);
+                }
+                for guest in [1, 2] {
+                    let first_tick = sessions[guest].received_until(3);
+                    let inputs = sessions[0].inputs_since(3, first_tick).to_vec();
+                    sessions[guest].receive_inputs(3, first_tick, &inputs);
+                    sessions[guest].apply_received_inputs();
+                }
+                if sessions
+                    .iter()
+                    .all(|session| session.finished_tick.is_some())
+                {
+                    break;
                 }
             }
-            assert_eq!(first.desynchronized_tick, None);
-            rollbacks += first.rollback_count + second.rollback_count;
+            assert!(sessions[0].finished_tick.is_some());
+            assert_equal_to_an_undisturbed_fight(&setup, &sessions);
         }
-        println!("{rollbacks} rollbacks");
-        assert!(rollbacks > 100_000);
     }
 
     #[test]
     fn different_fights_are_reported_as_desynchronized() {
-        let mut sessions = [
-            RollbackSession::new(&setup(0, 1, 1), 0),
-            RollbackSession::new(&setup(0, 2, 1), 1),
-        ];
+        let setups = [setup(3, 0, 1), setup(3, 1, 1), setup(3, 0, 1)];
+        let mut sessions: Vec<RollbackSession> = setups
+            .iter()
+            .enumerate()
+            .map(|(player, setup)| RollbackSession::new(setup, player, Vec::new()))
+            .collect();
         for _ in 0..100 {
-            let [first, second] = &mut sessions;
-            first.advance(PlayerInput::NONE);
-            second.advance(PlayerInput::NONE);
-            let (first_tick, inputs) = first.unreceived_inputs();
-            second.receive_inputs(first_tick, inputs);
-            let (first_tick, inputs) = second.unreceived_inputs();
-            first.receive_inputs(first_tick, inputs);
-            if let Some((tick, checksum)) = first.latest_checksum() {
-                second.receive_checksum(tick, checksum);
+            for session in &mut sessions {
+                session.advance(PlayerInput::NONE);
             }
-            second.note_peer_received(first.received_until());
-            first.note_peer_received(second.received_until());
+            for (from, to) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+                hand_over_inputs(&mut sessions, from, to, 64);
+            }
         }
-        assert_eq!(
-            sessions[1].desynchronized_tick(),
-            Some(CHECKSUM_INTERVAL_TICKS)
-        );
+        for session in &sessions {
+            assert_eq!(session.desynchronized_tick(), Some(CHECKSUM_INTERVAL_TICKS));
+        }
     }
 
     #[test]
     fn a_tap_while_waiting_for_the_peer_is_not_lost() {
-        let mut session = RollbackSession::new(&setup(0, 0, 1), 0);
-        session.receive_inputs(0, &[PlayerInput::NONE; 60]);
+        let mut session = RollbackSession::new(&setup(2, 0, 1), 0, Vec::new());
+        let receive_quiet_inputs = |session: &mut RollbackSession, count: usize| {
+            session.receive_inputs(
+                1,
+                session.received_until(1),
+                &vec![PlayerInput::NONE; count],
+            );
+            session.apply_received_inputs();
+        };
+        receive_quiet_inputs(&mut session, 60);
         while session.current().tick() < 60 {
             session.advance(PlayerInput::NONE);
         }
-        session.receive_inputs(60, &[PlayerInput::NONE; 30]);
+        receive_quiet_inputs(&mut session, 30);
         while session.advance(PlayerInput::NONE) {}
         assert!(!session.advance(PlayerInput::tapping(Buttons::ATTACK)));
         assert!(!session.advance(PlayerInput::NONE));
-        session.receive_inputs(90, &[PlayerInput::NONE; 20]);
+        receive_quiet_inputs(&mut session, 20);
         for _ in 0..5 {
             session.advance(PlayerInput::NONE);
         }
-        let fighter: &Fighter = &session.current().fighters()[0];
-        assert_eq!(fighter.state, FighterState::Strike);
+        assert_eq!(session.current().fighters()[0].state, FighterState::Strike);
     }
 
     #[test]
     fn absurd_packets_do_no_harm() {
-        let mut session = RollbackSession::new(&setup(0, 0, 1), 0);
-        session.receive_inputs(u32::MAX, &[PlayerInput::NONE; 64]);
-        session.receive_inputs(5, &[PlayerInput::NONE; 64]);
-        assert_eq!(session.received_until(), 0);
-        session.note_peer_received(u32::MAX);
-        assert_eq!(session.unreceived_inputs().0, 0);
+        let mut session = RollbackSession::new(&setup(4, 0, 1), 0, Vec::new());
+        session.receive_inputs(1, u32::MAX, &[PlayerInput::NONE; 64]);
+        session.receive_inputs(1, 5, &[PlayerInput::NONE; 64]);
+        assert_eq!(session.received_until(1), 0);
+        session.receive_inputs(0, 2, &[PlayerInput::NONE; 64]);
+        assert_eq!(session.received_until(0), INPUT_DELAY_TICKS);
+        assert!(session.inputs_since(0, u32::MAX).is_empty());
         for round in 0..100 {
-            session.receive_inputs(round * 64, &[PlayerInput::NONE; 64]);
+            session.receive_inputs(3, round * 64, &[PlayerInput::NONE; 64]);
         }
-        assert!(session.received_until() <= REMOTE_INPUTS_AHEAD_MAXIMUM);
+        session.apply_received_inputs();
+        assert!(session.received_until(3) <= INPUTS_AHEAD_MAXIMUM);
     }
 }

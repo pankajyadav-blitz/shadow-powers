@@ -1,12 +1,18 @@
 use crate::discovery::{DISCOVERY_PORT, GAME_PORT, HostAnnouncer};
 use crate::event_ledger::FightUpdate;
-use crate::packet::{LobbyMessage, Message, PingStamp, PlayMessage, Received, decode, encode};
+use crate::link::{Link, MatchProgress};
+use crate::lobby::{BattleMode, ComputerFighter, HOST_PERSON, Lobby, Occupant, Person};
+use crate::packet::{
+    LobbyMessage, Message, PlayMessage, Received, RequestMessage, SeatWish, StartMessage, decode,
+    encode, shortened_name,
+};
 use crate::rollback::RollbackSession;
 use crate::socket::{PacketSocket, UdpPacketSocket};
 use crate::version::GameVersion;
 use fight_core::random::SeededRandom;
 use fight_core::units::TICKS_PER_SECOND;
-use fight_core::{FighterChoice, Match, MatchSetup, PlayerInput};
+use fight_core::{Bot, BotLevel, FighterChoice, Match, MatchSetup, PlayerInput};
+use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::net::SocketAddr;
@@ -21,20 +27,12 @@ const STALLED_AFTER: Duration = Duration::from_millis(500);
 const LOST_AFTER: Duration = Duration::from_millis(3000);
 const PACKETS_READ_PER_POLL: usize = 512;
 const FAREWELLS_SENT: usize = 3;
-const HOST_PLAYER: usize = 0;
-const JOINING_PLAYER: usize = 1;
+const DEPARTED_JOINERS_KEPT: usize = 32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerProfile {
     pub name: String,
     pub choice: FighterChoice,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct LobbyPlayer {
-    pub name: String,
-    pub choice: Option<FighterChoice>,
-    pub is_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +57,7 @@ pub enum JoinFailure {
 #[derive(Clone, Debug, PartialEq)]
 pub enum NetEvent {
     PlayerJoined {
+        seat: usize,
         name: String,
     },
     LobbyChanged,
@@ -66,14 +65,19 @@ pub enum NetEvent {
         setup: MatchSetup,
         arena: u8,
         local_player: usize,
+        names: Vec<String>,
     },
     MatchFinished {
         winner: usize,
     },
     ConnectionStalled,
     ConnectionResumed,
-    PlayerLeft,
-    PlayerLost,
+    PlayerLeft {
+        seat: usize,
+        name: String,
+    },
+    HostLeft,
+    HostLost,
     JoinFailed(JoinFailure),
     Desynchronized {
         tick: u32,
@@ -97,16 +101,10 @@ pub struct NetStatus {
     pub deepest_rollback_ticks: u32,
 }
 
-struct Peer {
-    address: SocketAddr,
-    connection: u64,
-    joiner_key: u64,
-    name: String,
-    lobby: Option<LobbyMessage>,
-    last_heard: Duration,
-    latest_ping_stamp: Option<(u32, Duration)>,
-    ping_ms: Option<f32>,
-    is_stalled: bool,
+#[derive(Clone, Copy)]
+enum Departure {
+    Left,
+    Lost,
 }
 
 struct Joining {
@@ -116,33 +114,39 @@ struct Joining {
     last_hello: Option<Duration>,
 }
 
+enum Phase {
+    Joining(Joining),
+    InLobby,
+    Playing,
+    Closed,
+}
+
 struct Round {
-    match_number: u32,
-    setup: MatchSetup,
-    arena: u8,
+    start: StartMessage,
     session: RollbackSession,
-    has_heard_play: bool,
     is_finish_reported: bool,
     is_desync_reported: bool,
-    newest_peer_tick: u32,
-    ticks_ahead: f32,
-    peer_wants_reply: bool,
 }
 
 pub struct NetGame<S: PacketSocket> {
     socket: S,
     announcer: Option<HostAnnouncer>,
     is_host: bool,
-    stage: NetStage,
+    phase: Phase,
     profile: PlayerProfile,
     is_ready: bool,
-    arena: u8,
+    wish: SeatWish,
+    person: u32,
+    newest_person: u32,
+    lobby: Lobby,
     lobby_revision: u32,
+    own_revision: u32,
     match_number: u32,
-    joining: Option<Joining>,
-    peer: Option<Peer>,
+    links: Vec<Link>,
+    departed_joiners: VecDeque<u64>,
     round: Option<Round>,
-    is_waiting_for_peer: bool,
+    waiting_since: Option<Duration>,
+    is_stalled: bool,
     events: Vec<NetEvent>,
     random: SeededRandom,
     last_lobby_sent: Option<Duration>,
@@ -151,15 +155,16 @@ pub struct NetGame<S: PacketSocket> {
 }
 
 impl NetGame<UdpPacketSocket> {
-    pub fn host_on_wifi(profile: PlayerProfile, arena: u8) -> io::Result<Self> {
+    pub fn host_on_wifi(profile: PlayerProfile, arena: u8, mode: BattleMode) -> io::Result<Self> {
         let socket = UdpPacketSocket::open(GAME_PORT).or_else(|_| UdpPacketSocket::open(0))?;
-        Self::host_and_announce(socket, profile, arena, DISCOVERY_PORT)
+        Self::host_and_announce(socket, profile, arena, mode, DISCOVERY_PORT)
     }
 
     pub fn host_and_announce(
         socket: UdpPacketSocket,
         profile: PlayerProfile,
         arena: u8,
+        mode: BattleMode,
         discovery_port: u16,
     ) -> io::Result<Self> {
         let announcer = HostAnnouncer::new(
@@ -168,7 +173,7 @@ impl NetGame<UdpPacketSocket> {
             socket.port()?,
             discovery_port,
         )?;
-        let mut net_game = Self::host(socket, profile, arena, random_seed());
+        let mut net_game = Self::host(socket, profile, arena, mode, random_seed());
         net_game.announcer = Some(announcer);
         Ok(net_game)
     }
@@ -184,51 +189,53 @@ impl NetGame<UdpPacketSocket> {
 }
 
 impl<S: PacketSocket> NetGame<S> {
-    pub fn host(socket: S, profile: PlayerProfile, arena: u8, seed: u64) -> Self {
-        Self::new(
-            socket,
-            true,
-            NetStage::WaitingForPlayer,
-            profile,
-            arena,
-            seed,
-        )
+    pub fn host(socket: S, profile: PlayerProfile, arena: u8, mode: BattleMode, seed: u64) -> Self {
+        let host = Person {
+            number: HOST_PERSON,
+            name: shortened_name(&profile.name).into(),
+            choice: profile.choice,
+            is_ready: false,
+            ping_ms: None,
+        };
+        Self {
+            is_host: true,
+            phase: Phase::InLobby,
+            lobby: Lobby::hosted_by(host, mode, arena),
+            ..Self::new(socket, profile, seed)
+        }
     }
 
     pub fn join(socket: S, host: SocketAddr, profile: PlayerProfile, seed: u64) -> Self {
-        let mut net_game = Self::new(socket, false, NetStage::Joining, profile, 0, seed);
-        let joiner_key = net_game.random.next_u64();
-        net_game.joining = Some(Joining {
+        let mut net_game = Self::new(socket, profile, seed);
+        net_game.phase = Phase::Joining(Joining {
             host,
-            joiner_key,
+            joiner_key: net_game.random.next_u64(),
             began: None,
             last_hello: None,
         });
         net_game
     }
 
-    fn new(
-        socket: S,
-        is_host: bool,
-        stage: NetStage,
-        profile: PlayerProfile,
-        arena: u8,
-        seed: u64,
-    ) -> Self {
+    fn new(socket: S, profile: PlayerProfile, seed: u64) -> Self {
         Self {
             socket,
             announcer: None,
-            is_host,
-            stage,
+            is_host: false,
+            phase: Phase::Closed,
             profile,
             is_ready: false,
-            arena,
-            lobby_revision: 1,
-            match_number: 1,
-            joining: None,
-            peer: None,
+            wish: SeatWish::default(),
+            person: HOST_PERSON,
+            newest_person: HOST_PERSON,
+            lobby: Lobby::new(BattleMode::Duel, 0),
+            lobby_revision: 0,
+            own_revision: 1,
+            match_number: 0,
+            links: Vec::new(),
+            departed_joiners: VecDeque::new(),
             round: None,
-            is_waiting_for_peer: false,
+            waiting_since: None,
+            is_stalled: false,
             events: Vec::new(),
             random: SeededRandom::new(seed),
             last_lobby_sent: None,
@@ -238,42 +245,40 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     pub fn stage(&self) -> NetStage {
-        self.stage
-    }
-
-    pub fn local_player(&self) -> usize {
-        if self.is_host {
-            HOST_PLAYER
-        } else {
-            JOINING_PLAYER
+        match self.phase {
+            Phase::Joining(_) => NetStage::Joining,
+            Phase::InLobby if self.links.is_empty() => NetStage::WaitingForPlayer,
+            Phase::InLobby => NetStage::Lobby,
+            Phase::Playing => NetStage::Playing,
+            Phase::Closed => NetStage::Closed,
         }
     }
 
-    pub fn announced_port(&self) -> Option<u16> {
-        self.announcer.as_ref().map(|announcer| announcer.game_port())
+    pub fn is_host(&self) -> bool {
+        self.is_host
+    }
+
+    pub fn mode(&self) -> BattleMode {
+        self.lobby.mode
     }
 
     pub fn arena(&self) -> u8 {
-        self.arena
+        self.lobby.arena
     }
 
-    pub fn me(&self) -> LobbyPlayer {
-        LobbyPlayer {
-            name: self.profile.name.clone(),
-            choice: Some(self.profile.choice),
-            is_ready: self.is_ready,
+    pub fn local_player(&self) -> usize {
+        match (&self.phase, &self.round) {
+            (Phase::Playing, Some(round)) => usize::from(round.start.local_player),
+            _ => self.lobby.seat_of(self.person).unwrap_or_default(),
         }
     }
 
-    pub fn peer(&self) -> Option<LobbyPlayer> {
-        self.peer.as_ref().map(|peer| LobbyPlayer {
-            name: peer.name.clone(),
-            choice: peer.lobby.as_ref().map(|lobby| lobby.choice),
-            is_ready: peer
-                .lobby
-                .as_ref()
-                .is_some_and(|lobby| lobby.is_ready && lobby.match_number == self.match_number),
-        })
+    pub fn seats(&self) -> Vec<Occupant> {
+        self.up_to_date_lobby().occupants()
+    }
+
+    pub fn announced_port(&self) -> Option<u16> {
+        self.announcer.as_ref().map(HostAnnouncer::game_port)
     }
 
     pub fn current_match(&self) -> Option<&Match> {
@@ -293,31 +298,23 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     pub fn status(&self) -> NetStatus {
+        let session = self.round.as_ref().map(|round| &round.session);
         NetStatus {
-            ping_ms: self
-                .peer
-                .as_ref()
-                .and_then(|peer| peer.ping_ms)
-                .map(|ping_ms| ping_ms.round() as u32),
-            ticks_ahead: self.round.as_ref().map_or(0.0, |round| round.ticks_ahead),
-            is_waiting_for_peer: self.is_waiting_for_peer,
-            is_stalled: self.peer.as_ref().is_some_and(|peer| peer.is_stalled),
-            rollback_count: self
-                .round
-                .as_ref()
-                .map_or(0, |round| round.session.rollback_count()),
-            deepest_rollback_ticks: self
-                .round
-                .as_ref()
-                .map_or(0, |round| round.session.deepest_rollback_ticks()),
+            ping_ms: self.links.iter().filter_map(Link::ping_ms).max(),
+            ticks_ahead: self.ticks_ahead_of_slowest(),
+            is_waiting_for_peer: self.waiting_since.is_some(),
+            is_stalled: self.is_stalled,
+            rollback_count: session.map_or(0, RollbackSession::rollback_count),
+            deepest_rollback_ticks: session.map_or(0, RollbackSession::deepest_rollback_ticks),
         }
     }
 
     pub fn tick_length(&self) -> Duration {
         const SLOWDOWN_PER_TICK_AHEAD: f32 = 0.01;
-        const SLOWDOWN_MAXIMUM: f32 = 0.03;
-        let ticks_ahead = if self.stage == NetStage::Playing {
-            self.round.as_ref().map_or(0.0, |round| round.ticks_ahead)
+        const SLOWDOWN_MAXIMUM: f32 = 0.05;
+        let is_fighting = self.is_playing() && self.confirmed_winner().is_none();
+        let ticks_ahead = if is_fighting {
+            self.ticks_ahead_of_slowest()
         } else {
             0.0
         };
@@ -325,44 +322,135 @@ impl<S: PacketSocket> NetGame<S> {
         Duration::from_secs_f32((1.0 + slowdown) / TICKS_PER_SECOND as f32)
     }
 
+    fn ticks_ahead_of_slowest(&self) -> f32 {
+        self.links
+            .iter()
+            .filter_map(|link| link.progress.as_ref())
+            .map(MatchProgress::ticks_ahead)
+            .reduce(f32::max)
+            .unwrap_or_default()
+    }
+
+    fn is_playing(&self) -> bool {
+        matches!(self.phase, Phase::Playing)
+    }
+
+    fn is_in_lobby(&self) -> bool {
+        matches!(self.phase, Phase::InLobby)
+    }
+
     pub fn set_choice(&mut self, choice: FighterChoice) {
         if self.profile.choice != choice {
             self.profile.choice = choice;
             self.is_ready = false;
-            self.publish_lobby();
-        }
-    }
-
-    pub fn set_arena(&mut self, arena: u8) {
-        if self.is_host && self.arena != arena {
-            self.arena = arena;
-            self.publish_lobby();
+            self.publish();
         }
     }
 
     pub fn set_ready(&mut self, is_ready: bool) {
-        if self.is_ready != is_ready {
+        if self.is_ready != is_ready && !self.is_playing() {
             self.is_ready = is_ready;
-            self.publish_lobby();
+            self.publish();
         }
     }
 
+    pub fn move_to_seat(&mut self, seat: usize) {
+        if self.is_host {
+            self.give_seat(HOST_PERSON, seat);
+        } else if let Ok(seat) = u8::try_from(seat) {
+            self.wish = SeatWish {
+                number: self.wish.number + 1,
+                seat,
+            };
+            self.publish();
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: BattleMode) {
+        if self.is_host {
+            self.change_lobby(|lobby| lobby.change_mode(mode));
+        }
+    }
+
+    pub fn set_arena(&mut self, arena: u8) {
+        if self.is_host {
+            self.change_lobby(|lobby| lobby.arena = arena);
+        }
+    }
+
+    pub fn set_computer(&mut self, seat: usize, level: BotLevel, choice: FighterChoice) {
+        if self.is_host {
+            self.change_lobby(|lobby| {
+                if let Some(seat) = lobby.seats.get_mut(seat) {
+                    seat.computer = ComputerFighter { level, choice };
+                }
+            });
+        }
+    }
+
+    fn change_lobby(&mut self, change: impl FnOnce(&mut Lobby)) -> bool {
+        let before = self.lobby.clone();
+        change(&mut self.lobby);
+        let is_changed = self.lobby != before;
+        if is_changed {
+            self.publish();
+        }
+        is_changed
+    }
+
+    fn give_seat(&mut self, person: u32, seat: usize) -> bool {
+        if self.lobby.seat_of(person) == Some(seat) {
+            return false;
+        }
+        let may_swap = self.is_in_lobby()
+            && self.lobby.mode == BattleMode::Teams
+            && self.up_to_date_lobby().has_unready_person(seat);
+        self.change_lobby(|lobby| {
+            if may_swap {
+                lobby.swap_with_person(person, seat);
+            } else {
+                lobby.move_person(person, seat);
+            }
+        })
+    }
+
+    fn up_to_date_lobby(&self) -> Lobby {
+        let mut lobby = self.lobby.clone();
+        if let Some(me) = lobby.person_mut(self.person) {
+            me.choice = self.profile.choice;
+            me.is_ready = self.is_ready;
+            me.ping_ms = None;
+        }
+        for link in &self.links {
+            if let Some(person) = lobby.person_mut(link.person) {
+                person.ping_ms = link.ping_ms();
+            }
+        }
+        lobby
+    }
+
     pub fn return_to_lobby(&mut self) {
-        if self.stage == NetStage::Playing && self.confirmed_winner().is_some() {
-            self.stage = NetStage::Lobby;
-            self.match_number += 1;
-            self.is_ready = false;
-            self.publish_lobby();
+        if self.is_playing() && self.confirmed_winner().is_some() {
+            self.phase = Phase::InLobby;
+            self.waiting_since = None;
+            self.publish();
         }
     }
 
     pub fn leave(&mut self, now: Duration) {
         for _ in 0..FAREWELLS_SENT {
             self.send_play(now);
-            self.send_to_peer(&Message::Leave);
+            self.send_to_all(&Message::Leave);
         }
-        self.peer = None;
-        self.stage = NetStage::Closed;
+        self.close();
+    }
+
+    fn close(&mut self) {
+        self.links.clear();
+        self.is_ready = false;
+        self.waiting_since = None;
+        self.is_stalled = false;
+        self.phase = Phase::Closed;
     }
 
     pub fn take_fight_updates(&mut self) -> Vec<FightUpdate> {
@@ -373,7 +461,7 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     pub fn poll(&mut self, now: Duration) -> Vec<NetEvent> {
-        if self.stage == NetStage::Closed {
+        if matches!(self.phase, Phase::Closed) {
             return std::mem::take(&mut self.events);
         }
         for _ in 0..PACKETS_READ_PER_POLL {
@@ -382,49 +470,50 @@ impl<S: PacketSocket> NetGame<S> {
             };
             self.read_packet(now, from, &bytes);
         }
-        self.watch_connection(now);
+        if let Some(round) = &mut self.round {
+            round.session.apply_received_inputs();
+        }
+        self.part_with_silent_links(now);
+        self.watch_for_stalls(now);
         self.keep_joining(now);
-        self.start_when_both_ready(now);
+        self.start_when_everybody_is_ready(now);
         self.send_regular_packets(now);
         self.report_round_progress();
-        if let Some(announcer) = &mut self.announcer
-            && self.stage != NetStage::Closed
-        {
-            announcer.announce(now, self.peer.is_none());
+        if let Some(announcer) = &mut self.announcer {
+            announcer.announce(now, &self.lobby);
         }
         std::mem::take(&mut self.events)
     }
 
     pub fn advance(&mut self, now: Duration, input: PlayerInput) -> AdvanceOutcome {
-        self.is_waiting_for_peer = false;
         let Some(round) = self
             .round
             .as_mut()
-            .filter(|_| self.stage == NetStage::Playing && self.peer.is_some())
+            .filter(|_| matches!(self.phase, Phase::Playing))
         else {
             return AdvanceOutcome::NotPlaying;
         };
         if !round.session.advance(input) {
-            self.is_waiting_for_peer = true;
+            self.waiting_since.get_or_insert(now);
             return AdvanceOutcome::WaitingForPeer;
         }
+        self.waiting_since = None;
         self.send_play(now);
         self.report_round_progress();
         AdvanceOutcome::Advanced
     }
 
     fn read_packet(&mut self, now: Duration, from: SocketAddr, bytes: &[u8]) {
+        let awaited_joiner_key = match &self.phase {
+            Phase::Joining(joining) if joining.host == from => Some(joining.joiner_key),
+            _ => None,
+        };
         match decode(bytes) {
             Received::Foreign => {}
             Received::OtherVersion { version, is_hello } => {
                 if self.is_host && is_hello {
-                    self.socket
-                        .send(from, &encode(0, &Message::Refused { joiner_key: 0 }));
-                } else if self
-                    .joining
-                    .as_ref()
-                    .is_some_and(|joining| joining.host == from)
-                {
+                    self.refuse(from, 0);
+                } else if awaited_joiner_key.is_some() {
                     self.fail_to_join(JoinFailure::OtherVersion {
                         ours: GameVersion::current(),
                         theirs: version,
@@ -432,209 +521,237 @@ impl<S: PacketSocket> NetGame<S> {
                 }
             }
             Received::Packet {
-                message: Message::Hello { joiner_key, name },
-                ..
-            } if self.is_host => self.greet(now, from, joiner_key, name),
-            Received::Packet {
-                connection,
-                message: Message::Welcome { joiner_key, name },
-            } => self.accept_welcome(now, from, connection, joiner_key, name),
-            Received::Packet {
-                message: Message::Refused { joiner_key },
-                ..
-            } => {
-                if self
-                    .joining
-                    .as_ref()
-                    .is_some_and(|joining| joining.host == from && joining.joiner_key == joiner_key)
-                {
-                    self.fail_to_join(JoinFailure::HostIsFull);
-                }
-            }
-            Received::Packet {
                 connection,
                 message,
-            } => {
-                if self
-                    .peer
-                    .as_ref()
-                    .is_some_and(|peer| peer.address == from && peer.connection == connection)
-                {
-                    self.read_peer_message(now, message);
+            } => match message {
+                Message::Hello {
+                    joiner_key,
+                    name,
+                    choice,
+                } => {
+                    if self.is_host {
+                        self.greet(now, from, joiner_key, PlayerProfile { name, choice });
+                    }
                 }
-            }
+                Message::Welcome {
+                    joiner_key,
+                    person,
+                    lobby,
+                } => {
+                    if awaited_joiner_key == Some(joiner_key) {
+                        self.person = person;
+                        self.links
+                            .push(Link::new(from, connection, joiner_key, HOST_PERSON, now));
+                        self.phase = Phase::InLobby;
+                        self.read_lobby(lobby);
+                        self.publish();
+                    }
+                }
+                Message::Refused { joiner_key } => {
+                    if awaited_joiner_key == Some(joiner_key) {
+                        self.fail_to_join(JoinFailure::HostIsFull);
+                    }
+                }
+                _ => {
+                    let sender = self
+                        .links
+                        .iter()
+                        .position(|link| link.address == from && link.connection == connection);
+                    if let Some(index) = sender {
+                        self.read_linked_message(now, index, message);
+                    }
+                }
+            },
         }
     }
 
-    fn greet(&mut self, now: Duration, from: SocketAddr, joiner_key: u64, name: String) {
-        let is_known = self
-            .peer
-            .as_ref()
-            .is_some_and(|peer| peer.address == from && peer.joiner_key == joiner_key);
-        if self.peer.is_some() && !is_known {
-            self.socket
-                .send(from, &encode(0, &Message::Refused { joiner_key }));
+    fn refuse(&mut self, joiner: SocketAddr, joiner_key: u64) {
+        self.socket
+            .send(joiner, &encode(0, &Message::Refused { joiner_key }));
+    }
+
+    fn greet(&mut self, now: Duration, from: SocketAddr, joiner_key: u64, profile: PlayerProfile) {
+        if let Some(link) = self
+            .links
+            .iter_mut()
+            .find(|link| link.address == from && link.joiner_key == joiner_key)
+        {
+            link.last_heard = now;
             return;
         }
-        if is_known && let Some(peer) = &mut self.peer {
-            peer.last_heard = now;
-        } else {
-            let connection = self.random.next_u64() | 1;
-            self.meet_peer(now, from, connection, joiner_key, name);
+        // A hello that was overtaken by its own farewell must not take a seat again.
+        if self.departed_joiners.contains(&joiner_key) {
+            return;
         }
-        self.send_to_peer(&Message::Welcome {
-            joiner_key,
-            name: self.profile.name.clone(),
-        });
-    }
-
-    fn accept_welcome(
-        &mut self,
-        now: Duration,
-        from: SocketAddr,
-        connection: u64,
-        joiner_key: u64,
-        name: String,
-    ) {
-        if self
-            .joining
-            .take_if(|joining| joining.host == from && joining.joiner_key == joiner_key)
-            .is_some()
-        {
-            self.meet_peer(now, from, connection, joiner_key, name);
-        }
-    }
-
-    fn meet_peer(
-        &mut self,
-        now: Duration,
-        address: SocketAddr,
-        connection: u64,
-        joiner_key: u64,
-        name: String,
-    ) {
-        self.events
-            .push(NetEvent::PlayerJoined { name: name.clone() });
-        self.peer = Some(Peer {
-            address,
-            connection,
-            joiner_key,
-            name,
-            lobby: None,
-            last_heard: now,
-            latest_ping_stamp: None,
+        let number = self.newest_person + 1;
+        let Some(seat) = self.lobby.welcome(Person {
+            number,
+            name: profile.name.clone(),
+            choice: profile.choice,
+            is_ready: false,
             ping_ms: None,
-            is_stalled: false,
+        }) else {
+            return self.refuse(from, joiner_key);
+        };
+        self.newest_person = number;
+        let connection = self.random.next_u64() | 1;
+        self.links
+            .push(Link::new(from, connection, joiner_key, number, now));
+        self.events.push(NetEvent::PlayerJoined {
+            seat,
+            name: profile.name,
         });
-        self.round = None;
-        self.match_number = 1;
-        self.is_ready = false;
-        self.stage = NetStage::Lobby;
-        self.publish_lobby();
+        self.events.push(NetEvent::LobbyChanged);
+        self.publish();
     }
 
     fn fail_to_join(&mut self, failure: JoinFailure) {
-        self.joining = None;
-        self.stage = NetStage::Closed;
+        self.phase = Phase::Closed;
         self.events.push(NetEvent::JoinFailed(failure));
     }
 
-    fn read_peer_message(&mut self, now: Duration, message: Message) {
-        let Some(peer) = &mut self.peer else { return };
-        peer.last_heard = now;
-        if std::mem::take(&mut peer.is_stalled) {
-            self.events.push(NetEvent::ConnectionResumed);
-        }
+    fn read_linked_message(&mut self, now: Duration, index: usize, message: Message) {
+        let link = &mut self.links[index];
+        link.last_heard = now;
         match message {
-            Message::Lobby(lobby) => {
-                peer.note_ping(now, lobby.ping);
+            Message::Lobby(lobby) if !self.is_host => {
+                link.note_ping(now, lobby.ping);
                 self.read_lobby(lobby);
             }
-            Message::Start {
-                match_number,
-                setup,
-                arena,
-            } => {
-                if !self.is_host
-                    && self.stage == NetStage::Lobby
-                    && match_number == self.match_number
-                {
-                    self.arena = arena;
-                    self.begin_match(setup);
+            Message::Request(request) if self.is_host => {
+                link.note_ping(now, request.ping);
+                self.read_request(index, request);
+            }
+            Message::Start(start) if !self.is_host => {
+                if self.is_in_lobby() && start.match_number > self.match_number {
+                    self.begin_match(start, Vec::new());
                 }
             }
             Message::Play(play) => {
-                peer.note_ping(now, play.ping);
-                self.read_play(play);
+                link.note_ping(now, play.ping);
+                if let (Some(round), Some(progress)) = (&mut self.round, &mut link.progress)
+                    && round.start.match_number == play.match_number
+                {
+                    progress.read_play(&play, &mut round.session);
+                }
             }
-            Message::Leave => self.lose_peer(NetEvent::PlayerLeft),
+            Message::Leave => self.part_with(index, Departure::Left),
             _ => {}
         }
     }
 
-    fn read_lobby(&mut self, lobby: LobbyMessage) {
-        let Some(peer) = &mut self.peer else { return };
-        if peer
-            .lobby
-            .as_ref()
-            .is_some_and(|known| known.revision >= lobby.revision)
-        {
+    fn read_lobby(&mut self, message: LobbyMessage) {
+        if message.revision < self.lobby_revision {
             return;
         }
-        if !self.is_host {
-            self.arena = lobby.arena;
+        let before = std::mem::replace(&mut self.lobby, *message.lobby);
+        if message.revision == self.lobby_revision {
+            return;
         }
-        peer.lobby = Some(lobby);
+        self.lobby_revision = message.revision;
+        for (seat, person) in before.people() {
+            if self.lobby.seat_of(person.number).is_none() {
+                self.events.push(NetEvent::PlayerLeft {
+                    seat,
+                    name: person.name.clone(),
+                });
+            }
+        }
+        for (seat, person) in self.lobby.people() {
+            if person.number != self.person && before.seat_of(person.number).is_none() {
+                self.events.push(NetEvent::PlayerJoined {
+                    seat,
+                    name: person.name.clone(),
+                });
+            }
+        }
         self.events.push(NetEvent::LobbyChanged);
     }
 
-    fn read_play(&mut self, play: PlayMessage) {
-        let Some(round) = self
-            .round
-            .as_mut()
-            .filter(|round| round.match_number == play.match_number)
-        else {
+    fn read_request(&mut self, index: usize, request: RequestMessage) {
+        let link = &mut self.links[index];
+        if request.revision <= link.newest_request {
             return;
-        };
-        round.has_heard_play = true;
-        round.peer_wants_reply |= !play.inputs.is_empty();
-        round.session.note_peer_received(play.received_until);
-        round.session.receive_inputs(play.first_tick, &play.inputs);
-        if let Some((tick, checksum)) = play.checksum {
-            round.session.receive_checksum(tick, checksum);
         }
-        if play.current_tick > round.newest_peer_tick {
-            round.newest_peer_tick = play.current_tick;
-            let offset = (round.seen_ticks_ahead() as f32 - f32::from(play.ticks_ahead)) / 2.0;
-            round.ticks_ahead += (offset - round.ticks_ahead) * 0.08;
+        link.newest_request = request.revision;
+        let number = link.person;
+        // Readiness for a match that has already begun says nothing about the next one.
+        let is_ready = request.is_ready && request.latest_match == link.latest_match;
+        let is_new_wish = request.wish.number > link.handled_wish;
+        link.handled_wish = link.handled_wish.max(request.wish.number);
+        let mut is_changed = self.change_lobby(|lobby| {
+            if let Some(person) = lobby.person_mut(number) {
+                person.choice = request.choice;
+                person.is_ready = is_ready;
+            }
+        });
+        if is_new_wish {
+            is_changed |= self.give_seat(number, usize::from(request.wish.seat));
         }
-    }
-
-    fn watch_connection(&mut self, now: Duration) {
-        let Some(peer) = &mut self.peer else { return };
-        let silence = now.saturating_sub(peer.last_heard);
-        if silence >= LOST_AFTER {
-            self.lose_peer(NetEvent::PlayerLost);
-        } else if silence >= STALLED_AFTER && !peer.is_stalled {
-            peer.is_stalled = true;
-            self.events.push(NetEvent::ConnectionStalled);
+        if is_changed {
+            self.events.push(NetEvent::LobbyChanged);
         }
     }
 
-    fn lose_peer(&mut self, event: NetEvent) {
-        self.peer = None;
-        self.is_ready = false;
-        self.is_waiting_for_peer = false;
-        self.stage = if self.is_host {
-            NetStage::WaitingForPlayer
-        } else {
-            NetStage::Closed
-        };
-        self.events.push(event);
+    fn part_with_silent_links(&mut self, now: Duration) {
+        while let Some(index) = self
+            .links
+            .iter()
+            .position(|link| link.silence(now) >= LOST_AFTER)
+        {
+            self.part_with(index, Departure::Lost);
+        }
+    }
+
+    fn part_with(&mut self, index: usize, departure: Departure) {
+        if !self.is_host {
+            self.close();
+            self.events.push(match departure {
+                Departure::Left => NetEvent::HostLeft,
+                Departure::Lost => NetEvent::HostLost,
+            });
+            return;
+        }
+        let link = self.links.remove(index);
+        if self.departed_joiners.len() == DEPARTED_JOINERS_KEPT {
+            self.departed_joiners.pop_front();
+        }
+        self.departed_joiners.push_back(link.joiner_key);
+        if let (Some(round), Some(progress)) = (&mut self.round, link.progress) {
+            for player in progress.players_heard {
+                let bot = Bot::new(player, BotLevel::Hard, self.random.next_u64());
+                round.session.let_computer_play(player, bot);
+            }
+        }
+        if let Some((seat, person)) = self.lobby.say_goodbye(link.person) {
+            self.events.push(NetEvent::PlayerLeft {
+                seat,
+                name: person.name,
+            });
+            self.events.push(NetEvent::LobbyChanged);
+            self.publish();
+        }
+    }
+
+    fn watch_for_stalls(&mut self, now: Duration) {
+        // A guest is not told who is silent, but it notices that the fight stands still.
+        let is_stalled = self
+            .links
+            .iter()
+            .map(|link| link.silence(now))
+            .chain(self.waiting_since.map(|since| now.saturating_sub(since)))
+            .any(|silence| silence >= STALLED_AFTER);
+        if std::mem::replace(&mut self.is_stalled, is_stalled) != is_stalled {
+            self.events.push(if is_stalled {
+                NetEvent::ConnectionStalled
+            } else {
+                NetEvent::ConnectionResumed
+            });
+        }
     }
 
     fn keep_joining(&mut self, now: Duration) {
-        let Some(joining) = &mut self.joining else {
+        let Phase::Joining(joining) = &mut self.phase else {
             return;
         };
         let began = *joining.began.get_or_insert(now);
@@ -643,58 +760,82 @@ impl<S: PacketSocket> NetGame<S> {
         }
         if is_due(joining.last_hello, now, HELLO_INTERVAL) {
             joining.last_hello = Some(now);
-            self.socket.send(
-                joining.host,
-                &encode(
-                    0,
-                    &Message::Hello {
-                        joiner_key: joining.joiner_key,
-                        name: self.profile.name.clone(),
-                    },
-                ),
-            );
+            let hello = Message::Hello {
+                joiner_key: joining.joiner_key,
+                name: self.profile.name.clone(),
+                choice: self.profile.choice,
+            };
+            self.socket.send(joining.host, &encode(0, &hello));
         }
     }
 
-    fn start_when_both_ready(&mut self, now: Duration) {
-        if !self.is_host || self.stage != NetStage::Lobby || !self.is_ready {
+    fn start_when_everybody_is_ready(&mut self, now: Duration) {
+        if !self.is_host || !self.is_in_lobby() || !self.is_ready {
             return;
         }
-        let ready_choice = self
-            .peer
-            .as_ref()
-            .and_then(|peer| peer.lobby.as_ref())
-            .filter(|lobby| lobby.is_ready && lobby.match_number == self.match_number)
-            .map(|lobby| lobby.choice);
-        if let Some(peer_choice) = ready_choice {
-            let setup = MatchSetup {
-                choices: [self.profile.choice, peer_choice],
-                seed: self.random.next_u64(),
-            };
-            self.begin_match(setup);
-            self.send_start(now);
+        let lobby = self.up_to_date_lobby();
+        if !lobby.is_everybody_ready() {
+            return;
         }
+        let start = StartMessage {
+            match_number: self.match_number + 1,
+            setup: MatchSetup {
+                choices: lobby.fighter_choices(),
+                seed: self.random.next_u64(),
+            },
+            arena: lobby.arena,
+            local_player: self.local_player() as u8,
+            names: lobby.names(),
+        };
+        let computers = lobby
+            .open_seats()
+            .iter()
+            .enumerate()
+            .filter(|(_, seat)| seat.person.is_none())
+            .map(|(player, seat)| {
+                let bot = Bot::new(player, seat.computer.level, self.random.next_u64());
+                (player, bot)
+            })
+            .collect();
+        self.begin_match(start, computers);
+        for link in &mut self.links {
+            link.latest_match = self.match_number;
+            if let Some(person) = self.lobby.person_mut(link.person) {
+                person.is_ready = false;
+            }
+        }
+        self.publish();
+        self.send_start(now);
     }
 
-    fn begin_match(&mut self, setup: MatchSetup) {
-        let local_player = self.local_player();
+    fn begin_match(&mut self, start: StartMessage, computers: Vec<(usize, Bot)>) {
+        let local_player = usize::from(start.local_player);
+        let player_count = start.setup.choices.len();
+        for link in &mut self.links {
+            let players_heard = if self.is_host {
+                self.lobby.seat_of(link.person).into_iter().collect()
+            } else {
+                (0..player_count)
+                    .filter(|player| *player != local_player)
+                    .collect()
+            };
+            link.progress = Some(MatchProgress::new(players_heard, player_count));
+        }
+        self.events.push(NetEvent::MatchStarted {
+            setup: start.setup.clone(),
+            arena: start.arena,
+            local_player,
+            names: start.names.clone(),
+        });
+        self.match_number = start.match_number;
+        self.is_ready = false;
+        self.waiting_since = None;
+        self.phase = Phase::Playing;
         self.round = Some(Round {
-            match_number: self.match_number,
-            setup,
-            arena: self.arena,
-            session: RollbackSession::new(&setup, local_player),
-            has_heard_play: false,
+            session: RollbackSession::new(&start.setup, local_player, computers),
+            start,
             is_finish_reported: false,
             is_desync_reported: false,
-            newest_peer_tick: 0,
-            ticks_ahead: 0.0,
-            peer_wants_reply: false,
-        });
-        self.stage = NetStage::Playing;
-        self.events.push(NetEvent::MatchStarted {
-            setup,
-            arena: self.arena,
-            local_player,
         });
     }
 
@@ -713,133 +854,118 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     fn send_regular_packets(&mut self, now: Duration) {
-        if self.stage == NetStage::Lobby && is_due(self.last_lobby_sent, now, LOBBY_INTERVAL) {
-            self.repeat_unanswered_welcome();
-            self.send_lobby(now);
+        if is_due(self.last_lobby_sent, now, LOBBY_INTERVAL) {
+            self.last_lobby_sent = Some(now);
+            if self.is_host {
+                self.send_lobby(now);
+            } else {
+                self.send_request(now);
+            }
         }
-        let Some(round) = &self.round else { return };
-        if self.is_host
-            && self.stage == NetStage::Playing
-            && !round.has_heard_play
-            && is_due(self.last_start_sent, now, START_INTERVAL)
-        {
+        if self.is_host && self.is_playing() && is_due(self.last_start_sent, now, START_INTERVAL) {
             self.send_start(now);
         }
-        let Some(round) = &self.round else { return };
-        let is_owed = self.stage == NetStage::Playing || round.peer_wants_reply;
-        if is_owed && is_due(self.last_play_sent, now, PLAY_INTERVAL) {
+        let is_play_owed = self.is_playing()
+            || self
+                .links
+                .iter()
+                .filter_map(|link| link.progress.as_ref())
+                .any(|progress| progress.is_reply_owed);
+        if is_play_owed && is_due(self.last_play_sent, now, PLAY_INTERVAL) {
             self.send_play(now);
         }
     }
 
-    fn repeat_unanswered_welcome(&mut self) {
-        if let Some(peer) = self
-            .peer
-            .as_ref()
-            .filter(|peer| self.is_host && peer.lobby.is_none())
-        {
-            let joiner_key = peer.joiner_key;
-            self.send_to_peer(&Message::Welcome {
-                joiner_key,
-                name: self.profile.name.clone(),
-            });
-        }
-    }
-
-    fn publish_lobby(&mut self) {
-        self.lobby_revision += 1;
+    fn publish(&mut self) {
+        self.own_revision += 1;
         self.last_lobby_sent = None;
     }
 
     fn send_lobby(&mut self, now: Duration) {
-        self.last_lobby_sent = Some(now);
-        let lobby = LobbyMessage {
-            revision: self.lobby_revision,
-            match_number: self.match_number,
-            choice: self.profile.choice,
-            is_ready: self.is_ready,
-            arena: self.arena,
-            ping: self.ping_stamp(now),
-        };
-        self.send_to_peer(&Message::Lobby(lobby));
+        let lobby = Box::new(self.up_to_date_lobby());
+        for link in &self.links {
+            let message = LobbyMessage {
+                revision: self.own_revision,
+                lobby: lobby.clone(),
+                ping: link.ping_stamp(now),
+            };
+            let has_answered = link.newest_request > 0;
+            let message = if has_answered {
+                Message::Lobby(message)
+            } else {
+                Message::Welcome {
+                    joiner_key: link.joiner_key,
+                    person: link.person,
+                    lobby: message,
+                }
+            };
+            link.send(&mut self.socket, &message);
+        }
+    }
+
+    fn send_request(&mut self, now: Duration) {
+        for link in &self.links {
+            let request = RequestMessage {
+                revision: self.own_revision,
+                latest_match: self.match_number,
+                choice: self.profile.choice,
+                is_ready: self.is_ready,
+                wish: self.wish,
+                ping: link.ping_stamp(now),
+            };
+            link.send(&mut self.socket, &Message::Request(request));
+        }
     }
 
     fn send_start(&mut self, now: Duration) {
         self.last_start_sent = Some(now);
-        if let Some(round) = &self.round {
-            self.send_to_peer(&Message::Start {
-                match_number: round.match_number,
-                setup: round.setup,
-                arena: round.arena,
-            });
+        let Some(round) = &self.round else { return };
+        for link in &self.links {
+            let Some(progress) = &link.progress else {
+                continue;
+            };
+            if let (false, [player]) = (progress.has_heard_play, &progress.players_heard[..]) {
+                let start = StartMessage {
+                    local_player: *player as u8,
+                    ..round.start.clone()
+                };
+                link.send(&mut self.socket, &Message::Start(start));
+            }
         }
     }
 
     fn send_play(&mut self, now: Duration) {
-        let ping = self.ping_stamp(now);
-        let Some(round) = &mut self.round else { return };
-        self.last_play_sent = Some(now);
-        round.peer_wants_reply = false;
-        let (first_tick, inputs) = round.session.unreceived_inputs();
-        let play = PlayMessage {
-            match_number: round.match_number,
-            first_tick,
-            inputs: inputs.to_vec(),
-            received_until: round.session.received_until(),
-            current_tick: round.session.current().tick(),
-            ticks_ahead: round
-                .seen_ticks_ahead()
-                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-            checksum: round.session.latest_checksum(),
-            ping,
+        let centiticks_ahead_of_slowest = if self.is_host {
+            (self.ticks_ahead_of_slowest().max(0.0) * 100.0) as i16
+        } else {
+            0
         };
-        self.send_to_peer(&Message::Play(play));
-    }
-
-    fn ping_stamp(&self, now: Duration) -> PingStamp {
-        let echoed_ms = self
-            .peer
-            .as_ref()
-            .and_then(|peer| peer.latest_ping_stamp)
-            .map(|(stamp_ms, received_at)| {
-                stamp_ms.wrapping_add(now.saturating_sub(received_at).as_millis() as u32)
-            });
-        PingStamp {
-            sent_at_ms: now.as_millis() as u32,
-            echoed_ms,
+        let Some(round) = &self.round else { return };
+        self.last_play_sent = Some(now);
+        for link in &mut self.links {
+            let Some(progress) = &mut link.progress else {
+                continue;
+            };
+            progress.is_reply_owed = false;
+            let play = PlayMessage {
+                match_number: round.start.match_number,
+                streams: progress.unreceived_streams(&round.session),
+                received_until: round.session.all_received_until(),
+                is_finished: round.session.confirmed_winner().is_some(),
+                current_tick: round.session.current().tick(),
+                ticks_ahead: progress.seen_ticks_ahead(&round.session),
+                centiticks_ahead_of_slowest,
+                checksum: round.session.latest_checksum(),
+                ping: link.ping_stamp(now),
+            };
+            link.send(&mut self.socket, &Message::Play(play));
         }
     }
 
-    fn send_to_peer(&mut self, message: &Message) {
-        if let Some(peer) = &self.peer {
-            self.socket
-                .send(peer.address, &encode(peer.connection, message));
+    fn send_to_all(&mut self, message: &Message) {
+        for link in &self.links {
+            link.send(&mut self.socket, message);
         }
-    }
-}
-
-impl Peer {
-    fn note_ping(&mut self, now: Duration, ping: PingStamp) {
-        if self
-            .latest_ping_stamp
-            .is_none_or(|(stamp_ms, _)| ping.sent_at_ms >= stamp_ms)
-        {
-            self.latest_ping_stamp = Some((ping.sent_at_ms, now));
-        }
-        if let Some(echoed_ms) = ping.echoed_ms {
-            let measured_ms = (now.as_millis() as u32)
-                .saturating_sub(echoed_ms)
-                .min(LOST_AFTER.as_millis() as u32) as f32;
-            self.ping_ms = Some(self.ping_ms.map_or(measured_ms, |ping_ms| {
-                ping_ms + (measured_ms - ping_ms) * 0.1
-            }));
-        }
-    }
-}
-
-impl Round {
-    fn seen_ticks_ahead(&self) -> i32 {
-        self.session.current().tick() as i32 - self.newest_peer_tick as i32
     }
 }
 

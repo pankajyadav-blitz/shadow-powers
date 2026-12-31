@@ -17,20 +17,33 @@ mod session;
 mod sounds;
 mod story;
 mod view;
+mod ward_effects;
 mod warriors;
 
 use bevy::prelude::*;
-use bevy::window::{PresentMode, WindowResolution};
+use bevy::window::{PresentMode, WindowResizeConstraints, WindowResolution};
+use bevy::winit::{UpdateMode, WinitSettings};
+use std::time::Duration;
 
 fn main() {
     let window = Window {
         title: "Shadow Powers".into(),
         resolution: WindowResolution::new(1280, 720),
         present_mode: PresentMode::AutoVsync,
+        resize_constraints: WindowResizeConstraints {
+            min_width: 800.0,
+            min_height: 450.0,
+            ..default()
+        },
         ..default()
     };
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::BLACK))
+        // A Wi-Fi fight goes on while the window is in the background, but no faster than it has to.
+        .insert_resource(WinitSettings {
+            focused_mode: UpdateMode::Continuous,
+            unfocused_mode: UpdateMode::reactive_low_power(Duration::from_millis(16)),
+        })
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(window),
             ..default()

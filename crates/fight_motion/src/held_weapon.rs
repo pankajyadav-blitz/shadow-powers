@@ -66,6 +66,7 @@ pub struct WeaponMoment {
 }
 
 pub struct HeldWeapon {
+    pub weapon: Weapon,
     pub style: &'static WeaponStyle,
     direction: Vec3,
     turn: TurnPursuit,
@@ -82,6 +83,7 @@ impl HeldWeapon {
     pub fn new(weapon: Weapon) -> Self {
         let style = style_of(weapon);
         Self {
+            weapon,
             style,
             direction: style.guard_direction.normalize(),
             turn: TurnPursuit::resting_at(Quat::IDENTITY),
@@ -111,8 +113,8 @@ impl HeldWeapon {
         self.direction.normalize_or(self.style.guard_direction)
     }
 
-    pub fn wanted_direction(&self, root_turn: Quat, body_pitch: f32) -> Vec3 {
-        root_turn * Quat::from_rotation_x(body_pitch) * self.local_direction()
+    pub fn wanted_direction(&self, root_turn: Quat, tipped: Quat) -> Vec3 {
+        root_turn * tipped * self.local_direction()
     }
 
     // The lowest grip decides, because a pair points both weapons the same way.

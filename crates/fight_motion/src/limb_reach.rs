@@ -94,3 +94,17 @@ pub fn softly_reached(distance: f32, length: f32, starts_at: f32, ends_at: f32) 
     let (start, room) = (length * starts_at, length * (ends_at - starts_at));
     if distance <= start { distance } else { start + room * (1.0 - ((start - distance) / room).exp()) }
 }
+
+// Leans everything above the hips, by metres sideways for each metre of height.
+pub fn lean_body(pose: &mut Pose, lean: Vec3) {
+    let steepness = lean.length();
+    if steepness < 0.001 {
+        return;
+    }
+    let hips_height = pose[Joint::Hips].y;
+    for joint in &mut pose.upper_body_mut()[1..] {
+        let above_hips = joint.y - hips_height;
+        *joint += lean * above_hips;
+        joint.y -= steepness * above_hips.max(0.0) * 0.25;
+    }
+}

@@ -16,11 +16,14 @@ pub struct Canvas {
     pub up: Vec3,
 }
 
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CanvasSystems;
+
 #[derive(Component)]
 struct CanvasMesh;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Canvas>().add_systems(Startup, hang_canvas).add_systems(PostUpdate, show_canvas);
+    app.init_resource::<Canvas>().add_systems(Startup, hang_canvas).add_systems(PostUpdate, show_canvas.in_set(CanvasSystems));
 }
 
 /// Light adds to the picture; paint covers it.
@@ -63,6 +66,24 @@ impl Canvas {
                 [from - side * from_width, from + side * from_width, to + side * to_width, to - side * to_width],
                 [[0.0, -1.0], [0.0, 1.0], [0.0, 1.0], [0.0, -1.0]],
                 [from_color, from_color, to_color, to_color],
+            );
+        }
+    }
+
+    /// A soft ring lying on the floor.
+    pub fn floor_ring(&mut self, center: Vec3, radius: f32, half_width: f32, color: [f32; 4]) {
+        const CORNERS: usize = 40;
+        let spoke = |corner: usize| {
+            let (sine, cosine) = (corner as f32 / CORNERS as f32 * std::f32::consts::TAU).sin_cos();
+            Vec3::new(cosine, 0.0, sine)
+        };
+        for corner in 0..CORNERS {
+            let (from, to) = (spoke(corner), spoke(corner + 1));
+            let (inner, outer) = (radius - half_width, radius + half_width);
+            self.quad(
+                [center + from * inner, center + from * outer, center + to * outer, center + to * inner],
+                [[0.0, -1.0], [0.0, 1.0], [0.0, 1.0], [0.0, -1.0]],
+                [color; 4],
             );
         }
     }

@@ -1,8 +1,8 @@
 use crate::events::FightEvent;
-use crate::fighter::{
-    ARENA_HALF_WIDTH_UM, CHARGE_RUN_CENTITICKS, Fighter, FighterState, within_arena,
-};
-use crate::hits::{Hit, HitSource};
+use crate::fighter::{CHARGE_RUN_CENTITICKS, Fighter, FighterState, MINIMUM_GAP_UM, within_arena};
+use crate::ground::{Ground, Heading};
+use crate::hits::{Hit, HitSource, pair_of};
+use crate::players::{PlayerSet, are_opponents};
 use crate::random::SeededRandom;
 use crate::units::{amount_over, centiticks_from_ms, um_from_mm};
 
@@ -35,6 +35,16 @@ pub enum PowerKind {
 }
 
 impl PowerKind {
+    /// How far away a power can still catch somebody who stands still.
+    pub fn reach_um(self) -> i32 {
+        match self {
+            Self::SunFlare => um_from_mm(3300),
+            Self::IronCharge => um_from_mm(4500),
+            Self::VoidPull => um_from_mm(5500),
+            _ => um_from_mm(8000),
+        }
+    }
+
     pub fn is_super(self) -> bool {
         use PowerKind::*;
         matches!(
@@ -64,16 +74,20 @@ pub(crate) struct PowerRelease {
 pub struct ActivePower {
     pub kind: PowerKind,
     pub caster: usize,
-    pub facing: i32,
-    pub x_um: i32,
+    pub target: usize,
+    pub heading: Heading,
+    pub spot: Ground,
     pub height_um: i32,
     pub age_centiticks: i32,
     pub strikes_done: i32,
     pub has_hit: bool,
     pub fall_um_per_s: i32,
     pub is_last_boulder: bool,
+    struck: PlayerSet,
 }
 
+pub const BEAM_LENGTH_UM: i32 = um_from_mm(12_000);
+const SPLASH_MM: i32 = 1300;
 const HAND_REACH_UM: i32 = um_from_mm(570);
 const HAND_HEIGHT_UM: i32 = um_from_mm(1160);
 const CHEST_HEIGHT_UM: i32 = um_from_mm(1150);
@@ -192,7 +206,7 @@ const ECLIPSE: Barrage = Barrage {
 };
 
 pub(crate) struct PowerScene<'a> {
-    pub fighters: &'a mut [Fighter; 2],
+    pub fighters: &'a mut [Fighter],
     pub random: &'a mut SeededRandom,
     pub hits: &'a mut Vec<Hit>,
     pub dropped_boulders: &'a mut Vec<ActivePower>,
@@ -200,21 +214,27 @@ pub(crate) struct PowerScene<'a> {
 }
 
 impl ActivePower {
-    pub(crate) fn release(release: &PowerRelease, fighters: &mut [Fighter; 2]) -> Self {
-        let target_x_um = fighters[1 - release.caster].x_um;
+    pub(crate) fn release(release: &PowerRelease, fighters: &mut [Fighter]) -> Self {
+        let target = fighters[release.caster].target;
+        let target_spot = fighters[target].spot;
+        let is_target_hidden = fighters[target].is_hidden();
         let caster = &mut fighters[release.caster];
-        let (x_um, height_um) = match release.power {
-            PowerKind::LightningStrike | PowerKind::PoisonCloud => (target_x_um, 0),
-            PowerKind::IceTrail => (caster.x_um + caster.facing * um_from_mm(600), 0),
-            PowerKind::Shockwave | PowerKind::TideWave => {
-                (caster.x_um + caster.facing * um_from_mm(500), 0)
-            }
+        if let Some(way) = caster.spot.heading_to(target_spot)
+            && !is_target_hidden
+        {
+            caster.facing = way;
+        }
+        let ahead = |distance_um: i32| caster.spot + caster.facing.times(distance_um);
+        let (spot, height_um) = match release.power {
+            PowerKind::LightningStrike | PowerKind::PoisonCloud => (target_spot, 0),
+            PowerKind::IceTrail => (ahead(um_from_mm(600)), 0),
+            PowerKind::Shockwave | PowerKind::TideWave => (ahead(um_from_mm(500)), 0),
             PowerKind::Fireball
             | PowerKind::FireBeam
             | PowerKind::WindBlade
             | PowerKind::SpiritTrident
-            | PowerKind::SunFlare => (caster.x_um + caster.facing * HAND_REACH_UM, HAND_HEIGHT_UM),
-            _ => (caster.x_um, 0),
+            | PowerKind::SunFlare => (ahead(HAND_REACH_UM), HAND_HEIGHT_UM),
+            _ => (caster.spot, 0),
         };
         if release.power == PowerKind::IronCharge {
             caster.enter(FighterState::Charging);
@@ -222,14 +242,37 @@ impl ActivePower {
         Self {
             kind: release.power,
             caster: release.caster,
-            facing: caster.facing,
-            x_um,
+            target,
+            heading: caster.facing,
+            spot,
             height_um,
             age_centiticks: 0,
             strikes_done: 0,
             has_hit: false,
             fall_um_per_s: 0,
             is_last_boulder: false,
+            struck: PlayerSet::NOBODY,
+        }
+    }
+
+    /// A shield that throws powers back sends this one to its caster.
+    pub(crate) fn reflected(hit: &Hit, kind: PowerKind, fighters: &[Fighter]) -> Self {
+        let spot = fighters[hit.victim].spot;
+        Self {
+            kind,
+            caster: hit.victim,
+            target: hit.attacker,
+            heading: spot
+                .heading_to(fighters[hit.attacker].spot)
+                .unwrap_or(-hit.heading),
+            spot,
+            height_um: hit.height_um,
+            age_centiticks: 0,
+            strikes_done: 0,
+            has_hit: false,
+            fall_um_per_s: 0,
+            is_last_boulder: false,
+            struck: PlayerSet::NOBODY,
         }
     }
 
@@ -237,7 +280,7 @@ impl ActivePower {
         self.age_centiticks += centiticks;
         match self.kind {
             PowerKind::Fireball => self.fly_fireball(centiticks, scene),
-            PowerKind::FireBeam => self.burn_with_beam(scene),
+            PowerKind::FireBeam => self.burn_with_beam(centiticks, scene),
             PowerKind::LightningStrike => self.strike_with_lightning(scene),
             PowerKind::LightningStorm => self.continue_barrage(&LIGHTNING_STORM, scene),
             PowerKind::IceTrail => self.grow_ice_trail(scene),
@@ -266,15 +309,17 @@ impl ActivePower {
         }
     }
 
-    fn hit(&self, damage_milli: i32, push_mm_per_s: i32, stun_ms: i32) -> Hit {
+    fn hit(&self, victim: &Fighter, damage_milli: i32, push_mm_per_s: i32, stun_ms: i32) -> Hit {
         Hit {
             source: HitSource::Power(self.kind),
             stun_centiticks: centiticks_from_ms(stun_ms),
             ..Hit::new(
                 self.caster,
+                victim.player,
                 damage_milli,
                 um_from_mm(push_mm_per_s),
-                self.x_um,
+                self.heading,
+                self.spot,
                 self.height_um,
             )
         }
@@ -282,68 +327,130 @@ impl ActivePower {
 
     fn hit_chest(
         &self,
-        target: &Fighter,
+        victim: &Fighter,
         damage_milli: i32,
         push_mm_per_s: i32,
         stun_ms: i32,
+        caster_spot: Ground,
     ) -> Hit {
         Hit {
-            x_um: target.x_um,
-            height_um: target.height_um + CHEST_HEIGHT_UM,
-            ..self.hit(damage_milli, push_mm_per_s, stun_ms)
+            heading: caster_spot.heading_to(victim.spot).unwrap_or(self.heading),
+            spot: victim.spot,
+            height_um: victim.height_um + CHEST_HEIGHT_UM,
+            ..self.hit(victim, damage_milli, push_mm_per_s, stun_ms)
         }
     }
 
-    fn is_touching(&self, target: &Fighter, distance_mm: i32, height_limit_mm: i32) -> bool {
-        (target.x_um - self.x_um).abs() < um_from_mm(distance_mm)
-            && target.height_um < um_from_mm(height_limit_mm)
-            && target.can_be_hit()
+    fn is_opponent(&self, fighter: &Fighter) -> bool {
+        are_opponents(fighter.player, self.caster)
+            && !self.struck.contains(fighter.player)
+            && (fighter.can_be_hit() || fighter.is_dodging())
     }
 
-    fn report_impact(&self, x_um: i32, scene: &mut PowerScene) {
+    fn is_touching(&self, victim: &Fighter, distance_mm: i32, height_limit_mm: i32) -> bool {
+        victim.spot.distance_um(self.spot) < um_from_mm(distance_mm)
+            && victim.height_um < um_from_mm(height_limit_mm)
+    }
+
+    /// Lies in a strip ahead of the power: this far along its way and this far to each side.
+    fn is_in_strip(
+        &self,
+        victim: &Fighter,
+        along_mm: std::ops::Range<i32>,
+        aside_mm: i32,
+        height_limit_mm: i32,
+    ) -> bool {
+        let way = victim.spot - self.spot;
+        (um_from_mm(along_mm.start)..um_from_mm(along_mm.end)).contains(&self.heading.along(way))
+            && self.heading.left().along(way).abs() < um_from_mm(aside_mm)
+            && victim.height_um < um_from_mm(height_limit_mm)
+    }
+
+    fn report_impact(&self, scene: &mut PowerScene) {
         scene.events.push(FightEvent::PowerImpact {
             player: self.caster,
             power: self.kind,
-            x_um,
+            spot: self.spot,
             height_um: self.height_um,
         });
     }
 
-    fn fly_fireball(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
-        self.x_um += self.facing * amount_over(um_from_mm(7200), centiticks);
-        if self.is_touching(&scene.fighters[1 - self.caster], 420, 750) {
-            scene.hits.push(Hit {
-                burn_centiticks: centiticks_from_ms(2600),
-                ..self.hit(11_000, 3200, 450)
-            });
-            return false;
-        }
-        self.age_centiticks < centiticks_from_ms(1600)
+    fn move_ahead(&mut self, mm_per_s: i32, centiticks: i32) {
+        self.spot += self
+            .heading
+            .times(amount_over(um_from_mm(mm_per_s), centiticks));
     }
 
-    fn burn_with_beam(&mut self, scene: &mut PowerScene) -> bool {
-        let target = &scene.fighters[1 - self.caster];
-        let caster = &scene.fighters[self.caster];
-        self.x_um = caster.x_um + self.facing * HAND_REACH_UM;
-        let next_hit_at = centiticks_from_ms(80 + 160 * self.strikes_done);
-        if self.age_centiticks > next_hit_at
-            && self.strikes_done < 7
-            && target.height_um < um_from_mm(1000)
-            && target.can_be_hit()
+    fn follow_target(&mut self, percent_per_tick: i32, centiticks: i32, scene: &PowerScene) {
+        let target = &scene.fighters[self.target];
+        if target.is_hidden() {
+            return;
+        }
+        if let Some(way) = self.spot.heading_to(target.spot)
+            && self.heading.agreement_percent(way) > 0
         {
+            let percent = (percent_per_tick * centiticks / 100).max(1);
+            self.heading = self.heading.turned_toward(way, percent);
+        }
+    }
+
+    /// Flies until it meets somebody. A dodging fighter lets it pass.
+    fn strike_first_met(
+        &mut self,
+        scene: &mut PowerScene,
+        hit: impl Fn(&Self, &Fighter) -> Hit,
+    ) -> bool {
+        let met = scene
+            .fighters
+            .iter()
+            .find(|fighter| self.is_opponent(fighter) && self.is_touching(fighter, 520, 750));
+        let Some(victim) = met else { return false };
+        scene.hits.push(Hit {
+            can_be_reflected: true,
+            ..hit(self, victim)
+        });
+        self.struck.add(victim.player);
+        !victim.is_dodging()
+    }
+
+    fn fly_fireball(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
+        self.follow_target(3, centiticks, scene);
+        self.move_ahead(8200, centiticks);
+        let has_hit = self.strike_first_met(scene, |fireball, victim| Hit {
+            burn_centiticks: centiticks_from_ms(2600),
+            ..fireball.hit(victim, 11_000, 3200, 450)
+        });
+        !has_hit && self.age_centiticks < centiticks_from_ms(1900)
+    }
+
+    fn burn_with_beam(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
+        self.follow_target(4, centiticks, scene);
+        let caster = &mut scene.fighters[self.caster];
+        if caster.state == FighterState::Super {
+            caster.facing = self.heading;
+        }
+        self.spot = caster.spot + self.heading.times(HAND_REACH_UM);
+        let next_hit_at = centiticks_from_ms(80 + 160 * self.strikes_done);
+        if self.age_centiticks > next_hit_at && self.strikes_done < 7 {
             self.strikes_done += 1;
             let is_last = self.strikes_done == 7;
             let (damage_milli, push_mm_per_s, burn_ms) = if is_last {
                 (10_000, 6000, 2000)
             } else {
-                (4200, 700, 0)
+                (4200, 500, 0)
             };
-            scene.hits.push(Hit {
-                x_um: target.x_um,
-                knocks_down: is_last,
-                burn_centiticks: centiticks_from_ms(burn_ms),
-                ..self.hit(damage_milli, push_mm_per_s, 400)
-            });
+            for victim in scene.fighters.iter() {
+                if self.is_opponent(victim)
+                    && self.is_in_strip(victim, -500..BEAM_LENGTH_UM / 1000, 650, 1000)
+                {
+                    scene.hits.push(Hit {
+                        spot: victim.spot,
+                        knocks_down: is_last,
+                        burn_centiticks: centiticks_from_ms(burn_ms),
+                        ..self.hit(victim, damage_milli, push_mm_per_s, 400)
+                    });
+                }
+            }
         }
         self.age_centiticks < centiticks_from_ms(1350)
     }
@@ -352,10 +459,14 @@ impl ActivePower {
         if self.age_centiticks < centiticks_from_ms(320) {
             return true;
         }
-        self.report_impact(self.x_um, scene);
-        let target = &scene.fighters[1 - self.caster];
-        if self.is_touching(target, 550, i32::MAX / 1000) {
-            scene.hits.push(self.hit_chest(target, 12_000, 600, 1000));
+        self.report_impact(scene);
+        let caster_spot = scene.fighters[self.caster].spot;
+        for victim in scene.fighters.iter() {
+            if self.is_opponent(victim) && self.is_touching(victim, 800, i32::MAX / 1000) {
+                scene
+                    .hits
+                    .push(self.hit_chest(victim, 15_000, 600, 1000, caster_spot));
+            }
         }
         false
     }
@@ -366,62 +477,91 @@ impl ActivePower {
         }
         self.strikes_done += 1;
         let is_last = self.strikes_done == barrage.strikes;
-        let target_x_um = scene.fighters[1 - self.caster].x_um;
-        let spread_um = um_from_mm(barrage.spread_mm);
-        self.x_um = target_x_um
+        self.aim_at_somebody_standing(scene);
+        let target_spot = scene.fighters[self.target].spot;
+        self.spot = target_spot
             + if is_last {
-                0
+                Ground::CENTRE
             } else {
-                scene.random.between(-spread_um, spread_um)
+                random_step(scene.random, um_from_mm(barrage.spread_mm))
             };
-        self.report_impact(self.x_um, scene);
-        let target = &scene.fighters[1 - self.caster];
-        if target.can_be_hit() {
-            let (damage_milli, push_mm_per_s) = if is_last {
-                (barrage.last_damage_milli, barrage.last_push_mm_per_s)
-            } else {
-                (barrage.damage_milli, barrage.push_mm_per_s)
-            };
-            scene.hits.push(Hit {
-                knocks_down: is_last,
-                poison_centiticks: centiticks_from_ms(barrage.poison_ms),
-                ..self.hit_chest(target, damage_milli, push_mm_per_s, barrage.stun_ms)
-            });
+        self.report_impact(scene);
+        let caster_spot = scene.fighters[self.caster].spot;
+        let (damage_milli, push_mm_per_s) = if is_last {
+            (barrage.last_damage_milli, barrage.last_push_mm_per_s)
+        } else {
+            (barrage.damage_milli, barrage.push_mm_per_s)
+        };
+        for victim in scene.fighters.iter() {
+            let is_near = victim.player == self.target || self.is_touching(victim, SPLASH_MM, 2500);
+            if self.is_opponent(victim) && is_near {
+                scene.hits.push(Hit {
+                    knocks_down: is_last,
+                    poison_centiticks: centiticks_from_ms(barrage.poison_ms),
+                    ..self.hit_chest(
+                        victim,
+                        damage_milli,
+                        push_mm_per_s,
+                        barrage.stun_ms,
+                        caster_spot,
+                    )
+                });
+            }
         }
         !is_last
     }
 
+    fn aim_at_somebody_standing(&mut self, scene: &PowerScene) {
+        if scene.fighters[self.target].is_defeated() {
+            self.target = scene.fighters[self.caster].target;
+        }
+    }
+
     fn grow_ice_trail(&mut self, scene: &mut PowerScene) -> bool {
-        while centiticks_from_ms(35 * self.strikes_done) < self.age_centiticks
-            && self.strikes_done < 17
+        const LENGTH_IN_SPIKES: i32 = 24;
+        while centiticks_from_ms(32 * self.strikes_done) < self.age_centiticks
+            && self.strikes_done < LENGTH_IN_SPIKES
         {
-            self.report_impact(self.x_um, scene);
-            if !self.has_hit && self.is_touching(&scene.fighters[1 - self.caster], 320, 450) {
-                self.has_hit = true;
-                scene.hits.push(Hit {
-                    height_um: um_from_mm(600),
-                    freeze_centiticks: centiticks_from_ms(1350),
-                    ..self.hit(9000, 200, 300)
-                });
+            self.report_impact(scene);
+            for victim in scene.fighters.iter() {
+                if self.is_opponent(victim) && self.is_touching(victim, 520, 450) {
+                    self.struck.add(victim.player);
+                    scene.hits.push(Hit {
+                        height_um: um_from_mm(600),
+                        freeze_centiticks: centiticks_from_ms(1350),
+                        ..self.hit(victim, 9000, 200, 300)
+                    });
+                }
             }
             self.strikes_done += 1;
-            self.x_um += self.facing * um_from_mm(300);
+            self.spot += self.heading.times(um_from_mm(320));
         }
-        self.strikes_done < 17
+        self.strikes_done < LENGTH_IN_SPIKES
+    }
+
+    fn sweep_wave(
+        &mut self,
+        scene: &mut PowerScene,
+        half_width_mm: i32,
+        wave_hit: impl Fn(&Self, &Fighter) -> Hit,
+    ) {
+        for victim in scene.fighters.iter() {
+            if self.is_opponent(victim) && self.is_in_strip(victim, -350..350, half_width_mm, 400) {
+                self.struck.add(victim.player);
+                scene.hits.push(wave_hit(self, victim));
+            }
+        }
     }
 
     fn roll_shockwave(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
-        self.x_um += self.facing * amount_over(um_from_mm(7500), centiticks);
-        if !self.has_hit && self.is_touching(&scene.fighters[1 - self.caster], 300, 400) {
-            self.has_hit = true;
-            scene.hits.push(Hit {
-                height_um: um_from_mm(300),
-                lift_um_per_s: um_from_mm(3400),
-                knocks_down: true,
-                ..self.hit(16_500, 2600, 500)
-            });
-        }
-        self.age_centiticks < centiticks_from_ms(680)
+        self.move_ahead(7800, centiticks);
+        self.sweep_wave(scene, 750, |wave, victim| Hit {
+            height_um: um_from_mm(300),
+            lift_um_per_s: um_from_mm(3400),
+            knocks_down: true,
+            ..wave.hit(victim, 16_500, 2600, 500)
+        });
+        self.age_centiticks < centiticks_from_ms(950)
     }
 
     fn drop_boulders(&mut self, scene: &mut PowerScene) -> bool {
@@ -429,14 +569,15 @@ impl ActivePower {
             return true;
         }
         self.strikes_done += 1;
+        self.aim_at_somebody_standing(scene);
         let is_last_boulder = self.strikes_done == 6;
-        let aside_um = if is_last_boulder {
-            0
+        let aside = if is_last_boulder {
+            Ground::CENTRE
         } else {
-            scene.random.between(-um_from_mm(250), um_from_mm(250))
+            random_step(scene.random, um_from_mm(300))
         };
         scene.dropped_boulders.push(Self {
-            x_um: scene.fighters[1 - self.caster].x_um + aside_um,
+            spot: scene.fighters[self.target].spot + aside,
             height_um: um_from_mm(6000),
             age_centiticks: 0,
             fall_um_per_s: um_from_mm(5000),
@@ -449,8 +590,7 @@ impl ActivePower {
     fn fall_as_boulder(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
         self.fall_um_per_s += amount_over(um_from_mm(26_000), centiticks);
         self.height_um -= amount_over(self.fall_um_per_s, centiticks);
-        let target = &scene.fighters[1 - self.caster];
-        if self.height_um > um_from_mm(1050) && target.height_um < um_from_mm(1000) {
+        if self.height_um > um_from_mm(1050) {
             return true;
         }
         let (damage_milli, push_mm_per_s) = if self.is_last_boulder {
@@ -458,45 +598,48 @@ impl ActivePower {
         } else {
             (5000, 400)
         };
-        if self.is_touching(target, 700, i32::MAX / 1000) {
-            scene.hits.push(Hit {
-                knocks_down: self.is_last_boulder,
-                ..self.hit(damage_milli, push_mm_per_s, 450)
-            });
+        for victim in scene.fighters.iter() {
+            if self.is_opponent(victim) && self.is_touching(victim, 850, i32::MAX / 1000) {
+                scene.hits.push(Hit {
+                    knocks_down: self.is_last_boulder,
+                    ..self.hit(victim, damage_milli, push_mm_per_s, 450)
+                });
+            }
         }
-        self.report_impact(self.x_um, scene);
+        self.report_impact(scene);
         false
     }
 
     fn fly_wind_blade(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
-        self.x_um += self.facing * amount_over(um_from_mm(9500), centiticks);
-        if self.is_touching(&scene.fighters[1 - self.caster], 420, 750) {
-            scene.hits.push(self.hit(13_000, 6000, 600));
-            return false;
-        }
-        self.age_centiticks < centiticks_from_ms(1000)
+        self.move_ahead(10_500, centiticks);
+        let has_hit =
+            self.strike_first_met(scene, |blade, victim| blade.hit(victim, 16_000, 6000, 700));
+        !has_hit && self.age_centiticks < centiticks_from_ms(1300)
     }
 
     fn spin_tornado(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
         const FIRST_HIT_MS: i32 = 150;
         const HIT_INTERVAL_MS: i32 = 180;
         const HITS_BEFORE_THROW: i32 = 6;
-        let target = &scene.fighters[1 - self.caster];
+        let caster_spot = scene.fighters[self.caster].spot;
+        let target = &scene.fighters[self.target];
+        let can_be_hit = target.can_be_hit();
         if !self.has_hit {
-            let step_um = amount_over(um_from_mm(9000), centiticks);
-            self.x_um += (target.x_um - self.x_um).clamp(-step_um, step_um);
-            if self.is_touching(target, 350, i32::MAX / 1000) {
+            let step =
+                (target.spot - self.spot).no_longer_than(amount_over(um_from_mm(9000), centiticks));
+            self.spot += step;
+            if can_be_hit && self.is_touching(target, 450, i32::MAX / 1000) {
                 self.has_hit = true;
                 self.age_centiticks = 0;
                 scene.hits.push(Hit {
                     lifts: true,
-                    ..self.hit_chest(target, 4000, 0, 450)
+                    ..self.hit_chest(target, 4000, 0, 450, caster_spot)
                 });
                 return true;
             }
-            return self.age_centiticks < centiticks_from_ms(1900);
+            return self.age_centiticks < centiticks_from_ms(2300);
         }
-        self.x_um = target.x_um;
+        self.spot = target.spot;
         if self.age_centiticks
             < centiticks_from_ms(FIRST_HIT_MS + HIT_INTERVAL_MS * self.strikes_done)
         {
@@ -508,12 +651,12 @@ impl ActivePower {
             Hit {
                 knocks_down: true,
                 lift_um_per_s: um_from_mm(1500),
-                ..self.hit_chest(target, 12_000, 6000, 450)
+                ..self.hit_chest(target, 12_000, 6000, 450, caster_spot)
             }
         } else {
             Hit {
                 lifts: true,
-                ..self.hit_chest(target, 4200, 0, 450)
+                ..self.hit_chest(target, 4200, 0, 450, caster_spot)
             }
         };
         scene.hits.push(throw);
@@ -522,148 +665,154 @@ impl ActivePower {
 
     fn step_through_shadow(&mut self, scene: &mut PowerScene) -> bool {
         const DISTANCE_BEHIND_UM: i32 = um_from_mm(900);
-        let (first, second) = scene.fighters.split_at_mut(1);
-        let (caster, target) = if self.caster == 0 {
-            (&mut first[0], &second[0])
-        } else {
-            (&mut second[0], &first[0])
-        };
+        let (caster, target) = pair_of(scene.fighters, self.caster, self.target);
         if caster.state != FighterState::Cast {
             return false;
         }
         if self.strikes_done == 0 {
             self.strikes_done = 1;
-            let from_x_um = caster.x_um;
-            let far_side = if target.x_um == from_x_um {
-                self.facing
+            let from = caster.spot;
+            let behind = within_arena(target.spot - target.facing.times(DISTANCE_BEHIND_UM));
+            caster.spot = if behind.distance_um(target.spot) >= MINIMUM_GAP_UM {
+                behind
             } else {
-                (target.x_um - from_x_um).signum()
+                within_arena(target.spot + target.facing.times(DISTANCE_BEHIND_UM))
             };
-            let behind_x_um = target.x_um + far_side * DISTANCE_BEHIND_UM;
-            let has_room_behind = behind_x_um.abs() <= ARENA_HALF_WIDTH_UM;
-            caster.x_um = within_arena(if has_room_behind {
-                behind_x_um
-            } else {
-                target.x_um - far_side * DISTANCE_BEHIND_UM
-            });
-            caster.facing = (target.x_um - caster.x_um).signum();
-            self.facing = caster.facing;
-            self.x_um = caster.x_um;
+            caster.facing = caster.spot.heading_to(target.spot).unwrap_or(target.facing);
+            self.heading = caster.facing;
+            self.spot = caster.spot;
             scene.events.push(FightEvent::ShadowStepped {
                 player: self.caster,
-                from_x_um,
-                to_x_um: caster.x_um,
+                from,
+                to: caster.spot,
             });
             return true;
         }
         if self.age_centiticks < centiticks_from_ms(150) {
             return true;
         }
-        if self.is_touching(target, 1350, 850) {
-            scene.hits.push(self.hit_chest(target, 15_000, 3400, 600));
+        let caster_spot = caster.spot;
+        if self.is_opponent(target) && self.is_touching(target, 1500, 850) {
+            scene
+                .hits
+                .push(self.hit_chest(target, 15_000, 3400, 600, caster_spot));
         }
         false
     }
 
     fn spread_poison(&mut self, scene: &mut PowerScene) -> bool {
+        const CLOUD_MM: i32 = 1200;
         if self.age_centiticks < centiticks_from_ms(250) {
             return true;
         }
-        if self.strikes_done == 0 {
+        let is_bursting = self.strikes_done == 0;
+        if is_bursting {
             self.strikes_done = 1;
-            self.report_impact(self.x_um, scene);
-            let target = &scene.fighters[1 - self.caster];
-            if self.is_touching(target, 800, 1000) {
-                scene.hits.push(self.hit_chest(target, 7000, 400, 450));
-            }
+            self.report_impact(scene);
         }
-        let target = &mut scene.fighters[1 - self.caster];
-        if self.is_touching(target, 800, 1200) {
-            target.poisoned_centiticks = target.poisoned_centiticks.max(centiticks_from_ms(600));
+        let caster_spot = scene.fighters[self.caster].spot;
+        for victim in scene.fighters.iter_mut() {
+            if !self.is_opponent(victim) || !self.is_touching(victim, CLOUD_MM, 1200) {
+                continue;
+            }
+            if is_bursting {
+                scene
+                    .hits
+                    .push(self.hit_chest(victim, 7000, 400, 450, caster_spot));
+            }
+            if victim.can_be_hit() && victim.protection.is_none() {
+                victim.poisoned_centiticks =
+                    victim.poisoned_centiticks.max(centiticks_from_ms(600));
+            }
         }
         self.age_centiticks < centiticks_from_ms(3250)
     }
 
     fn rush_with_iron(&mut self, scene: &mut PowerScene) -> bool {
         const CONTACT_MM: i32 = 950;
-        let (first, second) = scene.fighters.split_at_mut(1);
-        let (caster, target) = if self.caster == 0 {
-            (&mut first[0], &second[0])
-        } else {
-            (&mut second[0], &first[0])
-        };
-        self.x_um = caster.x_um;
+        self.spot = scene.fighters[self.caster].spot;
+        self.follow_target(5, 100, scene);
+        let caster = &scene.fighters[self.caster];
         if caster.state != FighterState::Charging
             || caster.state_centiticks >= CHARGE_RUN_CENTITICKS
         {
             return false;
         }
-        let distance_ahead_um = (target.x_um - caster.x_um) * self.facing;
-        if (0..um_from_mm(CONTACT_MM)).contains(&distance_ahead_um) && !target.can_be_passed() {
-            if self.is_touching(target, CONTACT_MM, 700) {
-                scene.hits.push(Hit {
-                    knocks_down: true,
-                    ..self.hit_chest(target, 13_000, 3600, 500)
-                });
-            }
-            caster.speed_um_per_s = 0;
+        let caster_spot = caster.spot;
+        let met = scene.fighters.iter().find(|fighter| {
+            are_opponents(fighter.player, self.caster)
+                && !fighter.can_be_passed()
+                && self.is_touching(fighter, CONTACT_MM, 700)
+                && self.heading.along(fighter.spot - self.spot) >= 0
+        });
+        let has_met = met.is_some();
+        if let Some(victim) = met.filter(|victim| self.is_opponent(victim)) {
+            scene.hits.push(Hit {
+                knocks_down: true,
+                ..self.hit_chest(victim, 13_000, 3600, 500, caster_spot)
+            });
+        }
+        let caster = &mut scene.fighters[self.caster];
+        caster.facing = self.heading;
+        if has_met {
+            caster.velocity = Ground::CENTRE;
             caster.state_centiticks = CHARGE_RUN_CENTITICKS;
             return false;
         }
-        caster.speed_um_per_s = self.facing * um_from_mm(6500);
+        caster.velocity = self.heading.times(um_from_mm(8500));
         true
     }
 
     fn burst_with_light(&mut self, scene: &mut PowerScene) -> bool {
-        const REACH_AHEAD_OF_HANDS_MM: i32 = 1500;
-        let target = &scene.fighters[1 - self.caster];
-        let distance_ahead_um = (target.x_um - self.x_um) * self.facing;
-        if !self.has_hit
-            && self.age_centiticks <= centiticks_from_ms(120)
-            && distance_ahead_um > -HAND_REACH_UM
-            && self.is_touching(target, REACH_AHEAD_OF_HANDS_MM, 1200)
-        {
-            self.has_hit = true;
-            scene.hits.push(self.hit_chest(target, 15_000, 6000, 650));
+        const REACH_AHEAD_OF_HANDS_MM: i32 = 2800;
+        let caster_spot = scene.fighters[self.caster].spot;
+        if self.age_centiticks <= centiticks_from_ms(120) {
+            for victim in scene.fighters.iter() {
+                if self.is_opponent(victim)
+                    && self.is_in_strip(victim, -600..REACH_AHEAD_OF_HANDS_MM, 1600, 1800)
+                {
+                    self.struck.add(victim.player);
+                    scene
+                        .hits
+                        .push(self.hit_chest(victim, 14_000, 6000, 700, caster_spot));
+                }
+            }
         }
         self.age_centiticks < centiticks_from_ms(300)
     }
 
     fn fly_spirit_trident(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
-        self.x_um += self.facing * amount_over(um_from_mm(11_000), centiticks);
-        if self.is_touching(&scene.fighters[1 - self.caster], 420, 750) {
-            scene.hits.push(self.hit(13_000, 3000, 550));
-            return false;
-        }
-        self.age_centiticks < centiticks_from_ms(900)
+        self.move_ahead(12_500, centiticks);
+        let has_hit = self.strike_first_met(scene, |trident, victim| {
+            trident.hit(victim, 13_000, 3000, 550)
+        });
+        !has_hit && self.age_centiticks < centiticks_from_ms(1100)
     }
 
     fn roll_tide_wave(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {
-        self.x_um += self.facing * amount_over(um_from_mm(5500), centiticks);
-        if !self.has_hit && self.is_touching(&scene.fighters[1 - self.caster], 350, 400) {
-            self.has_hit = true;
-            scene.hits.push(Hit {
-                height_um: um_from_mm(400),
-                ..self.hit(14_000, 4000, 600)
-            });
-        }
-        self.age_centiticks < centiticks_from_ms(1100)
+        self.move_ahead(6200, centiticks);
+        self.sweep_wave(scene, 1500, |wave, victim| Hit {
+            height_um: um_from_mm(400),
+            ..wave.hit(victim, 14_000, 4000, 600)
+        });
+        self.age_centiticks < centiticks_from_ms(1300)
     }
 
     fn pull_through_the_void(&mut self, scene: &mut PowerScene) -> bool {
-        const PULL_REACH_MM: i32 = 5000;
+        const PULL_REACH_MM: i32 = 6000;
         const PULLED_TO_UM: i32 = um_from_mm(900);
-        let caster = &scene.fighters[self.caster];
-        let (caster_x_um, is_caster_stopped) = (caster.x_um, caster.is_unable_to_act());
-        self.x_um = caster_x_um;
-        let target = &mut scene.fighters[1 - self.caster];
+        let (caster, target) = pair_of(scene.fighters, self.caster, self.target);
+        let (caster_spot, is_caster_stopped) = (caster.spot, caster.is_unable_to_act());
+        self.spot = caster_spot;
         if !self.has_hit {
             if self.age_centiticks > centiticks_from_ms(150) {
                 return false;
             }
-            if self.is_touching(target, PULL_REACH_MM, 1000) {
+            if target.can_be_hit() && self.is_touching(target, PULL_REACH_MM, 1000) {
                 self.has_hit = true;
-                scene.hits.push(self.hit_chest(target, 6000, 0, 900));
+                scene
+                    .hits
+                    .push(self.hit_chest(target, 6000, 0, 900, caster_spot));
             }
             return true;
         }
@@ -671,13 +820,24 @@ impl ActivePower {
         if !is_pulled || is_caster_stopped {
             return false;
         }
-        let toward_caster_um = caster_x_um - target.x_um;
-        if toward_caster_um.abs() > PULLED_TO_UM {
-            target.speed_um_per_s = toward_caster_um.signum() * um_from_mm(8500);
-            return self.age_centiticks < centiticks_from_ms(900);
+        let toward_caster = caster_spot - target.spot;
+        if toward_caster.length_um() > PULLED_TO_UM {
+            target.velocity = toward_caster
+                .heading()
+                .map_or(Ground::CENTRE, |way| way.times(um_from_mm(9000)));
+            return self.age_centiticks < centiticks_from_ms(950);
         }
-        target.speed_um_per_s = 0;
-        scene.hits.push(self.hit_chest(target, 8000, 0, 500));
+        target.velocity = Ground::CENTRE;
+        scene
+            .hits
+            .push(self.hit_chest(target, 8000, 0, 500, caster_spot));
         false
     }
+}
+
+fn random_step(random: &mut SeededRandom, spread_um: i32) -> Ground {
+    Ground::new(
+        random.between(-spread_um, spread_um),
+        random.between(-spread_um, spread_um),
+    )
 }

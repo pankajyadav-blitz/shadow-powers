@@ -3,18 +3,20 @@
 use crate::arena::ArenaStage;
 use crate::menus::{Menu, Screen};
 use crate::progress::Progress;
-use crate::session::{FightRoom, Wifi};
+use crate::session::{FightRoom, Wifi, WifiGame};
+use fight_net::Occupant;
 use crate::story::STORY_FIGHTS;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
-use fight_core::{Bot, BotLevel, FightEvent, FighterChoice, FighterName, Weapon};
+use fight_core::{BotLevel, FightEvent, FighterChoice, FighterName, Weapon};
 use std::collections::VecDeque;
 use std::time::Duration;
 
-const KEYS: [(&str, KeyCode); 17] = [
+const MASHED_KEY_COUNT: usize = 15;
+const KEYS: [(&str, KeyCode); 22] = [
     ("A", KeyCode::KeyA),
     ("D", KeyCode::KeyD),
     ("E", KeyCode::KeyE),
@@ -24,13 +26,18 @@ const KEYS: [(&str, KeyCode); 17] = [
     ("Q", KeyCode::KeyQ),
     ("S", KeyCode::KeyS),
     ("W", KeyCode::KeyW),
+    ("C", KeyCode::KeyC),
+    ("U", KeyCode::KeyU),
+    ("I", KeyCode::KeyI),
+    ("Space", KeyCode::Space),
+    ("O", KeyCode::KeyO),
+    ("Tab", KeyCode::Tab),
     ("Enter", KeyCode::Enter),
     ("Escape", KeyCode::Escape),
     ("Up", KeyCode::ArrowUp),
     ("Down", KeyCode::ArrowDown),
     ("Left", KeyCode::ArrowLeft),
     ("Right", KeyCode::ArrowRight),
-    ("Space", KeyCode::Space),
     ("Backspace", KeyCode::Backspace),
 ];
 
@@ -73,8 +80,18 @@ fn choose_size(mut window: Single<&mut Window>) {
     }
 }
 
+fn people_in(game: &WifiGame) -> usize {
+    game.seats().iter().filter(|seat| matches!(seat, Occupant::Person { .. })).count()
+}
+
 fn key_named(name: &str) -> KeyCode {
     KEYS.iter().find(|(key, _)| *key == name).unwrap_or_else(|| panic!("unknown key {name}")).1
+}
+
+fn let_computer_play(room: &mut FightRoom, level: Option<BotLevel>, seed: u64) {
+    if let Some(session) = &mut room.session {
+        session.let_computer_play(level, seed);
+    }
 }
 
 fn follow_plan(
@@ -93,6 +110,9 @@ fn follow_plan(
     mut exit: MessageWriter<AppExit>,
 ) {
     if !is_loaded.0 {
+        if plan.steps.front().is_some_and(|step| step == "draw off") {
+            cameras.iter_mut().for_each(|mut camera| camera.is_active = false);
+        }
         return;
     }
     let window = *window;
@@ -120,12 +140,12 @@ fn follow_plan(
         plan.seed = plan.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let roll = plan.seed >> 40;
         if roll % 5 == 0 {
-            let key = KEYS[(roll / 5 % 9) as usize].1;
-            send(key, None, if roll / 45 % 3 == 0 { ButtonState::Released } else { ButtonState::Pressed });
+            let key = KEYS[(roll / 5) as usize % MASHED_KEY_COUNT].1;
+            send(key, None, if roll / 75 % 3 == 0 { ButtonState::Released } else { ButtonState::Pressed });
         }
-        if plan.mashing_seconds <= 0.0 || room.session.as_ref().is_none_or(|session| session.winner.is_some()) {
+        if plan.mashing_seconds <= 0.0 || room.session.as_ref().is_none_or(|session| session.winning_team.is_some()) {
             plan.mashing_seconds = 0.0;
-            KEYS[..9].iter().for_each(|(_, key)| send(*key, None, ButtonState::Released));
+            KEYS[..MASHED_KEY_COUNT].iter().for_each(|(_, key)| send(*key, None, ButtonState::Released));
         }
         return;
     }
@@ -149,14 +169,35 @@ fn follow_plan(
         "free" => send(key_named(detail), None, ButtonState::Released),
         "type" => detail.chars().for_each(|letter| send(KeyCode::F35, Some(letter), ButtonState::Pressed)),
         "wait" => plan.wait_seconds = detail.parse().expect("seconds"),
+        "seed" => plan.seed = detail.parse().expect("a number"),
         "mash" => plan.mashing_seconds = detail.parse().expect("seconds"),
+        "wander" => {
+            let presses: usize = detail.parse().expect("a number of presses");
+            plan.seed = plan.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let roll = (plan.seed >> 40) as usize;
+            // The title is left on purpose, because its last row quits the game.
+            let keys: &[&str] = match menu.screen {
+                Screen::Title => [&["J"] as &[&str], &["S", "J"], &["S", "S", "J"]][roll % 3],
+                _ => &[["J", "J", "J", "Enter", "Escape", "W", "A", "S", "S", "D", "D", "Tab", "Backspace", "K"][roll % 14]],
+            };
+            if presses % 100 == 0 {
+                println!("ok   {presses} presses left, on {:?}", menu.screen);
+            }
+            if presses > 1 {
+                plan.steps.push_front(format!("wander {}", presses - 1));
+            }
+            for key in keys.iter().rev() {
+                plan.steps.push_front(format!("tap {key}"));
+            }
+        }
         "until" => {
             if !format!("{:?}", menu.screen).starts_with(detail) {
                 plan.steps.push_front(step.clone());
             }
         }
-        "friend" => {
-            if wifi.game.as_ref().is_none_or(|game| game.peer().is_none()) {
+        "friends" => {
+            let wanted: usize = detail.parse().expect("a number of people");
+            if wifi.game.as_ref().is_none_or(|game| people_in(game) < wanted) {
                 plan.steps.push_front(step.clone());
             }
         }
@@ -169,27 +210,20 @@ fn follow_plan(
             let screen = format!("{:?}", menu.screen);
             println!("{} expected {detail}, on {screen}", if screen.starts_with(detail) { "ok  " } else { "FAIL" });
         }
-        "duel" => {
-            let words: Vec<&str> = detail.split(' ').collect();
-            let choice = |fighter: usize, weapon: usize| FighterChoice::new(FighterName::ALL[fighter], Weapon::ALL[weapon]);
-            let numbers: Vec<usize> = words.iter().map(|word| word.parse().expect("a number")).collect();
-            room.start_against_bot(choice(numbers[0], numbers[1]), choice(numbers[2], numbers[3]), BotLevel::Hard);
-            arena.chosen = numbers[4];
-            if let Some(session) = &mut room.session {
-                session.stand_in = Some(Bot::new(0, BotLevel::Hard, 77 + numbers.iter().sum::<usize>() as u64));
-            }
+        "fight" => {
+            let numbers: Vec<usize> = detail.split(' ').map(|word| word.parse().expect("a number")).collect();
+            let (arena_number, pairs) = numbers.split_first().expect("an arena");
+            let choices = pairs
+                .chunks(2)
+                .map(|pair| FighterChoice::new(FighterName::ALL[pair[0]], Weapon::ALL[pair[1]]))
+                .collect();
+            room.start_against_computers(choices, BotLevel::Hard);
+            arena.chosen = *arena_number;
+            let_computer_play(&mut room, Some(BotLevel::Hard), 77 + numbers.iter().sum::<usize>() as u64);
             menu.show_fight();
         }
-        "lone" => {
-            if let Some(session) = &mut room.session {
-                session.stand_in = None;
-            }
-        }
-        "stand_in" => {
-            if let Some(session) = &mut room.session {
-                session.stand_in = Some(Bot::new(0, BotLevel::Hard, detail.parse().expect("a number")));
-            }
-        }
+        "lone" => let_computer_play(&mut room, None, 0),
+        "stand_in" => let_computer_play(&mut room, Some(BotLevel::Hard), detail.parse().expect("a number")),
         "story" => {
             let next: &[&str] = match &menu.screen {
                 Screen::StoryMap if progress.fights_won >= STORY_FIGHTS.len() => {
@@ -211,19 +245,18 @@ fn follow_plan(
         }
         "seek" => {
             let is_wanted = |event: &FightEvent| format!("{event:?}").starts_with(detail);
-            let choices = room.session.as_ref().map(|session| {
-                [0, 1].map(|slot| {
-                    let fighter = &session.after.fighters()[slot];
-                    FighterChoice::new(fighter.name, fighter.weapon)
-                })
+            let choices: Vec<FighterChoice> = room.session.as_ref().map_or_else(Vec::new, |session| {
+                let fighters = session.after.fighters();
+                fighters.iter().map(|fighter| FighterChoice::new(fighter.name, fighter.weapon)).collect()
             });
             let mut moments = room.session.as_mut().map(|session| session.skip_until(is_wanted)).unwrap_or_default();
             for seed in 0..60 {
-                let Some([mine, theirs]) = choices.filter(|_| moments.is_empty()) else { break };
-                room.start_against_bot(mine, theirs, BotLevel::Hard);
-                let session = room.session.as_mut().expect("just started");
-                session.stand_in = Some(Bot::new(0, BotLevel::Hard, seed));
-                moments = session.skip_until(is_wanted);
+                if !moments.is_empty() || choices.is_empty() {
+                    break;
+                }
+                room.start_against_computers(choices.clone(), BotLevel::Hard);
+                let_computer_play(&mut room, Some(BotLevel::Hard), seed);
+                moments = room.session.as_mut().expect("just started").skip_until(is_wanted);
             }
             {
                 println!("{} seek {detail}", if moments.is_empty() { "FAIL" } else { "ok  " });
@@ -245,19 +278,22 @@ fn follow_plan(
         "vanish" => std::process::exit(0),
         "report" => {
             if let Some(session) = &room.session {
-                let fighters = session.after.fighters();
-                println!(
-                    "FIGHT tick {} round {} {:?}",
-                    session.after.tick(),
-                    session.after.round(),
-                    [0, 1].map(|slot: usize| (
-                        fighters[slot].name,
-                        fighters[slot].state,
-                        fighters[slot].x_um / 1000,
-                        fighters[slot].health_milli,
-                        fighters[slot].energy_milli
-                    ))
-                );
+                println!("FIGHT tick {} round {} me {}", session.after.tick(), session.after.round(), session.local_player);
+                for fighter in session.after.fighters() {
+                    println!(
+                        "  {:?} {:?} x {} z {} up {} health {} energy {} target {} tools {} protection {:?}",
+                        fighter.name,
+                        fighter.state,
+                        fighter.spot.x_um / 1000,
+                        fighter.spot.z_um / 1000,
+                        fighter.height_um / 1000,
+                        fighter.health_milli,
+                        fighter.energy_milli,
+                        fighter.target,
+                        fighter.belt.carried,
+                        fighter.protection.as_ref().map(|protection| protection.kind)
+                    );
+                }
             }
             if let Some(game) = &wifi.game {
                 println!("WIFI {:?} {:?} checksum {:?}", game.stage(), game.status(), game.latest_checksum());

@@ -208,10 +208,9 @@ pub fn emote_pose(moment: &EmoteKey, clock: f32) -> Pose {
     pose
 }
 
-// Tips the whole body around the hips: positive falls forward.
-pub fn pitch_body(pose: &mut Pose, angle: f32) {
+// Turns the whole body around the hips.
+pub fn turn_body(pose: &mut Pose, turn: Quat) {
     let hips = pose[Joint::Hips];
-    let turn = Quat::from_rotation_x(angle);
     for joint in &mut pose.0 {
         *joint = hips + turn * (*joint - hips);
     }

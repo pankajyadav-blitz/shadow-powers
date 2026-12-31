@@ -1,22 +1,32 @@
 use crate::arena::{ARENAS, ArenaStage};
-use crate::cast::{describe_fighter, power_label, weapon_label};
+use crate::cast::{describe_fighter, power_label, protection_label, protection_words, tool_label, weapon_label};
 use crate::effects::Effects;
 use crate::interface::{ACCENT, DIM, Fonts, IsLoaded, LIGHT, PANEL, SOFT, full_screen};
 use crate::particles::Particles;
 use crate::progress::Progress;
-use crate::session::{FightRoom, Wifi, WifiNews};
+use crate::session::{FightRoom, Wifi, WifiGame, WifiNews};
 use crate::sounds::{Sound, SoundBoard};
 use crate::story::{OPENING, STORY_FIGHTS, story_opponent};
 use crate::view::{Framing, View};
 use crate::warriors::{Presence, WarriorOrder, WarriorStage};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use fight_core::{BotLevel, FighterChoice, FighterName, Weapon};
+use fight_core::players::TEAM_COUNT;
+use fight_core::{BotLevel, FighterChoice, FighterName, PLAYERS_MAXIMUM, Weapon, team_of};
 use fight_net::discovery::GAME_PORT;
-use fight_net::{NetStage, PlayerProfile, local_addresses};
+use fight_net::{BattleMode, NetStage, Occupant, PlayerProfile, local_addresses};
 use std::f32::consts::FRAC_PI_2;
 use std::net::{IpAddr, SocketAddr};
 
+const FIGHTING_TIPS: [&str; 6] = [
+    "Head hits hurt most, leg hits hurt less but slow the opponent down.",
+    "Block just before a hit lands: that is a parry, and your next hit is stronger.",
+    "Dodge with O and a direction. A dodge at the last moment gives energy.",
+    "Block only covers the front. Walk around the opponent and hit from the side or back.",
+    "Protection stops powers. Duck under thrown weapons, jump over ground powers.",
+    "In a team fight, Tab changes the opponent you aim at.",
+];
+const RESULT_DEAF_SECONDS: f32 = 0.9;
 const NAME_LENGTH_MAXIMUM: usize = 14;
 const ADDRESS_LENGTH_MAXIMUM: usize = 21;
 
@@ -34,10 +44,9 @@ pub enum Purpose {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
-    MyFighter,
-    MyWeapon,
-    TheirFighter,
-    TheirWeapon,
+    Mode,
+    Fighter(usize),
+    Weapon(usize),
     Arena,
     Level,
 }
@@ -71,8 +80,11 @@ pub struct Menu {
     pub screen: Screen,
     row: usize,
     is_open_in_fight: bool,
+    /// Fight keys are still being hit when a fight ends, so the result waits a moment before it listens.
+    deaf_seconds: f32,
     is_changed: bool,
-    choices: [FighterChoice; 2],
+    choices: [FighterChoice; PLAYERS_MAXIMUM],
+    mode: BattleMode,
     level: BotLevel,
     arena: usize,
     typed_address: String,
@@ -94,14 +106,15 @@ enum Press {
 }
 
 pub fn plugin(app: &mut App) {
-    let own_choice = |fighter: FighterName| FighterChoice::new(fighter, describe_fighter(fighter).own_weapon);
     app.insert_resource(Progress::load())
         .insert_resource(Menu {
             screen: Screen::Title,
             row: 0,
             is_open_in_fight: false,
+            deaf_seconds: 0.0,
             is_changed: true,
-            choices: [own_choice(FighterName::Leo), own_choice(FighterName::Kai)],
+            choices: [FighterName::Leo, FighterName::Kai, FighterName::Mira, FighterName::Jonah].map(with_own_weapon),
+            mode: BattleMode::Duel,
             level: BotLevel::Normal,
             arena: 0,
             typed_address: String::new(),
@@ -117,6 +130,17 @@ pub fn plugin(app: &mut App) {
         );
 }
 
+fn with_own_weapon(fighter: FighterName) -> FighterChoice {
+    FighterChoice::new(fighter, describe_fighter(fighter).own_weapon)
+}
+
+fn mode_label(mode: BattleMode) -> &'static str {
+    match mode {
+        BattleMode::Duel => "1 against 1",
+        BattleMode::Teams => "2 against 2",
+    }
+}
+
 fn level_label(level: BotLevel) -> &'static str {
     match level {
         BotLevel::Beginner => "Beginner",
@@ -127,12 +151,21 @@ fn level_label(level: BotLevel) -> &'static str {
     }
 }
 
-fn steps_of(purpose: Purpose, is_host: bool) -> &'static [Step] {
-    match purpose {
-        Purpose::Computer => &[Step::MyFighter, Step::MyWeapon, Step::TheirFighter, Step::TheirWeapon, Step::Arena, Step::Level],
-        Purpose::CreateWifiGame => &[Step::MyFighter, Step::MyWeapon, Step::Arena],
-        Purpose::Lobby if is_host => &[Step::MyFighter, Step::MyWeapon, Step::Arena],
-        Purpose::Story(_) | Purpose::JoinWifiGame(_) | Purpose::Lobby => &[Step::MyFighter, Step::MyWeapon],
+const MODES: [BattleMode; 2] = [BattleMode::Duel, BattleMode::Teams];
+const OWN_CHOICE: [Step; 2] = [Step::Fighter(0), Step::Weapon(0)];
+const FRIEND: usize = 2;
+
+fn steps_of(purpose: Purpose, mode: BattleMode, is_host: bool) -> Vec<Step> {
+    let own = OWN_CHOICE.to_vec();
+    match (purpose, mode) {
+        (Purpose::Computer, BattleMode::Duel) => [&[Step::Mode], &own[..], &[Step::Fighter(1), Step::Weapon(1), Step::Arena, Step::Level]].concat(),
+        (Purpose::Computer, BattleMode::Teams) => {
+            let others = [Step::Fighter(FRIEND), Step::Fighter(1), Step::Fighter(3), Step::Arena, Step::Level];
+            [&[Step::Mode], &own[..], &others].concat()
+        }
+        (Purpose::CreateWifiGame, _) => [&[Step::Mode], &own[..], &[Step::Arena]].concat(),
+        (Purpose::Lobby, _) if is_host => [&own[..], &[Step::Arena]].concat(),
+        (Purpose::Story(_) | Purpose::JoinWifiGame(_) | Purpose::Lobby, _) => own,
     }
 }
 
@@ -150,7 +183,7 @@ impl Menu {
 
     fn step(&self, is_host: bool) -> Option<Step> {
         match self.screen {
-            Screen::Choosing { purpose, step } => steps_of(purpose, is_host).get(step).copied(),
+            Screen::Choosing { purpose, step } => steps_of(purpose, self.mode, is_host).get(step).copied(),
             _ => None,
         }
     }
@@ -163,10 +196,9 @@ impl Menu {
 
     fn chosen_row(&self, is_host: bool) -> usize {
         match self.step(is_host) {
-            Some(Step::MyFighter) => position(&FighterName::ALL, &self.choices[0].fighter),
-            Some(Step::TheirFighter) => position(&FighterName::ALL, &self.choices[1].fighter),
-            Some(Step::MyWeapon) => position(&Weapon::ALL, &self.choices[0].weapon),
-            Some(Step::TheirWeapon) => position(&Weapon::ALL, &self.choices[1].weapon),
+            Some(Step::Mode) => position(&MODES, &self.mode),
+            Some(Step::Fighter(slot)) => position(&FighterName::ALL, &self.choices[slot].fighter),
+            Some(Step::Weapon(slot)) => position(&Weapon::ALL, &self.choices[slot].weapon),
             Some(Step::Arena) => self.arena,
             Some(Step::Level) => position(&BotLevel::ALL, &self.level),
             None => 0,
@@ -176,10 +208,10 @@ impl Menu {
     fn try_on(&mut self, is_host: bool) {
         let row = self.row;
         match self.step(is_host) {
-            Some(Step::MyFighter) => self.choices[0].fighter = FighterName::ALL[row],
-            Some(Step::TheirFighter) => self.choices[1].fighter = FighterName::ALL[row],
-            Some(Step::MyWeapon) => self.choices[0].weapon = Weapon::ALL[row],
-            Some(Step::TheirWeapon) => self.choices[1].weapon = Weapon::ALL[row],
+            Some(Step::Mode) => self.mode = MODES[row],
+            Some(Step::Fighter(slot)) if slot > 0 && self.mode == BattleMode::Teams => self.choices[slot] = with_own_weapon(FighterName::ALL[row]),
+            Some(Step::Fighter(slot)) => self.choices[slot].fighter = FighterName::ALL[row],
+            Some(Step::Weapon(slot)) => self.choices[slot].weapon = Weapon::ALL[row],
             Some(Step::Arena) => self.arena = row,
             Some(Step::Level) => self.level = BotLevel::ALL[row],
             None => {}
@@ -200,21 +232,95 @@ impl Menu {
         let Screen::Choosing { purpose, .. } = self.screen else { return false };
         Self::is_playing_alone(purpose)
             && match self.step(is_host) {
-                Some(Step::MyFighter | Step::TheirFighter) => !progress.has_fighter(FighterName::ALL[row]),
-                Some(Step::MyWeapon | Step::TheirWeapon) => !progress.has_weapon(Weapon::ALL[row]),
+                Some(Step::Fighter(_)) => !progress.has_fighter(FighterName::ALL[row]),
+                Some(Step::Weapon(_)) => !progress.has_weapon(Weapon::ALL[row]),
                 _ => false,
             }
     }
 }
 
 fn is_hosting(wifi: &Wifi) -> bool {
-    wifi.game.as_ref().is_some_and(|game| game.local_player() == 0)
+    wifi.game.as_ref().is_some_and(|game| game.is_host())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LobbyAction {
+    Ready,
+    ChangeChoices,
+    ChangeSides,
+    ChangeMode,
+    ChangeComputerLevel,
+    Leave,
+}
+
+fn lobby_actions(wifi: &Wifi) -> Vec<LobbyAction> {
+    let Some(game) = wifi.game.as_ref().filter(|game| game.stage() != NetStage::Joining) else {
+        return vec![LobbyAction::Leave];
+    };
+    let mut actions = vec![LobbyAction::Ready, LobbyAction::ChangeChoices];
+    if seat_on_other_team(game).is_some() {
+        actions.push(LobbyAction::ChangeSides);
+    }
+    if game.is_host() {
+        actions.push(LobbyAction::ChangeMode);
+        if computer_level(game).is_some() {
+            actions.push(LobbyAction::ChangeComputerLevel);
+        }
+    }
+    actions.push(LobbyAction::Leave);
+    actions
+}
+
+fn is_ready(game: &WifiGame) -> bool {
+    matches!(game.seats().get(game.local_player()), Some(Occupant::Person { is_ready: true, .. }))
+}
+
+fn seat_on_other_team(game: &WifiGame) -> Option<usize> {
+    let own_team = team_of(game.local_player());
+    let seats = game.seats();
+    (0..seats.len()).find(|seat| team_of(*seat) != own_team && matches!(seats[*seat], Occupant::Computer { .. })).or_else(|| (game.mode() == BattleMode::Teams).then_some(game.local_player() ^ 1))
+}
+
+fn computer_level(game: &WifiGame) -> Option<BotLevel> {
+    game.seats().iter().find_map(|seat| match seat {
+        Occupant::Computer { level, .. } => Some(*level),
+        _ => None,
+    })
+}
+
+fn set_next_computer_level(game: &mut WifiGame) {
+    let Some(level) = computer_level(game) else { return };
+    let next = BotLevel::ALL[(position(&BotLevel::ALL, &level) + 1) % BotLevel::ALL.len()];
+    for (seat, occupant) in game.seats().into_iter().enumerate() {
+        if let Occupant::Computer { choice, .. } = occupant {
+            game.set_computer(seat, next, choice);
+        }
+    }
+}
+
+fn seat_choice(occupant: &Occupant) -> Option<FighterChoice> {
+    match occupant {
+        Occupant::Empty => None,
+        Occupant::Person { choice, .. } | Occupant::Computer { choice, .. } => Some(*choice),
+    }
+}
+
+fn describe_seat(occupant: &Occupant, is_mine: bool) -> String {
+    let fighter = |choice: &FighterChoice| describe_fighter(choice.fighter).name;
+    match occupant {
+        Occupant::Empty => "free place".into(),
+        Occupant::Computer { choice, .. } => format!("computer ({})", fighter(choice)),
+        Occupant::Person { name, choice, is_ready, .. } => {
+            let name = if is_mine { "You" } else { name };
+            format!("{name} ({}), {}", fighter(choice), if *is_ready { "ready" } else { "choosing" })
+        }
+    }
 }
 
 fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> Vec<String> {
     let is_host = is_hosting(wifi);
     match &menu.screen {
-        Screen::Title => ["Story", "Fight the computer", "Play with a friend on Wi-Fi", "Quit"].map(String::from).to_vec(),
+        Screen::Title => ["Story", "Fight the computer", "Play with friends on Wi-Fi", "Quit"].map(String::from).to_vec(),
         Screen::StoryMap => STORY_FIGHTS
             .iter()
             .enumerate()
@@ -234,8 +340,9 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
             })
             .collect(),
         Screen::Choosing { .. } => match menu.step(is_host) {
-            Some(Step::MyFighter | Step::TheirFighter) => FighterName::ALL.map(|fighter| describe_fighter(fighter).name.to_string()).to_vec(),
-            Some(Step::MyWeapon | Step::TheirWeapon) => Weapon::ALL.map(|weapon| weapon_label(weapon).to_string()).to_vec(),
+            Some(Step::Mode) => MODES.map(|mode| mode_label(mode).to_string()).to_vec(),
+            Some(Step::Fighter(_)) => FighterName::ALL.map(|fighter| describe_fighter(fighter).name.to_string()).to_vec(),
+            Some(Step::Weapon(_)) => Weapon::ALL.map(|weapon| weapon_label(weapon).to_string()).to_vec(),
             Some(Step::Arena) => ARENAS.iter().map(|arena| arena.name.to_string()).collect(),
             Some(Step::Level) => BotLevel::ALL.map(|level| level_label(level).to_string()).to_vec(),
             None => Vec::new(),
@@ -253,7 +360,7 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
                     } else {
                         ""
                     };
-                    format!("{}  ({}){state}", host.name, host.address.ip())
+                    format!("{}, {} of {} people  ({}){state}", host.name, host.people, host.seats, host.address.ip())
                 })
                 .collect();
             rows.push("Type the address myself".into());
@@ -261,16 +368,23 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
         }
         Screen::WifiAddress => vec![format!("{}_", menu.typed_address)],
         Screen::Lobby => {
-            let is_ready = wifi.game.as_ref().is_some_and(|game| game.me().is_ready);
-            vec![
-                if is_ready { "Ready! Waiting for your friend" } else { "I am ready" }.into(),
-                "Change my choices".into(),
-                "Leave".into(),
-            ]
+            let Some(game) = &wifi.game else { return Vec::new() };
+            lobby_actions(wifi)
+                .into_iter()
+                .map(|action| match action {
+                    LobbyAction::Ready if is_ready(game) => "Ready! Waiting for the others".into(),
+                    LobbyAction::Ready => "I am ready".into(),
+                    LobbyAction::ChangeChoices => "Change my choices".into(),
+                    LobbyAction::ChangeSides => "Go to the other team".into(),
+                    LobbyAction::ChangeMode => format!("Fight: {}", mode_label(game.mode())),
+                    LobbyAction::ChangeComputerLevel => format!("Computer fighters: {}", computer_level(game).map_or("none", level_label)),
+                    LobbyAction::Leave => "Leave".into(),
+                })
+                .collect()
         }
         Screen::Notice(_) => vec!["Back".into()],
         Screen::Result => match menu.purpose {
-            Purpose::Story(_) if room.session.as_ref().is_some_and(|session| session.winner == Some(0)) => vec!["Continue the story".into()],
+            Purpose::Story(_) if room.session.as_ref().is_some_and(|session| session.is_won()) => vec!["Continue the story".into()],
             Purpose::Story(_) | Purpose::Computer => vec!["Fight again".into(), "Change fighters".into(), "Main menu".into()],
             _ => vec!["Back to the lobby".into(), "Leave".into()],
         },
@@ -303,14 +417,14 @@ impl Surroundings<'_> {
         let fight = &STORY_FIGHTS[story_fight];
         self.end_fight();
         self.arena.chosen = fight.arena;
-        self.room.start_against_bot(menu.choices[0], story_opponent(fight), fight.level);
+        self.room.start_against_computers(vec![menu.choices[0], story_opponent(fight)], fight.level);
         menu.go(Screen::Fight);
     }
 
     fn start_computer_fight(&mut self, menu: &mut Menu) {
         self.end_fight();
         self.arena.chosen = menu.arena;
-        self.room.start_against_bot(menu.choices[0], menu.choices[1], menu.level);
+        self.room.start_against_computers(menu.choices[..menu.mode.seat_count()].to_vec(), menu.level);
         menu.go(Screen::Fight);
     }
 
@@ -326,8 +440,7 @@ impl Surroundings<'_> {
 fn follow_news(mut menu: ResMut<Menu>, mut around: Surroundings) {
     match std::mem::take(&mut around.wifi.news) {
         WifiNews::Nothing => {}
-        WifiNews::MatchStarted { choices, arena } => {
-            menu.choices[0] = choices[around.wifi.game.as_ref().map_or(0, |game| game.local_player())];
+        WifiNews::MatchStarted { arena } => {
             around.arena.chosen = arena.min(ARENAS.len() - 1);
             around.effects.clear();
             around.particles.clear();
@@ -340,15 +453,16 @@ fn follow_news(mut menu: ResMut<Menu>, mut around: Surroundings) {
         }
     }
     if menu.screen == Screen::Fight
-        && let Some(winner) = around.room.session.as_ref().and_then(|session| session.winner)
+        && let Some(is_won) = around.room.session.as_ref().filter(|session| session.winning_team.is_some()).map(|session| session.is_won())
     {
-        if let (Purpose::Story(fight), 0) = (menu.purpose, winner)
+        if let (Purpose::Story(fight), true) = (menu.purpose, is_won)
             && fight == around.progress.fights_won
         {
             around.progress.fights_won += 1;
             around.progress.save();
         }
         menu.go(Screen::Result);
+        menu.deaf_seconds = RESULT_DEAF_SECONDS;
     }
 }
 
@@ -359,6 +473,10 @@ fn read_keys(
     mut typed: MessageReader<KeyboardInput>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    if menu.deaf_seconds > 0.0 {
+        menu.deaf_seconds -= around.time.delta_secs();
+        return;
+    }
     let is_naming = menu.screen == Screen::WifiMenu && menu.row == 2;
     let is_typing = is_naming || menu.screen == Screen::WifiAddress;
     for key in typed.read().filter(|key| key.state.is_pressed()) {
@@ -443,12 +561,12 @@ fn read_keys(
 /// Fighting a friend cannot be paused, so there the menu opens over the running fight.
 fn press_in_fight(menu: &mut Menu, around: &mut Surroundings, press: Press) {
     let is_open = menu.is_open_in_fight;
-    let is_against_bot = around.room.session.as_ref().is_some_and(|session| session.is_against_bot());
+    let can_pause = around.room.session.as_ref().is_some_and(|session| !session.is_on_wifi);
     let mut set_open = |menu: &mut Menu, is_open: bool| {
         menu.row = 0;
         menu.is_open_in_fight = is_open;
         menu.is_changed = true;
-        if let Some(session) = around.room.session.as_mut().filter(|_| is_against_bot) {
+        if let Some(session) = around.room.session.as_mut().filter(|_| can_pause) {
             session.is_paused = is_open;
         }
     };
@@ -500,7 +618,7 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
                 return;
             }
             menu.try_on(is_host);
-            if step + 1 < steps_of(purpose, is_host).len() {
+            if step + 1 < steps_of(purpose, menu.mode, is_host).len() {
                 menu.go(Screen::Choosing { purpose, step: step + 1 });
                 menu.row = menu.chosen_row(is_host);
                 return;
@@ -536,17 +654,28 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
                 menu.is_changed = true;
             }
         }
-        Screen::Lobby => match menu.row {
-            0 => {
-                if let Some(game) = &mut around.wifi.game {
-                    let is_ready = game.me().is_ready;
-                    game.set_ready(!is_ready);
+        Screen::Lobby => {
+            let Some(action) = lobby_actions(&around.wifi).get(menu.row).copied() else { return };
+            menu.is_changed = true;
+            match (action, &mut around.wifi.game) {
+                (LobbyAction::ChangeChoices, _) => menu.start_choosing(Purpose::Lobby, is_host),
+                (LobbyAction::Leave, _) | (_, None) => step_back(menu, around),
+                (LobbyAction::Ready, Some(game)) => {
+                    let wanted = !is_ready(game);
+                    game.set_ready(wanted);
                 }
-                menu.is_changed = true;
+                (LobbyAction::ChangeSides, Some(game)) => {
+                    if let Some(seat) = seat_on_other_team(game) {
+                        game.move_to_seat(seat);
+                    }
+                }
+                (LobbyAction::ChangeMode, Some(game)) => {
+                    let wanted = if game.mode() == BattleMode::Duel { BattleMode::Teams } else { BattleMode::Duel };
+                    game.set_mode(wanted);
+                }
+                (LobbyAction::ChangeComputerLevel, Some(game)) => set_next_computer_level(game),
             }
-            1 => menu.start_choosing(Purpose::Lobby, is_host),
-            _ => step_back(menu, around),
-        },
+        }
         Screen::Notice(_) => step_back(menu, around),
         Screen::Result => pick_after_fight(menu, around),
         Screen::Fight => {}
@@ -568,12 +697,14 @@ fn finish_choosing(menu: &mut Menu, around: &mut Surroundings, purpose: Purpose)
             return;
         }
         Purpose::Computer => return around.start_computer_fight(menu),
-        Purpose::CreateWifiGame => around.wifi.host(my_profile, menu.arena),
+        Purpose::CreateWifiGame => around.wifi.host(my_profile, menu.arena, menu.mode),
         Purpose::JoinWifiGame(address) => around.wifi.join(address, my_profile),
         Purpose::Lobby => {
             if let Some(game) = &mut around.wifi.game {
                 game.set_choice(menu.choices[0]);
-                game.set_arena(menu.arena as u8);
+                if game.is_host() {
+                    game.set_arena(menu.arena as u8);
+                }
             }
             Ok(())
         }
@@ -585,7 +716,7 @@ fn finish_choosing(menu: &mut Menu, around: &mut Surroundings, purpose: Purpose)
 }
 
 fn pick_after_fight(menu: &mut Menu, around: &mut Surroundings) {
-    let has_won = around.room.session.as_ref().is_some_and(|session| session.winner == Some(0));
+    let has_won = around.room.session.as_ref().is_some_and(|session| session.is_won());
     match (menu.purpose, menu.row) {
         (Purpose::Story(story_fight), _) if has_won => {
             let lines = STORY_FIGHTS[story_fight].after.to_vec();
@@ -650,21 +781,36 @@ fn step_back(menu: &mut Menu, around: &mut Surroundings) {
     menu.is_changed = true;
 }
 
-fn standing(choice: FighterChoice, x: f32, heading: f32) -> Option<WarriorOrder> {
+type Lineup = [Option<WarriorOrder>; PLAYERS_MAXIMUM];
+
+fn standing(choice: FighterChoice, place: Vec3, heading: f32) -> Option<WarriorOrder> {
     Some(WarriorOrder {
         fighter: choice.fighter,
         weapon: choice.weapon,
-        presence: Presence::Standing { place: Vec3::X * x, heading },
+        presence: Presence::Standing { place, heading },
+    })
+}
+
+fn alone(choice: FighterChoice, heading: f32) -> Lineup {
+    [standing(choice, Vec3::ZERO, heading), None, None, None]
+}
+
+/// The two teams look at each other; the second fighter of a team stands a step behind.
+fn face_to_face(choices: &[Option<FighterChoice>], middle: f32) -> Lineup {
+    std::array::from_fn(|slot| {
+        let choice = choices.get(slot).copied().flatten()?;
+        let side = if team_of(slot) == 0 { -1.0 } else { 1.0 };
+        let place = if slot < TEAM_COUNT { Vec3::X * 0.75 } else { Vec3::new(1.5, 0.0, -1.1) };
+        standing(choice, Vec3::new(middle + place.x * side, 0.0, place.z), -FRAC_PI_2 * side)
     })
 }
 
 fn arrange_stage(menu: Res<Menu>, room: Res<FightRoom>, wifi: Res<Wifi>, mut stage: ResMut<WarriorStage>, mut view: ResMut<View>, mut arena: ResMut<ArenaStage>) {
     let is_host = is_hosting(&wifi);
-    let face_to_face = |[left, right]: [FighterChoice; 2]| [standing(left, -0.75, FRAC_PI_2), standing(right, 0.75, -FRAC_PI_2)];
     let (orders, framing) = match (&menu.screen, &room.session) {
         (Screen::Fight | Screen::Result, Some(session)) => {
-            let orders = [0, 1].map(|slot: usize| {
-                let fighter = &session.after.fighters()[slot];
+            let orders = std::array::from_fn(|slot| {
+                let fighter = session.after.fighters().get(slot)?;
                 Some(WarriorOrder {
                     fighter: fighter.name,
                     weapon: fighter.weapon,
@@ -674,18 +820,10 @@ fn arrange_stage(menu: Res<Menu>, room: Res<FightRoom>, wifi: Res<Wifi>, mut sta
             (orders, Framing::Fight)
         }
         (Screen::Choosing { .. }, _) => match menu.step(is_host) {
-            Some(Step::MyFighter) => ([standing(menu.choices[0], 0.0, 0.75), None], Framing::OneWarrior),
-            Some(Step::MyWeapon) => ([standing(menu.choices[0], 0.0, 0.95), None], Framing::Weapon),
-            Some(Step::TheirFighter) => ([standing(menu.choices[1], 0.0, 0.75), None], Framing::OneWarrior),
-            Some(Step::TheirWeapon) => ([standing(menu.choices[1], 0.0, 0.95), None], Framing::Weapon),
-            _ => (
-                if Menu::is_playing_alone(menu.purpose) {
-                    face_to_face(menu.choices)
-                } else {
-                    [standing(menu.choices[0], -0.4, 1.1), None]
-                },
-                Framing::Wide,
-            ),
+            Some(Step::Fighter(slot)) => (alone(menu.choices[slot], 0.75), Framing::OneWarrior),
+            Some(Step::Weapon(slot)) => (alone(menu.choices[slot], 0.95), Framing::Weapon),
+            _ if Menu::is_playing_alone(menu.purpose) => (face_to_face(&menu.choices.map(Some)[..menu.mode.seat_count()], -0.3), Framing::Wide),
+            _ => ([standing(menu.choices[0], Vec3::X * -0.4, 1.1), None, None, None], Framing::Wide),
         },
         (
             Screen::Scene {
@@ -693,25 +831,24 @@ fn arrange_stage(menu: Res<Menu>, room: Res<FightRoom>, wifi: Res<Wifi>, mut sta
                 ..
             },
             _,
-        ) => (face_to_face([menu.choices[0], story_opponent(&STORY_FIGHTS[*story_fight])]), Framing::Fight),
+        ) => (
+            face_to_face(&[Some(menu.choices[0]), Some(story_opponent(&STORY_FIGHTS[*story_fight]))], 0.0),
+            Framing::Fight,
+        ),
         (Screen::StoryMap, _) => {
             let fight = &STORY_FIGHTS[menu.row.min(STORY_FIGHTS.len() - 1)];
-            ([standing(story_opponent(fight), 0.0, 0.75), None], Framing::OneWarrior)
+            (alone(story_opponent(fight), 0.75), Framing::OneWarrior)
         }
         (Screen::Lobby, _) => {
-            let friend = wifi.game.as_ref().and_then(|game| game.peer()).and_then(|peer| peer.choice);
-            (
-                [
-                    standing(menu.choices[0], -0.75, FRAC_PI_2),
-                    friend.and_then(|choice| standing(choice, 0.75, -FRAC_PI_2)),
-                ],
-                Framing::Wide,
-            )
+            let seats: Vec<Option<FighterChoice>> = wifi.game.as_ref().map_or_else(Vec::new, |game| game.seats().iter().map(seat_choice).collect());
+            (face_to_face(&seats, -0.6), Framing::Wide)
         }
         _ => (
             [
-                standing(menu.choices[0], 0.15, 1.05),
-                standing(FighterChoice::new(FighterName::Brutus, Weapon::Hammer), 1.4, 0.8),
+                standing(menu.choices[0], Vec3::X * 0.15, 1.05),
+                standing(with_own_weapon(FighterName::Brutus), Vec3::X * 1.4, 0.8),
+                None,
+                None,
             ],
             Framing::Title,
         ),
@@ -751,22 +888,26 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
             )
         }
         Screen::Choosing { .. } => {
-            let whose = if matches!(menu.step(is_host), Some(Step::TheirFighter | Step::TheirWeapon)) {
-                "opponent's"
-            } else {
-                "your"
+            let whose = |slot: usize| match (slot, menu.mode) {
+                (0, _) => "your",
+                (FRIEND, _) => "your friend's",
+                (1, BattleMode::Duel) => "the opponent's",
+                (1, BattleMode::Teams) => "opponent 1's",
+                _ => "opponent 2's",
             };
             let heading = match menu.step(is_host) {
-                Some(Step::MyFighter | Step::TheirFighter) => format!("Choose {whose} fighter"),
-                Some(Step::MyWeapon | Step::TheirWeapon) => format!("Choose {whose} weapon"),
+                Some(Step::Mode) => "How do you want to fight?".into(),
+                Some(Step::Fighter(slot)) => format!("Choose {} fighter", whose(slot)),
+                Some(Step::Weapon(slot)) => format!("Choose {} weapon", whose(slot)),
                 Some(Step::Arena) => "Choose the arena".into(),
                 _ => "Choose the level".into(),
             };
             let mut details = Vec::new();
-            if let Some(Step::MyFighter | Step::TheirFighter) = menu.step(is_host) {
+            if let Some(Step::Fighter(_)) = menu.step(is_host) {
                 let fighter = FighterName::ALL[menu.row];
-                details.push(format!("Ability: {}", power_label(fighter.power())));
-                details.push(format!("Super: {}", power_label(fighter.super_power())));
+                details.push(format!("Power: {}.  Super: {}", power_label(fighter.power()), power_label(fighter.super_power())));
+                details.push(format!("Throws: {}", tool_label(fighter.tool()).to_lowercase()));
+                details.push(format!("Protection: {}, {}", protection_label(fighter.protection()), protection_words(fighter.protection())));
             }
             if menu.is_locked(menu.row, is_host, progress) {
                 details.push("Locked. Beat this guardian in the story to open it.".into());
@@ -776,7 +917,7 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
         Screen::WifiMenu => (
             "Play on Wi-Fi".into(),
             vec![
-                "Both computers must be on the same Wi-Fi.".into(),
+                "Up to four friends, every computer on the same Wi-Fi.".into(),
                 "If Windows asks, allow the game on private networks.".into(),
             ],
             "Arrow keys to choose, Enter to pick, Esc to go back",
@@ -797,23 +938,28 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
         ),
         Screen::WifiAddress => (
             "Type the address".into(),
-            vec!["Your friend sees it in their lobby, for example 192.168.1.20".into()],
+            vec!["The friend who opened the game sees it in the lobby, for example 192.168.1.20".into()],
             "Enter to join, Esc to go back",
         ),
         Screen::Lobby => {
             let mut details = Vec::new();
             if let Some(game) = &wifi.game {
-                match (game.stage(), game.peer()) {
-                    (NetStage::Joining, _) => details.push("Joining…".into()),
-                    (_, Some(peer)) => {
-                        let choice = peer
-                            .choice
-                            .map(|choice| format!(": {} with {}", describe_fighter(choice.fighter).name, weapon_label(choice.weapon).to_lowercase()))
-                            .unwrap_or_default();
-                        details.push(format!("{}{choice}{}", peer.name, if peer.is_ready { ", ready" } else { ", choosing" }));
+                if game.stage() == NetStage::Joining {
+                    details.push("Joining…".into());
+                } else {
+                    let seats = game.seats();
+                    for team in 0..TEAM_COUNT {
+                        let members: Vec<String> = seats
+                            .iter()
+                            .enumerate()
+                            .filter(|(seat, _)| team_of(*seat) == team)
+                            .map(|(seat, occupant)| describe_seat(occupant, seat == game.local_player()))
+                            .collect();
+                        details.push(format!("Team {}: {}", team + 1, members.join("  and  ")));
                     }
-                    _ => {
-                        details.push("Waiting for your friend. They pick Join a game.".into());
+                    let people = seats.iter().filter(|seat| matches!(seat, Occupant::Person { .. })).count();
+                    if game.is_host() && people < seats.len() {
+                        details.push("Your friends pick Join a game.".into());
                         let addresses: Vec<String> = local_addresses()
                             .iter()
                             .map(|address| match game.announced_port() {
@@ -831,11 +977,26 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
         Screen::Notice(reason) => ("Notice".into(), vec![reason.clone()], "J or Enter to go back"),
         Screen::Result => {
             let Some(session) = &room.session else { return Default::default() };
-            let fighters = session.after.fighters();
-            let winner = session.winner.unwrap_or(0);
-            let names = [0, 1].map(|slot: usize| describe_fighter(fighters[slot].name).name);
-            let mut details = vec![format!("{} {} : {} {}", names[0], fighters[0].wins, fighters[1].wins, names[1])];
-            if let (Purpose::Story(story_fight), 0) = (menu.purpose, winner)
+            let is_won = session.is_won();
+            let own_team = team_of(session.local_player);
+            let team_names = |team: usize| {
+                let names: Vec<&str> = session
+                    .after
+                    .fighters()
+                    .iter()
+                    .filter(|fighter| team_of(fighter.player) == team)
+                    .map(|fighter| describe_fighter(fighter.name).name)
+                    .collect();
+                names.join(" and ")
+            };
+            let mut details = vec![format!(
+                "{} {} : {} {}",
+                team_names(own_team),
+                session.after.wins(own_team),
+                session.after.wins(1 - own_team),
+                team_names(1 - own_team)
+            )];
+            if let (Purpose::Story(story_fight), true) = (menu.purpose, is_won)
                 && STORY_FIGHTS[story_fight].is_guardian
             {
                 let opened = STORY_FIGHTS[story_fight].opponent;
@@ -846,15 +1007,21 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                 ));
             }
             (
-                if winner == session.local_player { "You win" } else { "You lose" }.into(),
+                match (is_won, session.after.is_team_fight()) {
+                    (true, false) => "You win",
+                    (false, false) => "You lose",
+                    (true, true) => "Your team wins",
+                    (false, true) => "Your team loses",
+                }
+                .into(),
                 details,
                 "W S to choose, J to pick",
             )
         }
-        Screen::Fight if room.is_paused() => ("Paused".into(), Vec::new(), "W S to choose, J to pick, Esc to continue"),
+        Screen::Fight if room.is_paused() => ("Paused".into(), FIGHTING_TIPS.map(String::from).to_vec(), "W S to choose, J to pick, Esc to continue"),
         Screen::Fight => (
             "The fight goes on".into(),
-            vec!["A fight against a friend cannot be paused.".into()],
+            vec!["A fight against friends cannot be paused.".into()],
             "Up and Down to choose, Enter to pick, Esc to continue",
         ),
         Screen::Scene { .. } => (String::new(), Vec::new(), "J to go on"),

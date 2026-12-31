@@ -1,4 +1,4 @@
-use crate::arena::ArenaPictures;
+use crate::arena::ArenaStage;
 use crate::bundled_assets::bundled_path;
 use crate::warriors::WarriorLibrary;
 use bevy::prelude::*;
@@ -95,13 +95,12 @@ fn lift_cover(
     time: Res<Time<Real>>,
     mut settled: Local<(f32, u32)>,
     assets: Res<AssetServer>,
-    pictures: Res<ArenaPictures>,
+    arena: Res<ArenaStage>,
     library: Res<WarriorLibrary>,
     mut is_loaded: ResMut<IsLoaded>,
     cover: Query<Entity, With<LoadingCover>>,
 ) {
-    let is_waiting =
-        pictures.0.iter().any(|picture| !assets.is_loaded_with_dependencies(picture)) || library.models.values().any(|model| !assets.is_loaded_with_dependencies(model));
+    let is_waiting = !arena.is_ready() || library.models.values().any(|model| !assets.is_loaded_with_dependencies(model));
     if is_loaded.0 || is_waiting {
         return;
     }
