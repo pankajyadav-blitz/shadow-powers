@@ -60,7 +60,7 @@ Everything else is inside the one file. The game needs a graphics card or built-
 1. Both computers join the same Wi-Fi and use the same version of the game.
 2. One player chooses Play with a friend on Wi-Fi, then Create a game.
 3. The other player chooses Join a game and picks it from the list. If the list stays empty, choose Type the address myself and enter the address shown in the lobby.
-4. If Windows asks about the network, allow the game on private networks.
+4. If Windows asks about the network, allow the game. If your friend still cannot join, open PowerShell as administrator and run `New-NetFirewallRule -DisplayName "Shadow Powers" -Direction Inbound -Protocol UDP -LocalPort 27800,27801 -RemoteAddress LocalSubnet -Action Allow -Profile Any`.
 
 Office and guest Wi-Fi often stops computers from seeing each other. In that case use a phone hotspot.
 

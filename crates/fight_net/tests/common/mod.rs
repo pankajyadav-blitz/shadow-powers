@@ -134,7 +134,7 @@ impl PacketSocket for SimulatedSocket {
 }
 
 pub fn address(host: u8) -> SocketAddr {
-    SocketAddr::from(([192, 168, 1, host], 47_800))
+    SocketAddr::from(([192, 168, 1, host], 27_800))
 }
 
 pub fn random_profile(name: &str, random: &mut SeededRandom) -> PlayerProfile {

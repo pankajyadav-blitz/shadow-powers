@@ -4,8 +4,9 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-pub const GAME_PORT: u16 = 47_800;
-pub const DISCOVERY_PORT: u16 = 47_801;
+// WSL keeps 44620-48715 for itself on Windows, and systems hand out ports above 32768 by themselves.
+pub const GAME_PORT: u16 = 27_800;
+pub const DISCOVERY_PORT: u16 = 27_801;
 
 const ANNOUNCE_INTERVAL: Duration = Duration::from_millis(500);
 const HOST_FORGOTTEN_AFTER: Duration = Duration::from_millis(2500);
@@ -130,6 +131,10 @@ impl HostAnnouncer {
         })
     }
 
+    pub fn game_port(&self) -> u16 {
+        self.game_port
+    }
+
     pub fn announce(&mut self, now: Duration, is_open: bool) {
         if self.last_announced.is_some_and(|(at, was_open)| {
             was_open == is_open && now.saturating_sub(at) < ANNOUNCE_INTERVAL
@@ -154,7 +159,7 @@ impl HostAnnouncer {
 
 pub fn local_addresses() -> Vec<Ipv4Addr> {
     let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
-    interfaces
+    let mut addresses: Vec<Ipv4Addr> = interfaces
         .iter()
         .filter(|interface| !interface.is_loopback())
         .filter_map(|interface| {
@@ -164,7 +169,9 @@ pub fn local_addresses() -> Vec<Ipv4Addr> {
                 None
             }
         })
-        .collect()
+        .collect();
+    addresses.sort_by_key(|address| !matches!(address.octets(), [192, 168, ..]));
+    addresses
 }
 
 // Windows sends 255.255.255.255 out of one network card only, so every card's own broadcast address is used as well.

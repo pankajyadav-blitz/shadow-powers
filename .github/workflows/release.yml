@@ -5,6 +5,10 @@ on:
       tag:
         description: Release to add the game files to
         required: true
+      windows:
+        description: Also build the Windows file
+        type: boolean
+        default: false
 permissions:
   contents: write
 env:
@@ -12,11 +16,13 @@ env:
   GH_REPO: ${{ github.repository }}
 jobs:
   windows:
+    if: inputs.windows
     runs-on: windows-latest
     env:
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p shadow_powers
       - run: cp target/release/shadow_powers.exe ShadowPowers-windows.exe
       - run: gh release upload "${{ inputs.tag }}" ShadowPowers-windows.exe --clobber
@@ -24,6 +30,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libwayland-dev libxkbcommon-dev
       - run: cargo test --release -p fight_core -p fight_net -p shadow_powers
       - run: cargo build --release -p shadow_powers
@@ -33,6 +40,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: cargo build --release -p shadow_powers --target aarch64-apple-darwin
       - run: cargo build --release -p shadow_powers --target x86_64-apple-darwin

@@ -397,7 +397,7 @@ mod tests {
             Message::Announcement {
                 host_key: 5,
                 host_name: "Pankaj".into(),
-                game_port: 47800,
+                game_port: 27800,
                 is_open: true,
             },
             Message::Hello {

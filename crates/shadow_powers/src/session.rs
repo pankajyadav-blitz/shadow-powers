@@ -136,9 +136,9 @@ impl Wifi {
         Ok(())
     }
 
-    pub fn search(&mut self) -> Result<(), String> {
-        self.finder = Some(HostFinder::open().map_err(|error| format!("Could not search this Wi-Fi: {error}"))?);
-        Ok(())
+    pub fn search(&mut self) {
+        self.finder = None;
+        self.finder = HostFinder::open().inspect_err(|error| warn!("the Wi-Fi cannot be searched: {error}")).ok();
     }
 
     pub fn leave(&mut self, now: Duration) {

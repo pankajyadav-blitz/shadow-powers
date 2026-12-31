@@ -509,10 +509,10 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
         }
         Screen::WifiMenu => match menu.row {
             0 => menu.start_choosing(Purpose::CreateWifiGame, true),
-            1 => match around.wifi.search() {
-                Ok(()) => menu.go(Screen::WifiSearch),
-                Err(reason) => menu.go(Screen::Notice(reason)),
-            },
+            1 => {
+                around.wifi.search();
+                menu.go(Screen::WifiSearch);
+            }
             _ => around.progress.save(),
         },
         Screen::WifiSearch => {
@@ -784,7 +784,9 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
         Screen::WifiSearch => (
             "Join a game".into(),
             vec![
-                if wifi.hosts.is_empty() {
+                if wifi.finder.is_none() {
+                    "This computer cannot search the Wi-Fi. Type the address instead."
+                } else if wifi.hosts.is_empty() {
                     "Looking for games on this Wi-Fi…"
                 } else {
                     "Games found on this Wi-Fi:"
@@ -812,7 +814,13 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                     }
                     _ => {
                         details.push("Waiting for your friend. They pick Join a game.".into());
-                        let addresses: Vec<String> = local_addresses().iter().map(ToString::to_string).collect();
+                        let addresses: Vec<String> = local_addresses()
+                            .iter()
+                            .map(|address| match game.announced_port() {
+                                Some(port) if port != GAME_PORT => format!("{address}:{port}"),
+                                _ => address.to_string(),
+                            })
+                            .collect();
                         details.push(format!("Your address: {}", addresses.join("  or  ")));
                     }
                 }

@@ -249,6 +249,10 @@ impl<S: PacketSocket> NetGame<S> {
         }
     }
 
+    pub fn announced_port(&self) -> Option<u16> {
+        self.announcer.as_ref().map(|announcer| announcer.game_port())
+    }
+
     pub fn arena(&self) -> u8 {
         self.arena
     }
