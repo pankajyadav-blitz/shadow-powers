@@ -588,7 +588,8 @@ fn the_game_closes_for_everybody_without_the_host() {
                 party.lose_by_cable(0);
                 NetEvent::HostLost
             };
-            party.run_until(Duration::from_millis(3300), |party| {
+            let patience_ms = if is_in_match { 3000 } else { 10_000 };
+            party.run_until(Duration::from_millis(patience_ms + 300), |party| {
                 party.have_all_seen(|event| *event == expected)
             });
             let notice_time = party.network.now() - now;
@@ -596,7 +597,7 @@ fn the_game_closes_for_everybody_without_the_host() {
                 notice_time < Duration::from_millis(100),
                 is_leaving_politely
             );
-            assert!(is_leaving_politely || notice_time > Duration::from_millis(2900));
+            assert!(is_leaving_politely || notice_time > Duration::from_millis(patience_ms - 100));
             assert!(party.are_all_at(NetStage::Closed));
         }
     }
@@ -608,13 +609,29 @@ fn a_guest_lost_in_the_lobby_frees_its_seat() {
     party.gather();
     let freed_seat = party.lose_by_cable(1).net_game.local_player();
     let cut_at = party.network.now();
-    party.run_until(Duration::from_millis(3300), |party| {
+    party.run_until(Duration::from_millis(10_300), |party| {
         party.have_all_seen(is_player_left)
     });
-    assert!(party.network.now() - cut_at > Duration::from_millis(2900));
+    assert!(party.network.now() - cut_at > Duration::from_millis(9900));
     let newcomer = party.add_guest();
     party.gather();
     assert_eq!(party.machines[newcomer].net_game.local_player(), freed_seat);
+    party.start();
+    party.finish_match();
+}
+
+#[test]
+fn a_computer_that_stands_still_in_the_lobby_keeps_its_seat() {
+    let mut party = Party::new(QUIET_WIFI, BattleMode::Teams, 4, 8);
+    party.gather();
+    let slow_machine = party.machines.remove(2);
+    let seat = slow_machine.net_game.local_player();
+    party.run_for(Duration::from_secs(6));
+    party.machines.push(slow_machine);
+    party.run_for(Duration::from_secs(1));
+    assert!(!party.have_all_seen(is_player_left));
+    assert!(party.are_all_at(NetStage::Lobby));
+    assert_eq!(party.machines[3].net_game.local_player(), seat);
     party.start();
     party.finish_match();
 }

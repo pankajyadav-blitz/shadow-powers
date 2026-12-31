@@ -13,10 +13,11 @@ use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 use fight_core::fighter::FULL_ENERGY_MILLI;
 use fight_core::players::are_opponents;
 use fight_core::{Fighter, FighterName, FighterState, HitZone, Weapon};
-use fight_motion::{FighterView, MoveLibrary, Puppet, PuppetFrame, Skeleton, TRAIL_SECONDS};
+use fight_motion::{FighterView, MoveLibrary, Puppet, PuppetFrame, Skeleton, TRAIL_SECONDS, TrailSample};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+const TRAIL_STEPS: usize = 6;
 const BODY_GLOW_WIDTH: f32 = 0.028;
 const WEAPON_GLOW_WIDTH: f32 = 0.014;
 const EDGE_LIGHT_STRENGTH: f32 = 0.12;
@@ -424,6 +425,24 @@ fn color_warriors(
     }
 }
 
+/// A fast swing moves far between two frames, so the trail follows a curve through its samples.
+fn point_on_trail(samples: &[TrailSample], along: f32) -> (Vec3, Vec3, f32) {
+    let index = (along as usize).min(samples.len() - 2);
+    let share = along - index as f32;
+    let near = |offset: isize| &samples[index.saturating_add_signed(offset).min(samples.len() - 1)];
+    let (before, from, to, after) = (near(-1), near(0), near(1), near(2));
+    let curve = |before: Vec3, from: Vec3, to: Vec3, after: Vec3| {
+        let (leave, arrive) = ((to - before) / 2.0, (after - from) / 2.0);
+        let (square, cube) = (share * share, share * share * share);
+        from * (2.0 * cube - 3.0 * square + 1.0) + leave * (cube - 2.0 * square + share) + to * (3.0 * square - 2.0 * cube) + arrive * (cube - square)
+    };
+    (
+        curve(before.base, from.base, to.base, after.base),
+        curve(before.tip, from.tip, to.tip, after.tip),
+        from.age_seconds.lerp(to.age_seconds, share),
+    )
+}
+
 fn draw_cloth_and_trails(stage: Res<WarriorStage>, mut canvas: ResMut<Canvas>) {
     for (slot, frame) in stage.frames.iter().enumerate() {
         let Some(frame) = frame else { continue };
@@ -447,19 +466,13 @@ fn draw_cloth_and_trails(stage: Res<WarriorStage>, mut canvas: ResMut<Canvas>) {
         if let Some([from, to]) = frame.chain {
             canvas.ribbon(&[(from, 0.012, paint(LinearRgba::BLACK, 1.0)), (to, 0.012, paint(LinearRgba::BLACK, 1.0))]);
         }
-        let trail: Vec<_> = frame
-            .trail
-            .iter()
-            .map(|sample| {
-                let strength = (1.0 - sample.age_seconds / TRAIL_SECONDS).max(0.0).powi(2) * 0.4;
-                (
-                    sample.base,
-                    sample.tip,
-                    light(
-                        LinearRgba::rgb(0.75 + color.red * 0.25, 0.75 + color.green * 0.25, 0.75 + color.blue * 0.25),
-                        strength,
-                    ),
-                )
+        let shade = LinearRgba::rgb(0.75 + color.red * 0.25, 0.75 + color.green * 0.25, 0.75 + color.blue * 0.25);
+        let trail: Vec<_> = (0..(frame.trail.len().max(1) - 1) * TRAIL_STEPS + 1)
+            .take_while(|_| frame.trail.len() > 1)
+            .map(|step| {
+                let (base, tip, age_seconds) = point_on_trail(&frame.trail, step as f32 / TRAIL_STEPS as f32);
+                let strength = (1.0 - age_seconds / TRAIL_SECONDS).max(0.0).powi(2) * 0.4;
+                (base, tip, light(shade, strength))
             })
             .collect();
         canvas.sheet(&trail);

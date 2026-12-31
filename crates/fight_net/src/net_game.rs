@@ -24,7 +24,9 @@ const LOBBY_INTERVAL: Duration = Duration::from_millis(100);
 const START_INTERVAL: Duration = Duration::from_millis(40);
 const PLAY_INTERVAL: Duration = Duration::from_millis(15);
 const STALLED_AFTER: Duration = Duration::from_millis(500);
-const LOST_AFTER: Duration = Duration::from_millis(3000);
+const LOST_IN_FIGHT_AFTER: Duration = Duration::from_millis(3000);
+/// A slow computer can stand still for seconds while it loads, and in the lobby nobody has to wait for it.
+const LOST_IN_LOBBY_AFTER: Duration = Duration::from_millis(10_000);
 const PACKETS_READ_PER_POLL: usize = 512;
 const FAREWELLS_SENT: usize = 3;
 const DEPARTED_JOINERS_KEPT: usize = 32;
@@ -694,10 +696,11 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     fn part_with_silent_links(&mut self, now: Duration) {
+        let lost_after = if matches!(self.phase, Phase::Playing) { LOST_IN_FIGHT_AFTER } else { LOST_IN_LOBBY_AFTER };
         while let Some(index) = self
             .links
             .iter()
-            .position(|link| link.silence(now) >= LOST_AFTER)
+            .position(|link| link.silence(now) >= lost_after)
         {
             self.part_with(index, Departure::Lost);
         }
