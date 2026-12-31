@@ -1,0 +1,87 @@
+use crate::cast::describe_fighter;
+use crate::story::STORY_FIGHTS;
+use bevy::prelude::*;
+use fight_core::{FighterName, Weapon};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub fights_won: usize,
+    pub player_name: String,
+}
+
+fn save_file() -> Option<PathBuf> {
+    let home = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let folder = home("APPDATA")
+        .or_else(|| home("XDG_DATA_HOME"))
+        .or_else(|| home("HOME").map(|home| home.join(".local/share")))?;
+    Some(folder.join("ShadowPowers").join("progress.json"))
+}
+
+impl Progress {
+    pub fn load() -> Self {
+        let saved: Value = save_file()
+            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            fights_won: (saved["fights_won"].as_u64().unwrap_or(0) as usize).min(STORY_FIGHTS.len()),
+            player_name: saved["player_name"].as_str().unwrap_or("Player").chars().take(14).collect(),
+        }
+    }
+
+    pub fn save(&self) {
+        let Some(file) = save_file() else { return };
+        let unfinished_file = file.with_extension("unfinished");
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| {
+                std::fs::write(
+                    &unfinished_file,
+                    json!({ "fights_won": self.fights_won, "player_name": self.player_name }).to_string(),
+                )
+            })
+            .and_then(|()| std::fs::rename(&unfinished_file, &file));
+        if let Err(error) = written {
+            warn!("progress could not be saved: {error}");
+        }
+    }
+
+    fn guardian_fight(fighter: FighterName) -> Option<usize> {
+        STORY_FIGHTS.iter().position(|fight| fight.is_guardian && fight.opponent == fighter)
+    }
+
+    pub fn has_fighter(&self, fighter: FighterName) -> bool {
+        Self::guardian_fight(fighter).is_none_or(|fight| fight < self.fights_won)
+    }
+
+    pub fn has_weapon(&self, weapon: Weapon) -> bool {
+        FighterName::ALL
+            .into_iter()
+            .find(|fighter| describe_fighter(*fighter).own_weapon == weapon)
+            .is_none_or(|owner| self.has_fighter(owner))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beating_a_guardian_opens_their_fighter_and_weapon() {
+        let mut progress = Progress {
+            fights_won: 1,
+            player_name: String::new(),
+        };
+        assert!(progress.has_fighter(FighterName::Leo) && progress.has_weapon(Weapon::Fists));
+        assert!(!progress.has_fighter(FighterName::Kenji) && !progress.has_weapon(Weapon::Nunchaku));
+        progress.fights_won = 2;
+        assert!(progress.has_fighter(FighterName::Kenji) && progress.has_weapon(Weapon::Nunchaku));
+        assert!(!progress.has_fighter(FighterName::Kaal));
+        progress.fights_won = STORY_FIGHTS.len();
+        assert!(FighterName::ALL.into_iter().all(|fighter| progress.has_fighter(fighter)));
+        assert!(Weapon::ALL.into_iter().all(|weapon| progress.has_weapon(weapon)));
+    }
+}

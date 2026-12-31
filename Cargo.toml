@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["crates/fight_core", "crates/fight_motion", "crates/fight_net", "crates/shadow_powers"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[profile.dev]
+opt-level = 1

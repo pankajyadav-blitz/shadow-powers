@@ -1,0 +1,8 @@
+[package]
+name = "fight_net"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fight_core = { path = "../fight_core" }
+if-addrs = "0.16"

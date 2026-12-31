@@ -1,0 +1,55 @@
+name: Release builds
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to add the game files to
+        required: true
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release -p shadow_powers
+      - run: cp target/release/shadow_powers.exe ShadowPowers-windows.exe
+      - run: gh release upload "${{ inputs.tag }}" ShadowPowers-windows.exe --clobber
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libwayland-dev libxkbcommon-dev
+      - run: cargo test --release -p fight_core -p fight_net -p shadow_powers
+      - run: cargo build --release -p shadow_powers
+      - run: strip -o ShadowPowers-linux target/release/shadow_powers
+      - run: gh release upload "${{ inputs.tag }}" ShadowPowers-linux --clobber
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: cargo build --release -p shadow_powers --target aarch64-apple-darwin
+      - run: cargo build --release -p shadow_powers --target x86_64-apple-darwin
+      - run: |
+          app=ShadowPowers.app/Contents
+          mkdir -p $app/MacOS
+          lipo -create -output $app/MacOS/ShadowPowers target/{aarch64,x86_64}-apple-darwin/release/shadow_powers
+          cat > $app/Info.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>ShadowPowers</string>
+          <key>CFBundleIdentifier</key><string>game.shadowpowers</string>
+          <key>CFBundleName</key><string>Shadow Powers</string>
+          <key>NSHighResolutionCapable</key><true/>
+          <key>NSLocalNetworkUsageDescription</key><string>Finds a friend's game on the same Wi-Fi.</string>
+          </dict></plist>
+          PLIST
+          codesign --force --deep -s - ShadowPowers.app
+          ditto -c -k --keepParent ShadowPowers.app ShadowPowers-mac.zip
+      - run: gh release upload "${{ inputs.tag }}" ShadowPowers-mac.zip --clobber

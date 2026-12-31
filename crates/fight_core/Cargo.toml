@@ -1,0 +1,7 @@
+[package]
+name = "fight_core"
+version.workspace = true
+edition.workspace = true
+
+[lints.clippy]
+too_many_arguments = "allow"

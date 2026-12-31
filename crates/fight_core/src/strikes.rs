@@ -1,0 +1,345 @@
+use crate::move_timings::*;
+use crate::roster::Weapon;
+use crate::units::{centiticks_from_ms, um_from_mm};
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum StrikeKind {
+    Attack { step: u8 },
+    HeavyAttack,
+    Kick { step: u8 },
+    FrontKick,
+}
+
+pub struct StrikeSpec {
+    pub timing: &'static MoveTiming,
+    pub damage_milli: i32,
+    pub reach_um: i32,
+    pub ideal_gap_um: i32,
+    pub speed_percent: i32,
+    pub stun_centiticks: i32,
+    pub push_um_per_s: i32,
+    pub hit_height_um: i32,
+    pub uses_weapon: bool,
+    pub knocks_down: bool,
+    pub breaks_block: bool,
+    pub is_high: bool,
+}
+
+impl StrikeSpec {
+    const fn with_weapon(self) -> Self {
+        Self {
+            uses_weapon: true,
+            ..self
+        }
+    }
+
+    const fn knocking_down(self) -> Self {
+        Self {
+            knocks_down: true,
+            ..self
+        }
+    }
+
+    const fn breaking_block(self) -> Self {
+        Self {
+            breaks_block: true,
+            ..self
+        }
+    }
+
+    const fn passing_over_a_duck(self) -> Self {
+        Self {
+            is_high: true,
+            ..self
+        }
+    }
+}
+
+const fn strike(
+    timing: &'static MoveTiming,
+    damage_milli: i32,
+    reach_mm: i32,
+    ideal_gap_mm: i32,
+    speed_percent: i32,
+    stun_ms: i32,
+    push_mm_per_s: i32,
+    hit_height_mm: i32,
+) -> StrikeSpec {
+    StrikeSpec {
+        timing,
+        damage_milli,
+        reach_um: um_from_mm(reach_mm),
+        ideal_gap_um: um_from_mm(ideal_gap_mm),
+        speed_percent,
+        stun_centiticks: centiticks_from_ms(stun_ms),
+        push_um_per_s: um_from_mm(push_mm_per_s),
+        hit_height_um: um_from_mm(hit_height_mm),
+        uses_weapon: false,
+        knocks_down: false,
+        breaks_block: false,
+        is_high: false,
+    }
+}
+
+struct WeaponStrikes {
+    combo: [StrikeSpec; 3],
+    heavy: StrikeSpec,
+}
+
+static FISTS: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 7000, 1240, 900, 150, 300, 1500, 1450).passing_over_a_duck(),
+        strike(&CROSS, 8000, 1240, 900, 150, 340, 1700, 1450).passing_over_a_duck(),
+        strike(&HOOK, 14000, 1280, 940, 140, 550, 4000, 1450).passing_over_a_duck(),
+    ],
+    heavy: strike(&HEAVY_PUNCH, 19000, 1320, 950, 128, 600, 4000, 1320)
+        .knocking_down()
+        .breaking_block(),
+};
+
+static SWORD: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 7500, 1700, 1300, 133, 360, 1800, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 7500, 1700, 1300, 138, 380, 1900, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&RISING_SLASH, 11500, 1720, 1300, 155, 600, 4400, 1150).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 15500, 1720, 1300, 103, 600, 3600, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static DAGGERS: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 7000, 1380, 1040, 155, 300, 1400, 1150).with_weapon(),
+        strike(&CROSS, 7000, 1380, 1040, 155, 320, 1500, 1150).with_weapon(),
+        strike(&HOOK, 12500, 1420, 1060, 145, 550, 4000, 1150).with_weapon(),
+    ],
+    heavy: strike(&RISING_SLASH, 15500, 1460, 1080, 160, 600, 3600, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static STAFF: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 5500, 1800, 1420, 125, 340, 2400, 1150).with_weapon(),
+        strike(&SWING, 6500, 1780, 1380, 130, 380, 2000, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 10000, 1780, 1380, 130, 600, 4800, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+    ],
+    heavy: strike(&CHOP, 13000, 1800, 1380, 105, 600, 3800, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static HAMMER: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 12000, 1620, 1220, 105, 500, 3000, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 13000, 1620, 1220, 105, 520, 3200, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&CHOP, 16000, 1620, 1200, 100, 600, 4200, 1150)
+            .with_weapon()
+            .knocking_down(),
+    ],
+    heavy: strike(&CHOP, 20000, 1640, 1200, 85, 700, 5000, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static NUNCHAKU: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 6500, 1520, 1130, 172, 300, 1500, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 7000, 1520, 1130, 172, 340, 1600, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&CHOP, 11000, 1520, 1130, 145, 550, 4000, 1150).with_weapon(),
+    ],
+    heavy: strike(&RISING_SLASH, 14000, 1540, 1130, 165, 600, 3800, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static SPEAR: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 5500, 2000, 1580, 118, 350, 1800, 1150).with_weapon(),
+        strike(&CROSS, 6000, 2000, 1580, 118, 370, 2000, 1150).with_weapon(),
+        strike(&HEAVY_PUNCH, 9500, 2040, 1600, 125, 550, 4200, 1150).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 12500, 2000, 1580, 90, 600, 3800, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static AXES: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 9000, 1460, 1100, 135, 360, 1800, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 9000, 1460, 1100, 135, 380, 2000, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&CHOP, 14000, 1480, 1100, 125, 600, 4000, 1150).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 18000, 1500, 1120, 100, 650, 4200, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static SAI: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 6500, 1360, 1000, 150, 300, 1300, 1150).with_weapon(),
+        strike(&CROSS, 6500, 1360, 1000, 150, 320, 1400, 1150).with_weapon(),
+        strike(&HOOK, 12500, 1400, 1030, 140, 550, 3800, 1150).with_weapon(),
+    ],
+    heavy: strike(&HEAVY_PUNCH, 15500, 1440, 1050, 130, 600, 3800, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static SCYTHE: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 8000, 1660, 1320, 112, 420, 2200, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 9000, 1660, 1320, 112, 450, 2400, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&RISING_SLASH, 12000, 1680, 1320, 138, 600, 4400, 1150).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 16500, 1680, 1320, 92, 700, 4200, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static MACE: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 11000, 1520, 1160, 112, 460, 2800, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 12000, 1520, 1160, 112, 480, 3000, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&CHOP, 15000, 1540, 1160, 105, 600, 4200, 1150)
+            .with_weapon()
+            .knocking_down(),
+    ],
+    heavy: strike(&CHOP, 19000, 1560, 1160, 90, 700, 4600, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static TRIDENT: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 5500, 1900, 1500, 115, 350, 1900, 1150).with_weapon(),
+        strike(&CROSS, 6000, 1900, 1500, 115, 370, 2000, 1150).with_weapon(),
+        strike(&HEAVY_PUNCH, 10000, 1940, 1520, 125, 550, 4200, 1150).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 13000, 1900, 1500, 95, 600, 3800, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static SABRES: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 7500, 1480, 1100, 160, 320, 1500, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 7500, 1480, 1100, 160, 340, 1600, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&RISING_SLASH, 11500, 1500, 1120, 165, 550, 4000, 1150).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 15500, 1520, 1120, 110, 600, 3800, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static GREATSWORD: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 9500, 1780, 1380, 105, 440, 2400, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 10500, 1780, 1380, 105, 460, 2600, 1150)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&CHOP, 14500, 1800, 1380, 110, 600, 4400, 1150).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 18000, 1800, 1380, 88, 700, 4400, 1150)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static KICK_COMBO: [StrikeSpec; 2] = [
+    strike(&LOW_KICK, 7000, 1360, 1080, 130, 340, 2000, 1150),
+    strike(&ROUNDHOUSE, 13000, 1340, 1020, 130, 600, 4400, 1450)
+        .knocking_down()
+        .passing_over_a_duck(),
+];
+
+static FRONT_KICK_STRIKE: StrikeSpec = strike(&FRONT_KICK, 10000, 1380, 1050, 140, 500, 5000, 1150);
+
+fn strikes_with(weapon: Weapon) -> &'static WeaponStrikes {
+    match weapon {
+        Weapon::Fists => &FISTS,
+        Weapon::Sword => &SWORD,
+        Weapon::Daggers => &DAGGERS,
+        Weapon::Staff => &STAFF,
+        Weapon::Hammer => &HAMMER,
+        Weapon::Nunchaku => &NUNCHAKU,
+        Weapon::Spear => &SPEAR,
+        Weapon::Axes => &AXES,
+        Weapon::Sai => &SAI,
+        Weapon::Scythe => &SCYTHE,
+        Weapon::Mace => &MACE,
+        Weapon::Trident => &TRIDENT,
+        Weapon::Sabres => &SABRES,
+        Weapon::Greatsword => &GREATSWORD,
+    }
+}
+
+impl StrikeKind {
+    pub fn spec(self, weapon: Weapon) -> &'static StrikeSpec {
+        match self {
+            Self::Attack { step } => &strikes_with(weapon).combo[step as usize],
+            Self::HeavyAttack => &strikes_with(weapon).heavy,
+            Self::Kick { step } => &KICK_COMBO[step as usize],
+            Self::FrontKick => &FRONT_KICK_STRIKE,
+        }
+    }
+
+    pub fn is_light(self) -> bool {
+        matches!(self, Self::Attack { step: 0 | 1 } | Self::Kick { step: 0 })
+    }
+
+    pub fn next_in_combo(self) -> Option<Self> {
+        match self {
+            Self::Attack { step } if step < 2 => Some(Self::Attack { step: step + 1 }),
+            Self::Kick { step: 0 } => Some(Self::Kick { step: 1 }),
+            _ => None,
+        }
+    }
+}

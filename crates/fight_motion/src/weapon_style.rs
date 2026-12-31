@@ -1,0 +1,176 @@
+use fight_core::{StrikeSpec, Weapon};
+use glam::{Vec3, vec3};
+
+use crate::filters::smooth;
+use crate::moves::Clip;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Carry {
+    EmptyHanded,
+    Pair,
+    TwoHanded { second_grip_mm: i32 },
+    Chained,
+}
+
+pub struct WeaponStyle {
+    pub carry: Carry,
+    pub scale: f32,
+    pub edge: [f32; 2],
+    pub guard_wrist: Option<Vec3>,
+    pub guard_direction: Vec3,
+    pub lowest_corner: Vec3,
+    pub highest_corner: Vec3,
+}
+
+impl WeaponStyle {
+    pub fn is_held(&self) -> bool {
+        self.carry != Carry::EmptyHanded
+    }
+
+    pub fn second_grip_below(&self) -> Option<f32> {
+        match self.carry {
+            Carry::TwoHanded { second_grip_mm } => Some(second_grip_mm as f32 / 1000.0),
+            _ => None,
+        }
+    }
+}
+
+const fn style(carry: Carry, edge: [f32; 2], guard_wrist: Option<Vec3>, guard_direction: Vec3, box_corners: [Vec3; 2]) -> WeaponStyle {
+    WeaponStyle {
+        carry,
+        scale: 1.0,
+        edge,
+        guard_wrist,
+        guard_direction,
+        lowest_corner: box_corners[0],
+        highest_corner: box_corners[1],
+    }
+}
+
+const fn two_handed(second_grip_mm: i32) -> Carry {
+    Carry::TwoHanded { second_grip_mm }
+}
+
+static FISTS: WeaponStyle = style(Carry::EmptyHanded, [0.0, 0.0], None, Vec3::Y, [Vec3::ZERO; 2]);
+static SWORD: WeaponStyle = style(
+    two_handed(140), [0.12, 0.84], Some(vec3(-0.07, -0.36, 0.34)), vec3(0.08, 0.72, 0.69),
+    [vec3(-0.04, -0.235, -0.04), vec3(0.066, 0.84, 0.04)],
+);
+static DAGGERS: WeaponStyle = WeaponStyle {
+    scale: 1.12,
+    ..style(
+        Carry::Pair, [0.07, 0.41], None, vec3(0.05, 0.62, 0.78),
+        [vec3(-0.093, -0.103, -0.018), vec3(0.093, 0.417, 0.018)],
+    )
+};
+static STAFF: WeaponStyle = style(
+    two_handed(400), [0.35, 1.04], Some(vec3(-0.05, -0.36, 0.36)), vec3(0.12, 0.42, 0.9),
+    [vec3(-0.023, -0.83, -0.022), vec3(0.023, 1.05, 0.022)],
+);
+static HAMMER: WeaponStyle = style(
+    two_handed(280), [0.5, 0.8], Some(vec3(-0.1, -0.33, 0.3)), vec3(0.02, 0.93, 0.36),
+    [vec3(-0.18, -0.43, -0.067), vec3(0.18, 0.85, 0.067)],
+);
+static NUNCHAKU: WeaponStyle = style(
+    Carry::Chained, [0.1, 0.17], Some(vec3(-0.16, -0.12, 0.26)), vec3(-0.1, 0.55, 0.83),
+    [vec3(-0.017, -0.166, -0.017), vec3(0.017, 0.176, 0.017)],
+);
+static SPEAR: WeaponStyle = style(
+    two_handed(440), [0.85, 1.36], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.24, 0.96),
+    [vec3(-0.098, -0.86, -0.05), vec3(0.098, 1.36, 0.053)],
+);
+static AXES: WeaponStyle = style(
+    Carry::Pair, [0.2, 0.42], None, vec3(0.05, 0.75, 0.66),
+    [vec3(-0.155, -0.17, -0.02), vec3(0.103, 0.44, 0.02)],
+);
+static SAI: WeaponStyle = style(
+    Carry::Pair, [0.08, 0.47], None, vec3(0.05, 0.6, 0.8),
+    [vec3(-0.08, -0.108, -0.016), vec3(0.08, 0.475, 0.016)],
+);
+static SCYTHE: WeaponStyle = style(
+    two_handed(360), [0.7, 1.12], Some(vec3(-0.08, -0.36, 0.3)), vec3(0.04, 0.88, 0.48),
+    [vec3(-0.703, -0.82, -0.026), vec3(0.16, 1.101, 0.026)],
+);
+static MACE: WeaponStyle = style(
+    two_handed(320), [0.55, 0.85], Some(vec3(-0.1, -0.33, 0.3)), vec3(0.02, 0.92, 0.39),
+    [vec3(-0.126, -0.42, -0.121), vec3(0.126, 0.85, 0.121)],
+);
+static TRIDENT: WeaponStyle = style(
+    two_handed(450), [0.85, 1.25], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.24, 0.96),
+    [vec3(-0.132, -0.75, -0.03), vec3(0.132, 1.25, 0.03)],
+);
+static SABRES: WeaponStyle = style(
+    Carry::Pair, [0.12, 0.78], None, vec3(0.05, 0.75, 0.66),
+    [vec3(-0.062, -0.092, -0.035), vec3(0.118, 0.78, 0.035)],
+);
+static GREATSWORD: WeaponStyle = style(
+    two_handed(200), [0.15, 1.15], Some(vec3(-0.2, -0.42, 0.24)), vec3(-0.35, -0.12, 0.93),
+    [vec3(-0.185, -0.28, -0.027), vec3(0.185, 1.15, 0.027)],
+);
+
+pub fn style_of(weapon: Weapon) -> &'static WeaponStyle {
+    match weapon {
+        Weapon::Fists => &FISTS,
+        Weapon::Sword => &SWORD,
+        Weapon::Daggers => &DAGGERS,
+        Weapon::Staff => &STAFF,
+        Weapon::Hammer => &HAMMER,
+        Weapon::Nunchaku => &NUNCHAKU,
+        Weapon::Spear => &SPEAR,
+        Weapon::Axes => &AXES,
+        Weapon::Sai => &SAI,
+        Weapon::Scythe => &SCYTHE,
+        Weapon::Mace => &MACE,
+        Weapon::Trident => &TRIDENT,
+        Weapon::Sabres => &SABRES,
+        Weapon::Greatsword => &GREATSWORD,
+    }
+}
+
+// Seconds from impact and where the weapon points: +Z is the opponent, +X the fighter's left.
+type SwingKey = (f32, Vec3);
+
+const CHOP: &[SwingKey] = &[
+    (-0.36, vec3(-0.1, 0.8, 0.5)), (-0.2, vec3(0.0, 0.45, -0.9)), (-0.09, vec3(0.0, 1.0, -0.15)), (0.0, vec3(0.0, 0.12, 1.0)),
+    (0.09, vec3(0.05, -0.55, 0.85)), (0.24, vec3(0.05, -0.4, 0.9)), (0.4, vec3(0.0, 0.5, 0.8)),
+];
+const SWING: &[SwingKey] = &[
+    (-0.33, vec3(-0.3, 0.85, 0.2)), (-0.17, vec3(-0.75, 0.55, -0.6)), (-0.07, vec3(-0.95, 0.3, 0.35)), (0.0, vec3(-0.1, 0.05, 1.0)),
+    (0.07, vec3(0.85, -0.2, 0.5)), (0.2, vec3(0.9, -0.25, -0.25)), (0.36, vec3(0.3, 0.5, 0.75)),
+];
+const BACK_SWING: &[SwingKey] = &[
+    (-0.33, vec3(0.5, 0.5, 0.6)), (-0.17, vec3(0.8, 0.45, -0.45)), (-0.07, vec3(0.95, 0.2, 0.35)), (0.0, vec3(0.1, 0.05, 1.0)),
+    (0.07, vec3(-0.85, -0.05, 0.5)), (0.2, vec3(-0.9, 0.2, -0.2)), (0.36, vec3(-0.2, 0.7, 0.65)),
+];
+const RISING_SLASH: &[SwingKey] = &[
+    (-0.46, vec3(-0.1, 0.2, 0.9)), (-0.24, vec3(-0.15, -0.65, -0.65)), (-0.1, vec3(-0.1, -0.85, 0.45)), (0.0, vec3(0.0, 0.1, 1.0)),
+    (0.08, vec3(0.1, 0.85, 0.5)), (0.2, vec3(0.15, 0.95, -0.2)), (0.36, vec3(0.0, 0.75, 0.6)),
+];
+const THRUST: &[SwingKey] = &[
+    (-0.3, vec3(0.0, 0.35, 0.9)), (-0.1, vec3(0.0, 0.08, 1.0)), (0.0, vec3(0.0, 0.02, 1.0)), (0.12, vec3(0.0, 0.05, 1.0)), (0.3, vec3(0.0, 0.5, 0.8)),
+];
+
+fn swing_keys(clip: Clip) -> &'static [SwingKey] {
+    match clip {
+        Clip::Chop => CHOP,
+        Clip::Swing => SWING,
+        Clip::BackSwing => BACK_SWING,
+        Clip::RisingSlash => RISING_SLASH,
+        _ => THRUST,
+    }
+}
+
+pub fn swing_direction(clip: Clip, seconds_from_impact: f32) -> Vec3 {
+    let keys = swing_keys(clip);
+    let next = keys.partition_point(|(seconds, _)| *seconds <= seconds_from_impact);
+    let (Some(&(from_seconds, from)), Some(&(to_seconds, to))) = (next.checked_sub(1).and_then(|last| keys.get(last)), keys.get(next)) else {
+        return keys[next.min(keys.len() - 1)].1.normalize();
+    };
+    let progress = (seconds_from_impact - from_seconds) / (to_seconds - from_seconds);
+    let is_whip = from_seconds >= -0.1 && to_seconds <= 0.1;
+    from.lerp(to, if is_whip { progress } else { smooth(progress) }).normalize()
+}
+
+pub fn uses_whole_body_clip(spec: &StrikeSpec, clip: Clip) -> bool {
+    !spec.uses_weapon && !matches!(clip, Clip::Jab | Clip::Cross)
+}

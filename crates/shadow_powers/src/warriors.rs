@@ -1,0 +1,477 @@
+use crate::arena::{ArenaStage, ShadowLimb};
+use crate::bundled_assets::{bundled_bytes, bundled_path};
+use crate::canvas::{Canvas, light, paint};
+use crate::cast::{describe_fighter, slot_colors, weapon_model};
+use crate::looks::{BodyLook, GlowLook, GlowShellMaterial, ShadowBodyMaterial};
+use crate::session::FightRoom;
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::gltf::GltfAssetLabel;
+use bevy::mesh::VertexAttributeValues;
+use bevy::mesh::skinning::SkinnedMesh;
+use bevy::prelude::*;
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+use fight_core::fighter::FULL_ENERGY_MILLI;
+use fight_core::{Fighter, FighterName, FighterState, Weapon};
+use fight_motion::{FighterView, MoveLibrary, Puppet, PuppetFrame, Skeleton, TRAIL_SECONDS};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+const BODY_GLOW_WIDTH: f32 = 0.028;
+const WEAPON_GLOW_WIDTH: f32 = 0.014;
+const EDGE_LIGHT_STRENGTH: f32 = 0.12;
+const FLASH_SECONDS: f32 = 0.1;
+const FROZEN: LinearRgba = LinearRgba::rgb(0.51, 0.87, 1.0);
+const POISONED: LinearRgba = LinearRgba::rgb(0.2, 0.9, 0.05);
+const LIMBS: [(&str, &str, f32); 13] = [
+    ("Bip01_Head", "Bip01_Neck", 0.12),
+    ("Bip01_Neck", "Bip01_Spine1", 0.17),
+    ("Bip01_Spine1", "Bip01_Pelvis", 0.16),
+    ("Bip01_L_UpperArm", "Bip01_L_Forearm", 0.065),
+    ("Bip01_L_Forearm", "Bip01_L_Hand", 0.055),
+    ("Bip01_R_UpperArm", "Bip01_R_Forearm", 0.065),
+    ("Bip01_R_Forearm", "Bip01_R_Hand", 0.055),
+    ("Bip01_L_Thigh", "Bip01_L_Calf", 0.095),
+    ("Bip01_L_Calf", "Bip01_L_Foot", 0.07),
+    ("Bip01_L_Foot", "Bip01_L_Toe0", 0.055),
+    ("Bip01_R_Thigh", "Bip01_R_Calf", 0.095),
+    ("Bip01_R_Calf", "Bip01_R_Foot", 0.07),
+    ("Bip01_R_Foot", "Bip01_R_Toe0", 0.055),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Presence {
+    Fighting,
+    Standing { place: Vec3, heading: f32 },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct WarriorOrder {
+    pub fighter: FighterName,
+    pub weapon: Weapon,
+    pub presence: Presence,
+}
+
+/// What the current screen wants to see on the stage.
+#[derive(Resource, Default)]
+pub struct WarriorStage {
+    pub orders: [Option<WarriorOrder>; 2],
+    pub frames: [Option<PuppetFrame>; 2],
+    pub flash_seconds: [f32; 2],
+}
+
+impl WarriorStage {
+    fn color_of(&self, slot: usize, fighter: FighterName) -> LinearRgba {
+        self.orders[1 - slot].map_or(describe_fighter(fighter).color, |other| {
+            let fighters = if slot == 0 { [fighter, other.fighter] } else { [other.fighter, fighter] };
+            slot_colors(fighters)[slot]
+        })
+    }
+}
+
+#[derive(Resource)]
+pub struct WarriorLibrary {
+    pub models: HashMap<&'static str, Handle<WorldAsset>>,
+    skeletons: HashMap<FighterName, Arc<Skeleton>>,
+    moves: Arc<MoveLibrary>,
+    shells: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+}
+
+#[derive(Resource)]
+struct SlotLooks {
+    bodies: [Handle<ShadowBodyMaterial>; 2],
+    body_shells: [Handle<GlowShellMaterial>; 2],
+    weapon_shells: [Handle<GlowShellMaterial>; 2],
+}
+
+#[derive(Component)]
+pub struct Warrior {
+    slot: usize,
+    fighter: FighterName,
+    weapon: Weapon,
+    puppet: Puppet,
+    bones: Vec<Entity>,
+    round: u32,
+}
+
+#[derive(Component)]
+struct WeaponModel {
+    slot: usize,
+    hand: usize,
+}
+
+#[derive(Component)]
+struct GlowShell;
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<WarriorStage>()
+        .add_systems(Startup, prepare_library)
+        .add_systems(
+            Update,
+            (call_warriors, pose_warriors, color_warriors, draw_cloth_and_trails)
+                .chain()
+                .after(crate::session::SessionSystems),
+        )
+        .add_systems(PostUpdate, collect_shadow_limbs.after(TransformSystems::Propagate))
+        .add_observer(dress_model);
+}
+
+fn prepare_library(mut commands: Commands, assets: Res<AssetServer>, mut bodies: ResMut<Assets<ShadowBodyMaterial>>, mut shells: ResMut<Assets<GlowShellMaterial>>) {
+    let moves_text = std::str::from_utf8(bundled_bytes("motion/moves.json")).expect("moves are text");
+    let personalities_text = std::str::from_utf8(bundled_bytes("motion/personalities.json")).expect("personalities are text");
+    let scene = |file: String| assets.load(GltfAssetLabel::Scene(0).from_asset(bundled_path(&file)));
+    let mut models = HashMap::new();
+    let mut skeletons = HashMap::new();
+    for fighter in FighterName::ALL {
+        let model = describe_fighter(fighter).model;
+        let file = format!("warriors/{model}.glb");
+        skeletons.insert(fighter, Arc::new(Skeleton::from_glb(bundled_bytes(&file)).expect("warrior skeleton is valid")));
+        models.insert(model, scene(file));
+    }
+    for model in Weapon::ALL.into_iter().filter_map(weapon_model) {
+        models.insert(model, scene(format!("arsenal/{model}.glb")));
+    }
+    commands.insert_resource(WarriorLibrary {
+        models,
+        skeletons,
+        moves: Arc::new(MoveLibrary::from_json(moves_text, personalities_text).expect("moves are valid")),
+        shells: HashMap::new(),
+    });
+    let mut shell = |width: f32, depth_push: f32| {
+        shells.add(GlowShellMaterial {
+            look: GlowLook { width, depth_push, ..default() },
+        })
+    };
+    commands.insert_resource(SlotLooks {
+        bodies: [0, 1].map(|_| bodies.add(ShadowBodyMaterial::default())),
+        body_shells: [0, 1].map(|_| shell(BODY_GLOW_WIDTH, 0.16)),
+        weapon_shells: [0, 1].map(|_| shell(WEAPON_GLOW_WIDTH, 0.05)),
+    });
+}
+
+fn call_warriors(
+    mut commands: Commands,
+    library: Res<WarriorLibrary>,
+    mut stage: ResMut<WarriorStage>,
+    mut warriors: Query<(Entity, &mut Warrior)>,
+    weapons: Query<(Entity, &WeaponModel)>,
+) {
+    for slot in [0, 1] {
+        let order = stage.orders[slot];
+        let present = warriors.iter_mut().find(|(_, warrior)| warrior.slot == slot);
+        let is_same_fighter = present.as_ref().zip(order).is_some_and(|((_, warrior), order)| warrior.fighter == order.fighter);
+        let is_same_weapon = present.as_ref().zip(order).is_some_and(|((_, warrior), order)| warrior.weapon == order.weapon);
+        if (is_same_fighter && is_same_weapon) || (present.is_none() && order.is_none()) {
+            continue;
+        }
+        for (entity, _) in weapons.iter().filter(|(_, weapon)| weapon.slot == slot) {
+            commands.entity(entity).despawn();
+        }
+        if let Some((entity, mut warrior)) = present {
+            if let (true, Some(order)) = (is_same_fighter, order) {
+                warrior.weapon = order.weapon;
+                warrior.puppet.choose_weapon(order.weapon);
+            } else {
+                commands.entity(entity).despawn();
+                stage.frames[slot] = None;
+            }
+        }
+        let Some(order) = order else { continue };
+        if !is_same_fighter {
+            let puppet = Puppet::new(library.skeletons[&order.fighter].clone(), order.fighter, order.weapon, library.moves.clone())
+                .expect("every bundled warrior has a complete skeleton");
+            commands.spawn((
+                Warrior {
+                    slot,
+                    fighter: order.fighter,
+                    weapon: order.weapon,
+                    puppet,
+                    bones: Vec::new(),
+                    round: 0,
+                },
+                WorldAssetRoot(library.models[describe_fighter(order.fighter).model].clone()),
+                Transform::default(),
+                Visibility::Hidden,
+            ));
+        }
+        if let Some(model) = weapon_model(order.weapon) {
+            for hand in [0, 1] {
+                commands.spawn((
+                    WeaponModel { slot, hand },
+                    WorldAssetRoot(library.models[model].clone()),
+                    Transform::default(),
+                    Visibility::Hidden,
+                ));
+            }
+        }
+    }
+}
+
+/// The shell is pushed outwards along one averaged normal per place, otherwise hard edges would tear it open.
+fn shell_of(mesh: &Mesh) -> Mesh {
+    let mut shell = mesh.clone();
+    let places: Vec<[i32; 3]> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(places)) => places.iter().map(|place| place.map(|metres| (metres * 2000.0).round() as i32)).collect(),
+        _ => return shell,
+    };
+    if let Some(VertexAttributeValues::Float32x3(normals)) = shell.attribute_mut(Mesh::ATTRIBUTE_NORMAL) {
+        let mut sums: HashMap<[i32; 3], Vec3> = HashMap::new();
+        for (place, normal) in places.iter().zip(normals.iter()) {
+            *sums.entry(*place).or_default() += Vec3::from_array(*normal);
+        }
+        for (place, normal) in places.iter().zip(normals.iter_mut()) {
+            *normal = sums[place].normalize_or(Vec3::from_array(*normal)).to_array();
+        }
+    }
+    shell
+}
+
+fn dress_model(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    looks: Res<SlotLooks>,
+    mut library: ResMut<WarriorLibrary>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut warriors: Query<&mut Warrior>,
+    weapons: Query<&WeaponModel>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    drawn: Query<(&Mesh3d, Option<&SkinnedMesh>)>,
+) {
+    let root = ready.entity;
+    let (slot, shell_look) = if let Ok(mut warrior) = warriors.get_mut(root) {
+        let named: HashMap<&str, Entity> = children
+            .iter_descendants(root)
+            .filter_map(|entity| names.get(entity).ok().map(|name| (name.as_str(), entity)))
+            .collect();
+        warrior.bones = library.skeletons[&warrior.fighter].bones().iter().map(|bone| named[bone.name.as_str()]).collect();
+        (warrior.slot, looks.body_shells[warrior.slot].clone())
+    } else if let Ok(weapon) = weapons.get(root) {
+        (weapon.slot, looks.weapon_shells[weapon.slot].clone())
+    } else {
+        return;
+    };
+    for entity in children.iter_descendants(root) {
+        let Ok((mesh, skin)) = drawn.get(entity) else { continue };
+        let shell = library
+            .shells
+            .entry(mesh.0.id())
+            .or_insert_with(|| {
+                let shell = shell_of(meshes.get(&mesh.0).expect("mesh is loaded with its scene"));
+                meshes.add(shell)
+            })
+            .clone();
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((MeshMaterial3d(looks.bodies[slot].clone()), NoFrustumCulling));
+        let mut glow = commands.spawn((
+            GlowShell,
+            Mesh3d(shell),
+            MeshMaterial3d(shell_look.clone()),
+            NoFrustumCulling,
+            Transform::default(),
+            ChildOf(entity),
+        ));
+        if let Some(skin) = skin {
+            glow.insert(skin.clone());
+        }
+    }
+}
+
+fn pose_warriors(
+    time: Res<Time>,
+    room: Res<FightRoom>,
+    mut stage: ResMut<WarriorStage>,
+    mut warriors: Query<(&mut Warrior, &mut Transform, &mut Visibility), Without<WeaponModel>>,
+    mut weapons: Query<(&WeaponModel, &mut Transform, &mut Visibility), Without<Warrior>>,
+    mut bones: Query<&mut Transform, (Without<Warrior>, Without<WeaponModel>)>,
+) {
+    let seconds = if room.is_paused() { 0.0 } else { time.delta_secs() };
+    let mut opponent_points = [None; 2];
+    for (warrior, _, _) in &warriors {
+        opponent_points[1 - warrior.slot] = Some(warrior.puppet.points().as_opponent());
+    }
+    for (mut warrior, mut transform, mut visibility) in &mut warriors {
+        let slot = warrior.slot;
+        let Some(order) = stage.orders[slot] else { continue };
+        match (order.presence, room.session.as_ref(), opponent_points[slot]) {
+            (Presence::Fighting, Some(session), Some(points)) => {
+                let views = [0, 1].map(|player| FighterView::between(&session.before.fighters()[player], &session.after.fighters()[player], session.share));
+                if warrior.round != session.after.round() {
+                    warrior.round = session.after.round();
+                    warrior.puppet.reset(&views[slot]);
+                }
+                warrior.puppet.update(seconds, &views[slot], &views[1 - slot], points);
+            }
+            (Presence::Standing { place, heading }, _, _) => {
+                warrior.round = 0;
+                warrior.puppet.show_idle(seconds, place, heading);
+            }
+            _ => continue,
+        }
+        let frame = warrior.puppet.frame().clone();
+        transform.translation = frame.root_position;
+        transform.rotation = Quat::from_rotation_y(frame.root_heading);
+        for (index, bone) in warrior.bones.iter().enumerate() {
+            if let Ok(mut bone_transform) = bones.get_mut(*bone) {
+                bone_transform.rotation = frame.bone_rotations[index];
+                if index == frame.pelvis_bone {
+                    bone_transform.translation = frame.pelvis_translation;
+                }
+            }
+        }
+        *visibility = if warrior.bones.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+        stage.frames[slot] = Some(frame);
+    }
+    for (weapon, mut transform, mut visibility) in &mut weapons {
+        let held = stage.frames[weapon.slot].as_ref().and_then(|frame| frame.weapons[weapon.hand].as_ref());
+        *visibility = if let Some(held) = held {
+            *transform = Transform {
+                translation: held.translation,
+                rotation: held.rotation,
+                scale: Vec3::splat(held.scale),
+            };
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+fn glow_of(fighter: Option<&Fighter>, own_color: LinearRgba, flash_seconds: f32, clock_seconds: f32) -> (LinearRgba, LinearRgba, f32) {
+    let Some(fighter) = fighter else {
+        return (own_color, LinearRgba::BLACK, 0.55);
+    };
+    if fighter.frozen_centiticks > 0 {
+        return (FROZEN, LinearRgba::rgb(0.004, 0.068, 0.17), 1.6);
+    }
+    if flash_seconds > 0.0 {
+        return (LinearRgba::WHITE, LinearRgba::BLACK, 1.1);
+    }
+    let is_casting = matches!(fighter.state, FighterState::Cast | FighterState::Super | FighterState::Charging);
+    let pulse = if fighter.energy_milli >= FULL_ENERGY_MILLI {
+        1.6 + (clock_seconds * 7.0).sin() * 0.5
+    } else {
+        1.0
+    };
+    let color = if fighter.poisoned_centiticks > 0 { POISONED } else { own_color };
+    (color, LinearRgba::BLACK, if is_casting { 1.8 } else { 0.55 } * pulse)
+}
+
+fn color_warriors(
+    time: Res<Time>,
+    room: Res<FightRoom>,
+    looks: Res<SlotLooks>,
+    mut stage: ResMut<WarriorStage>,
+    mut bodies: ResMut<Assets<ShadowBodyMaterial>>,
+    mut shells: ResMut<Assets<GlowShellMaterial>>,
+) {
+    for slot in [0, 1] {
+        stage.flash_seconds[slot] = (stage.flash_seconds[slot] - time.delta_secs()).max(0.0);
+        let Some(order) = stage.orders[slot] else { continue };
+        let fighter = room
+            .session
+            .as_ref()
+            .filter(|_| order.presence == Presence::Fighting)
+            .map(|session| &session.after.fighters()[slot]);
+        let own_color = stage.color_of(slot, order.fighter);
+        let (color, interior, strength) = glow_of(fighter, own_color, stage.flash_seconds[slot], time.elapsed_secs());
+        if let Some(mut body) = bodies.get_mut(&looks.bodies[slot]) {
+            body.look = BodyLook {
+                edge_light: own_color * EDGE_LIGHT_STRENGTH,
+                interior,
+            };
+        }
+        for shell in [&looks.body_shells[slot], &looks.weapon_shells[slot]] {
+            if let Some(mut material) = shells.get_mut(shell) {
+                material.look.color = LinearRgba::new(color.red * strength, color.green * strength, color.blue * strength, 1.0);
+            }
+        }
+    }
+}
+
+pub fn flash(stage: &mut WarriorStage, slot: usize) {
+    stage.flash_seconds[slot] = FLASH_SECONDS;
+}
+
+fn draw_cloth_and_trails(stage: Res<WarriorStage>, mut canvas: ResMut<Canvas>) {
+    for slot in [0, 1] {
+        let (Some(order), Some(frame)) = (stage.orders[slot], stage.frames[slot].as_ref()) else {
+            continue;
+        };
+        let color = stage.color_of(slot, order.fighter);
+        for strip in &frame.cloth {
+            let edge: Vec<_> = strip.points.iter().map(|point| (*point, strip.half_width + 0.016, light(color, 0.3))).collect();
+            canvas.ribbon(&edge);
+            let eye = canvas.eye;
+            let sheet: Vec<_> = strip
+                .points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| {
+                    let along = strip.points[(index + 1).min(strip.points.len() - 1)] - strip.points[index.saturating_sub(1)];
+                    let side = along.cross(eye - *point).normalize_or_zero() * strip.half_width;
+                    (*point - side, *point + side, paint(LinearRgba::BLACK, 1.0))
+                })
+                .collect();
+            canvas.sheet(&sheet);
+        }
+        if let Some([from, to]) = frame.chain {
+            canvas.ribbon(&[(from, 0.012, paint(LinearRgba::BLACK, 1.0)), (to, 0.012, paint(LinearRgba::BLACK, 1.0))]);
+        }
+        let trail: Vec<_> = frame
+            .trail
+            .iter()
+            .map(|sample| {
+                let strength = (1.0 - sample.age_seconds / TRAIL_SECONDS).max(0.0).powi(2) * 0.4;
+                (
+                    sample.base,
+                    sample.tip,
+                    light(
+                        LinearRgba::rgb(0.75 + color.red * 0.25, 0.75 + color.green * 0.25, 0.75 + color.blue * 0.25),
+                        strength,
+                    ),
+                )
+            })
+            .collect();
+        canvas.sheet(&trail);
+    }
+}
+
+fn collect_shadow_limbs(warriors: Query<&Warrior>, stage: Res<WarriorStage>, places: Query<&GlobalTransform>, names: Query<&Name>, mut arena: ResMut<ArenaStage>) {
+    for warrior in &warriors {
+        let named: HashMap<&str, Vec3> = warrior
+            .bones
+            .iter()
+            .filter_map(|bone| Some((names.get(*bone).ok()?.as_str(), places.get(*bone).ok()?.translation())))
+            .collect();
+        for (start, end, radius) in LIMBS {
+            if let (Some(start), Some(end)) = (named.get(start), named.get(end)) {
+                arena.shadow_limbs.push(ShadowLimb {
+                    start: *start,
+                    end: *end,
+                    radius,
+                });
+            }
+        }
+        for held in stage.frames[warrior.slot].iter().flat_map(|frame| frame.weapons.iter().flatten()) {
+            let along = held.rotation * Vec3::Y * weapon_length(warrior.weapon);
+            arena.shadow_limbs.push(ShadowLimb {
+                start: held.translation - along * 0.2,
+                end: held.translation + along,
+                radius: 0.02,
+            });
+        }
+    }
+}
+
+fn weapon_length(weapon: Weapon) -> f32 {
+    match weapon {
+        Weapon::Fists => 0.0,
+        Weapon::Nunchaku => 0.17,
+        Weapon::Daggers | Weapon::Axes | Weapon::Sai => 0.42,
+        Weapon::Sword | Weapon::Hammer | Weapon::Mace | Weapon::Sabres => 0.8,
+        Weapon::Staff | Weapon::Scythe | Weapon::Trident | Weapon::Greatsword => 1.1,
+        Weapon::Spear => 1.35,
+    }
+}
