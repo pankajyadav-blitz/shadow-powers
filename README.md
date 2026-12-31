@@ -16,16 +16,16 @@ Take the file for your system from the [latest release](../../releases/latest):
 
 ### Install with one command
 
-Windows (PowerShell). Puts the game on your desktop and starts it:
+Windows: open PowerShell and paste this. It puts the game on your desktop and starts it.
 
 ```powershell
-curl.exe -L -o "$([Environment]::GetFolderPath('Desktop'))\ShadowPowers.exe" https://github.com/pankajyadav-blitz/shadow-powers/releases/latest/download/ShadowPowers-windows.exe; & "$([Environment]::GetFolderPath('Desktop'))\ShadowPowers.exe"
+irm https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/install.ps1 | iex
 ```
 
-Linux:
+Ubuntu or Debian: paste this in a terminal.
 
 ```sh
-curl -L -o ShadowPowers https://github.com/pankajyadav-blitz/shadow-powers/releases/latest/download/ShadowPowers-linux && chmod +x ShadowPowers && ./ShadowPowers
+curl -fsSL https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/install.sh | sh
 ```
 
 ### Windows blocks the game
