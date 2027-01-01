@@ -2723,11 +2723,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "fight_core"
-version = "3.0.0"
+version = "4.0.0"
 
 [[package]]
 name = "fight_motion"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "fight_core",
  "glam",
@@ -2737,7 +2737,7 @@ dependencies = [
 
 [[package]]
 name = "fight_net"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "argon2",
  "blake2",
@@ -2747,6 +2747,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "snow",
+ "socket2",
  "ureq",
 ]
 
@@ -5107,7 +5108,7 @@ dependencies = [
 
 [[package]]
 name = "shadow_powers"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "bevy",
  "fight_core",
@@ -5266,6 +5267,16 @@ dependencies = [
  "rustc_version",
  "sha2",
  "subtle",
+]
+
+[[package]]
+name = "socket2"
+version = "0.6.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

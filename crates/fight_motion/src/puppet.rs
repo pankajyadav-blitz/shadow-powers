@@ -819,7 +819,7 @@ impl Puppet {
             self.hang_in_the_grip(&mut pose, view);
         }
         if rests_on_the_ground(view.state) {
-            self.body.raise(self.body.missing_height(self.root.y, view.state == FighterState::Held));
+            self.body.raise(self.body.missing_height(self.root.y, !is_in_a_throw(view.state)));
         }
         let footing = Footing {
             root: self.root,
@@ -1149,7 +1149,7 @@ impl Puppet {
 
     // Lifts the whole body when a part of it would be in the ground, quickly but not at once.
     fn rise_from_ground(&mut self, view: &FighterView, seconds: f32) {
-        let missing = self.body.missing_height(self.root.y, view.state == FighterState::Held);
+        let missing = self.body.missing_height(self.root.y, !is_in_a_throw(view.state));
         let step = FASTEST_RISE * seconds;
         self.raised = missing.clamp(self.raised - step, self.raised + step).max(missing - DEEPEST_IN_GROUND).max(0.0);
         self.body.raise(self.raised);
@@ -1317,6 +1317,10 @@ fn room_behind(view: &FighterView) -> f32 {
     let way = view.velocity.with_y(0.0).normalize_or(-view.forward());
     let (across, radius) = (view.spot.dot(way), ARENA_RADIUS_UM as f32 * 1e-6);
     (radius * radius - view.spot.length_squared() + across * across).max(0.0).sqrt() - across - PUSHED_FURTHER
+}
+
+fn is_in_a_throw(state: FighterState) -> bool {
+    matches!(state, FighterState::Throwing | FighterState::Held)
 }
 
 fn crack_weight(since_impact: f32) -> f32 {
