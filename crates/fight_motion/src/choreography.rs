@@ -14,12 +14,17 @@ use crate::moves::{Clip, MoveLibrary, StrikingLimb};
 use crate::personality::{Personality, emote_pose, guard_with_hands, take_stance, turn_body};
 use crate::strike_motion::{StrikeMoment, pose_strike};
 use crate::throwing::{HeldMoment, ThrowMoment, pose_held, pose_throw};
-use crate::weapon_style::{Carry, WeaponStyle};
+use crate::weapon_style::{Carry, PairGuard, WeaponStyle};
 
 pub const GET_UP_PLAYBACK_SPEED: f32 = 1.35;
 const GUARD_PLAYBACK_SPEED: f32 = 0.85;
 const RUSH_SECONDS: f32 = 0.48;
+const POUNCE_CROUCH_HEIGHT: f32 = 0.64;
+const POUNCE_RISE: f32 = 0.44;
+const POUNCE_LANDS_AFTER: f32 = 0.28;
 const RUSH_PLANTED_SHARE: f32 = 0.35;
+const PAIR_SWAY: f32 = 0.014;
+const PAIR_SWAY_SPEED: f32 = 2.6;
 const DUCK_DEPTH: f32 = 0.42;
 const DUCK_LEAN: f32 = 0.2;
 const DEEPEST_LANDING: f32 = 0.34;
@@ -80,6 +85,7 @@ pub fn compose_pose(moves: &MoveLibrary, moment: &Moment) -> Pose {
     }
     match moment.state {
         FighterState::Cast | FighterState::Super => pose_cast(&mut pose, moment.power, moment.state_seconds),
+        FighterState::Charging if moment.power == PowerKind::TigerPounce => pose_pounce(&mut pose, moment.state_seconds),
         FighterState::Charging => pose_rush(&mut pose, moment),
         FighterState::Lifted => pose_tumble(&mut pose, moment.state_seconds),
         _ => {}
@@ -115,7 +121,10 @@ fn pose_guard(moves: &MoveLibrary, moment: &Moment) -> Pose {
     let mut pose = moves.sample_looping(Clip::Guard, moment.guard_seconds * GUARD_PLAYBACK_SPEED);
     take_stance(&mut pose, stance, moment.guard_seconds);
     match moment.style.guard_wrist {
-        None => guard_with_hands(&mut pose, stance, &Side::BOTH),
+        None => match &moment.style.pair_guard {
+            None => guard_with_hands(&mut pose, stance, &Side::BOTH),
+            Some(pair_guard) => pose_pair_guard(&mut pose, pair_guard, moment.guard_seconds),
+        },
         Some(guard_wrist) => {
             if moment.style.second_grip_below().is_none() {
                 guard_with_hands(&mut pose, stance, &[Side::Left]);
@@ -124,6 +133,15 @@ fn pose_guard(moves: &MoveLibrary, moment: &Moment) -> Pose {
         }
     }
     pose
+}
+
+fn pose_pair_guard(pose: &mut Pose, guard: &PairGuard, guard_seconds: f32) {
+    lower_body(pose, guard.depth, guard.lean);
+    for (side, from_neck) in Side::BOTH.into_iter().zip(guard.wrists) {
+        let (rise, drift) = (guard_seconds * PAIR_SWAY_SPEED + side.index() as f32 * PI * 0.6).sin_cos();
+        let target = pose[Joint::Neck] + from_neck + vec3(0.0, rise, drift) * PAIR_SWAY;
+        move_wrist(pose, side, target, 1.0, guard.elbows_out);
+    }
 }
 
 pub fn join_hands(pose: &mut Pose, style: &WeaponStyle, weapon_direction: Vec3, pose_scale: f32, weight: f32) {
@@ -238,6 +256,25 @@ fn pose_rush(pose: &mut Pose, moment: &Moment) {
         };
         let under_hips = vec3(0.1 * side.outward(), 0.1 + lift, 0.06 + forward * 0.36);
         move_ankle(pose, side, under_hips, running);
+    }
+}
+
+// A flat leap with both arms ahead and the legs trailing, landing low on both feet.
+fn pose_pounce(pose: &mut Pose, seconds: f32) {
+    let flight = (seconds / RUSH_SECONDS * PI).sin().max(0.0) * smooth(seconds / 0.08);
+    let landing = smooth((seconds - POUNCE_LANDS_AFTER) / (RUSH_SECONDS - POUNCE_LANDS_AFTER));
+    let recovered = smooth((seconds - RUSH_SECONDS) / 0.15);
+    let hips_height = POUNCE_CROUCH_HEIGHT + POUNCE_RISE * flight;
+    lower_body(pose, (pose[Joint::Hips].y - hips_height) * (1.0 - recovered), (0.7 - 0.45 * landing) * (1.0 - recovered));
+    let hips = pose[Joint::Hips];
+    for side in Side::BOTH {
+        let out = side.outward();
+        let reaching = vec3(out * 0.15, -0.04, 0.64).lerp(vec3(out * 0.1, -0.34, 0.42), landing);
+        move_wrist(pose, side, pose[Joint::Neck] + reaching, 1.0 - 0.6 * recovered, 0.5);
+        let trailing = hips + vec3(out * 0.13, -0.34, if side == Side::Left { -0.66 } else { -0.5 });
+        let landed = vec3(out * 0.2, 0.1, hips.z + if side == Side::Left { 0.3 } else { -0.22 });
+        move_ankle(pose, side, trailing.lerp(landed, landing), 1.0 - recovered);
+        pose[side.toe()].y -= 0.09 * (1.0 - landing);
     }
 }
 

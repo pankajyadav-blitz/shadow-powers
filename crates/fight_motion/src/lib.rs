@@ -13,6 +13,7 @@ mod held_weapon;
 mod joints;
 mod limb_pace;
 mod limb_reach;
+mod liveliness;
 mod moves;
 mod nunchaku;
 mod personality;

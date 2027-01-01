@@ -51,7 +51,7 @@ const fn weather(red: f32, green: f32, blue: f32, size: f32, count: u32, drift: 
     }
 }
 
-pub static ARENAS: [ArenaDescription; 6] = [
+pub static ARENAS: [ArenaDescription; 9] = [
     ArenaDescription {
         name: "Blood moon temple",
         folder: "blood_moon_temple",
@@ -99,6 +99,30 @@ pub static ARENAS: [ArenaDescription; 6] = [
         mist: LinearRgba::new(0.89, 0.36, 0.045, 0.24),
         shadow_strength: 0.6,
         highlight_boost: -0.1,
+    },
+    ArenaDescription {
+        name: "Rajasthan desert fort",
+        folder: "rajasthan_desert_fort",
+        weather: weather(1.0, 0.62, 0.3, 0.012, 260, Vec3::new(0.95, 0.03, 0.15), 0.3, false),
+        mist: LinearRgba::new(0.86, 0.44, 0.22, 0.2),
+        shadow_strength: 0.58,
+        highlight_boost: -0.1,
+    },
+    ArenaDescription {
+        name: "Jungle temple",
+        folder: "jungle_temple",
+        weather: weather(1.1, 1.7, 0.25, 0.016, 130, Vec3::new(0.12, 0.05, 0.08), 0.6, true),
+        mist: LinearRgba::new(0.15, 0.33, 0.215, 0.3),
+        shadow_strength: 0.6,
+        highlight_boost: 0.1,
+    },
+    ArenaDescription {
+        name: "Storm monastery",
+        folder: "storm_monastery",
+        weather: weather(0.5, 0.52, 0.85, 0.009, 420, Vec3::new(-0.9, -5.5, 0.2), 0.04, false),
+        mist: LinearRgba::new(0.15, 0.125, 0.4, 0.34),
+        shadow_strength: 0.62,
+        highlight_boost: 0.3,
     },
 ];
 

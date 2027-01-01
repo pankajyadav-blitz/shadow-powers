@@ -618,17 +618,20 @@ fn choice(fighter: FighterName, weapon: Weapon) -> FighterChoice {
 
 const PARTS: usize = 4;
 
-// 84 fights: every fighter with every weapon once.
+// Every fighter with every weapon once.
+const FIGHTS: usize = FighterName::ALL.len() * Weapon::ALL.len() / 2;
+
 fn screen_for(fight: usize) -> Screen {
-    let pair = |index: usize| choice(FighterName::ALL[index % 12], Weapon::ALL[index / 12]);
-    let refresh_rate = [60.0, 75.0, 144.0][(fight / 12 + fight) % 3];
-    Screen::new([pair(fight), pair(84 + (fight * 5 + 3) % 84)], refresh_rate, fight as u64)
+    let fighters = FighterName::ALL.len();
+    let pair = |index: usize| choice(FighterName::ALL[index % fighters], Weapon::ALL[index / fighters]);
+    let refresh_rate = [60.0, 75.0, 144.0][(fight / fighters + fight) % 3];
+    Screen::new([pair(fight), pair(FIGHTS + (fight * 5 + 3) % FIGHTS)], refresh_rate, fight as u64)
 }
 
 fn check_part(part: usize) {
     let mut findings = Findings::default();
     let (mut drawing, mut frames) = (Duration::ZERO, 0);
-    for fight in (part..84).step_by(PARTS) {
+    for fight in (part..FIGHTS).step_by(PARTS) {
         let mut screen = screen_for(fight);
         for _ in 0..(screen.refresh_rate * 40.0) as usize {
             screen.draw(&mut findings);
@@ -667,7 +670,7 @@ fn fights_look_right_part_4() {
 #[test]
 fn rollback_corrections_do_not_pop() {
     let mut findings = Findings::default();
-    for fight in (0..84).step_by(5) {
+    for fight in (0..FIGHTS).step_by(5) {
         let mut screen = screen_for(fight);
         screen.rollback_every = Some(23);
         screen.label += " corrected";
@@ -683,7 +686,7 @@ fn rollback_corrections_do_not_pop() {
 fn menu_idles_are_smooth_and_stand_still() {
     let mut findings = Findings::default();
     for (index, fighter) in FighterName::ALL.into_iter().enumerate() {
-        for weapon in [Weapon::Fists, Weapon::ALL[index + 1], Weapon::ALL[(index + 7) % 14]] {
+        for weapon in [Weapon::Fists, Weapon::ALL[index + 1], Weapon::ALL[(index + 7) % Weapon::ALL.len()]] {
             let mut puppet = Puppet::new(load_skeleton(model_of(fighter)), fighter, weapon, load_moves()).unwrap();
             puppet.show_idle(0.0, Vec3::ZERO, 0.0);
             let (mut watcher, view) = (Watcher::new(&puppet), FighterView::standing());

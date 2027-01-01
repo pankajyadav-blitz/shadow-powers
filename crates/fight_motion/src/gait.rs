@@ -31,8 +31,11 @@ const WEIGHT_RATE: f32 = 12.0;
 const MOMENTUM_RATE: f32 = 5.0;
 const LEAN_PER_SPEED_GAINED: f32 = 0.05;
 const LARGEST_LEAN: f32 = 0.24;
-const LIMP_DIP: f32 = 0.045;
-const LIMP_TILT: f32 = 0.08;
+const LIMP_DIP: f32 = 0.075;
+const LIMP_TILT: f32 = 0.13;
+const EXHAUSTION_RATE: f32 = 7.0;
+const DRAGGED_FEET: f32 = 0.5;
+const HEAVY_STEP_BOB: f32 = 0.014;
 
 // How the fighter is walking or running, whichever way that is seen from the front of the body.
 #[derive(Clone, Copy, Default)]
@@ -53,7 +56,9 @@ pub struct Gait {
     is_backing_away: bool,
     momentum: Vec3,
     lean: Pursuit<Vec3>,
-    limp: f32,
+    pub limp: f32,
+    // 1 while something slows the fighter down: heavy feet and a hanging guard.
+    pub exhaustion: f32,
 }
 
 // One rendered frame of the fighter's movement, seen from the fighter.
@@ -62,6 +67,7 @@ pub struct Movement {
     pub travelled: Vec3,
     pub is_stepping: bool,
     pub is_limping: bool,
+    pub is_slowed: bool,
     pub pose_scale: f32,
     pub run: RunCycle,
 }
@@ -78,10 +84,11 @@ impl Gait {
         approach(&mut self.weight, smooth(speed / FULL_STEPS_ABOVE_SPEED), WEIGHT_RATE);
         approach(&mut self.running, smooth((speed - RUN_STARTS_AT_SPEED) / (FULL_RUN_AT_SPEED - RUN_STARTS_AT_SPEED)), WEIGHT_RATE);
         approach(&mut self.limp, if movement.is_limping { 1.0 } else { 0.0 }, WEIGHT_RATE);
+        approach(&mut self.exhaustion, if movement.is_slowed { 1.0 } else { 0.0 }, EXHAUSTION_RATE);
         if speed > 0.2 {
             self.direction += (heading - self.direction) * approach_share(DIRECTION_RATE, seconds);
         }
-        self.walk = walk;
+        self.walk = Walk { lift: walk.lift * (1.0 - DRAGGED_FEET * self.exhaustion), bob: walk.bob + HEAVY_STEP_BOB * self.exhaustion, twist: walk.twist * (1.0 + 0.5 * self.exhaustion), ..walk };
         self.run_share = self.running * smooth((self.direction.z + 0.55) / 0.5);
 
         let pace = SHORTEST_STRIDE_SHARE + (1.0 - SHORTEST_STRIDE_SHARE) * (speed / WALKING_PACE).min(1.25);

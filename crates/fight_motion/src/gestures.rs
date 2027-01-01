@@ -54,6 +54,15 @@ const CLOAK_SWEEP: &[GestureKey] = &[
     (0.0, [0.35, 1.1, 0.15, 0.2, 1.1, 0.25, 0.05, 0.0, 0.2]), (0.06, [0.46, 1.05, 0.06, 0.26, 0.95, 0.1, 0.12, 0.02, 0.5]), (0.18, [-0.2, 1.46, 0.3, 0.32, 0.9, 0.08, 0.2, 0.16, -0.55]),
     (0.25, [-0.24, 1.46, 0.24, 0.32, 0.92, 0.08, 0.22, 0.18, -0.65]), (PROTECTING_SECONDS, [-0.1, 1.35, 0.28, 0.28, 1.0, 0.14, 0.14, 0.1, -0.35]),
 ];
+// The bomb leaves the hand high above the head.
+const OVERARM_LOB: &[GestureKey] = &[
+    (0.0, [0.16, 1.2, 0.34, 0.08, 1.2, 0.36, 0.06, 0.08, 0.0]), (0.09, [0.34, 1.6, -0.22, 0.16, 1.45, 0.42, 0.14, -0.16, 0.65]),
+    (0.17, [0.1, 1.82, 0.44, 0.24, 1.2, 0.16, 0.02, 0.06, -0.2]), (0.25, [-0.06, 1.3, 0.56, 0.3, 1.0, -0.02, 0.1, 0.26, -0.5]), (TOSS_SECONDS, [0.08, 1.05, 0.38, 0.26, 1.05, 0.1, 0.08, 0.14, -0.25]),
+];
+const CHEST_OUT_ROAR: &[GestureKey] = &[
+    (0.0, [0.2, 1.15, 0.32, 0.2, 1.15, 0.32, 0.06, 0.08, 0.0]), (0.07, [0.02, 1.02, 0.32, 0.02, 1.02, 0.32, 0.18, 0.3, 0.0]), (0.17, [0.62, 1.3, 0.14, 0.62, 1.3, 0.14, -0.06, -0.34, 0.0]),
+    (0.26, [0.68, 1.4, 0.02, 0.68, 1.4, 0.02, -0.08, -0.44, 0.0]), (PROTECTING_SECONDS, [0.66, 1.36, 0.04, 0.66, 1.36, 0.04, -0.06, -0.38, 0.0]),
+];
 
 #[derive(Clone, Copy)]
 pub struct Gesture {
@@ -73,7 +82,8 @@ impl Gesture {
     pub fn tossing(tool: ToolKind, weapon: Weapon, seconds: f32) -> Self {
         let keys = match tool {
             ToolKind::NinjaStar | ToolKind::LightningKunai | ToolKind::PoisonDart | ToolKind::SandKnife | ToolKind::BloodNeedle => FLAT_FLICK,
-            ToolKind::SlingStone | ToolKind::IronBall | ToolKind::FlameDagger | ToolKind::FuseBomb => OVERARM,
+            ToolKind::SlingStone | ToolKind::IronBall | ToolKind::FlameDagger => OVERARM,
+            ToolKind::FuseBomb => OVERARM_LOB,
             ToolKind::WindChakram | ToolKind::SunDisc | ToolKind::BoneBoomerang => SIDE_ARM,
             ToolKind::LotusArrow | ToolKind::Harpoon => JAVELIN,
             ToolKind::IceShard | ToolKind::ShadowBlade => UNDERARM,
@@ -86,7 +96,8 @@ impl Gesture {
             ProtectionKind::StoneSkin | ProtectionKind::IronSkin | ProtectionKind::VenomSkin | ProtectionKind::BloodPact | ProtectionKind::BlastVest => CROSSED_ARMS,
             ProtectionKind::FlameShield | ProtectionKind::IceArmour | ProtectionKind::TideBubble => HANDS_TO_THE_GROUND,
             ProtectionKind::SmokeBomb => THROWN_DOWN,
-            ProtectionKind::WindWall | ProtectionKind::SunMirror | ProtectionKind::LotusBlessing | ProtectionKind::TigerRoar => OPEN_PALMS,
+            ProtectionKind::WindWall | ProtectionKind::SunMirror | ProtectionKind::LotusBlessing => OPEN_PALMS,
+            ProtectionKind::TigerRoar => CHEST_OUT_ROAR,
             ProtectionKind::StormBlink | ProtectionKind::VoidCloak | ProtectionKind::SandVeil => CLOAK_SWEEP,
         };
         Self { keys, busy_side: tossing_side(weapon), seconds, is_one_handed: false }

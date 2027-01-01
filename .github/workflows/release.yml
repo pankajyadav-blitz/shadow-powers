@@ -46,13 +46,15 @@ jobs:
       - run: cargo build --release -p shadow_powers --target x86_64-apple-darwin
       - run: |
           app=ShadowPowers.app/Contents
-          mkdir -p $app/MacOS
+          mkdir -p $app/MacOS $app/Resources
+          cp crates/shadow_powers/icon/icon.icns $app/Resources/
           lipo -create -output $app/MacOS/ShadowPowers target/{aarch64,x86_64}-apple-darwin/release/shadow_powers
           cat > $app/Info.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>
           <key>CFBundleExecutable</key><string>ShadowPowers</string>
           <key>CFBundleIdentifier</key><string>game.shadowpowers</string>
+          <key>CFBundleIconFile</key><string>icon</string>
           <key>CFBundleName</key><string>Shadow Powers</string>
           <key>NSHighResolutionCapable</key><true/>
           <key>NSLocalNetworkUsageDescription</key><string>Finds a friend's game on the same Wi-Fi.</string>

@@ -6,7 +6,7 @@ use glam::{Mat3, Quat, Vec3};
 use crate::error::MotionError;
 use crate::filters::smooth;
 use crate::joints::{Joint, Pose, Side};
-use crate::limb_pace::{Haste, LARGEST_ASKED_CHANGE, LimbPace, LimbRoom, UNSEEN_CHANGE};
+use crate::limb_pace::{Haste, LARGEST_ASKED_CHANGE, LARGEST_INTENDED_CHANGE, LimbPace, LimbRoom, UNSEEN_CHANGE};
 use crate::limb_reach::{LEG_LENGTH, bend_limb, softly_reached};
 use crate::settling::{LimbTurn, MotionLimits};
 use crate::skeleton::Skeleton;
@@ -67,8 +67,13 @@ const TRUNK: [Region; 4] = [Region::Pelvis, Region::Middle, Region::Chest, Regio
 // How a frame may ask limbs for a jump.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Suddenness {
-    // A blow or a roll is as fast as it wants.
-    Intended,
+    // A fist or a foot is as fast as the blow wants.
+    Striking,
+    // The same for the hands that throw, hold or protect.
+    Handling,
+    // The hand may jump, but an elbow that has flipped holds it back.
+    Tossing,
+    Rolling,
     Unexpected,
     NewAction,
     Interrupted,
@@ -110,6 +115,13 @@ enum BoneDriver {
     Region(Region),
     Finger { side: Side, is_thumb: bool, segment: usize },
     Parent,
+}
+
+// Which way a forearm points and the axis its elbow bends around.
+#[derive(Clone, Copy)]
+pub struct Forearm {
+    pub along: Vec3,
+    pub hinge: Vec3,
 }
 
 struct LimbRest {
@@ -341,6 +353,11 @@ impl FighterBody {
         forearm + self.region(Region::forearm(side)) * self.grip_from_elbow[side.index()]
     }
 
+    pub fn forearm(&self, side: Side) -> Forearm {
+        let frame = self.region(Region::forearm(side)) * self.arms[side.index()].lower_inverse.inverse();
+        Forearm { along: frame * Vec3::X, hinge: frame * Vec3::Z }
+    }
+
     pub fn shoulder_position(&self, side: Side) -> Vec3 {
         self.bone_positions[self.sides[side.index()].upper_arm]
     }
@@ -496,6 +513,16 @@ impl FighterBody {
         self.place_bones();
     }
 
+    // A hand that would rise into its own shoulder passes beside it.
+    pub fn raise_hand(&mut self, side: Side, height: f32) {
+        let shoulder = self.shoulder_position(side);
+        let raised = self.grip_position(side) + Vec3::Y * height - shoulder;
+        let level = raised.with_y(0.0);
+        let nearest_level = (FOLDED_ARM * FOLDED_ARM - raised.y * raised.y).max(0.0).sqrt();
+        let passing = level.normalize_or(Vec3::X * side.outward()) * level.length().max(nearest_level);
+        self.move_hand(side, shoulder + passing.with_y(raised.y));
+    }
+
     // The same for a foot, which keeps its own direction.
     pub fn move_foot(&mut self, side: Side, ankle: Vec3) {
         let index = side.index();
@@ -540,14 +567,18 @@ impl FighterBody {
             let arm = [elbow, placed(self.grip_position(side))];
             let leg = [knee, ankle];
             let (haste, allowed_change) = match suddenness {
-                Suddenness::Interrupted => (Haste::Surprised, Some(0.0)),
-                Suddenness::NewAction => (Haste::Surprised, Some(UNSEEN_CHANGE)),
-                Suddenness::Unexpected => (Haste::Calm, Some(LARGEST_ASKED_CHANGE)),
-                Suddenness::Intended => (Haste::Hurried, None),
+                Suddenness::Interrupted => (Haste::Surprised, 0.0),
+                Suddenness::NewAction => (Haste::Surprised, UNSEEN_CHANGE),
+                Suddenness::Unexpected => (Haste::Calm, LARGEST_ASKED_CHANGE),
+                Suddenness::Tossing => (Haste::Throwing, LARGEST_INTENDED_CHANGE),
+                Suddenness::Striking | Suddenness::Handling | Suddenness::Rolling => (Haste::Hurried, LARGEST_INTENDED_CHANGE),
             };
-            for (limb, asked) in [(index, arm), (2 + index, leg)] {
+            let arrives_as_asked = matches!(suddenness, Suddenness::Striking | Suddenness::Handling);
+            let may_hand_jump = arrives_as_asked || suddenness == Suddenness::Tossing;
+            let may_foot_jump = suddenness == Suddenness::Striking;
+            for (limb, asked, may_end_jump) in [(index, arm, may_hand_jump), (2 + index, leg, may_foot_jump)] {
                 let pace = &self.paces[limb];
-                if (haste == Haste::Calm && pace.has_to_rush(asked, seconds)) || allowed_change.is_some_and(|allowed| pace.has_to_jump(asked, allowed, seconds)) {
+                if (haste == Haste::Calm && pace.has_to_rush(asked, seconds)) || pace.has_to_jump(asked, allowed_change, may_end_jump, seconds) {
                     self.paces[limb].start_catching_up();
                 }
             }
@@ -555,8 +586,8 @@ impl FighterBody {
             let arm_room = LimbRoom { upper: self.upper_arm_length, lower: self.grip_from_elbow[index].length(), shortest: FOLDED_ARM, longest: self.arm_reach(side) * LONGEST_SHOWN_STRETCH, floor: (floor + BODY_THICKNESS).min(placed(self.grip_position(side)).y) };
             let leg_room = LimbRoom { upper: self.thigh_length, lower: self.calf_length, shortest: CLOSEST_ANKLE, longest: self.leg_length() * LONGEST_SHOWN_STRETCH, floor: self.paces[2 + index].lifted_floor(ankle_on_ground.min(ankle.y), ankle, seconds) };
             let forward = |joints: [Vec3; 3]| joints[0] + forward_turn(joints, leftward).unwrap_or(Quat::IDENTITY) * (joints[1] - joints[0]);
-            let shown_arm = self.paces[index].follow(shoulder, arm, &arm_room, haste, false, |joints| joints[1], seconds);
-            let shown_leg = self.paces[2 + index].follow(hip, leg, &leg_room, haste, planted[index], forward, seconds);
+            let shown_arm = self.paces[index].follow(shoulder, arm, &arm_room, haste, arrives_as_asked, false, |joints| joints[1], seconds);
+            let shown_leg = self.paces[2 + index].follow(hip, leg, &leg_room, haste, may_foot_jump, planted[index], forward, seconds);
             let turned_back = root_turn.inverse();
             let frames = |start: Vec3, asked: [Vec3; 2], [middle, end]: [Vec3; 2]| {
                 let hinge_of = |middle: Vec3, end: Vec3| (middle - start).cross(end - middle);

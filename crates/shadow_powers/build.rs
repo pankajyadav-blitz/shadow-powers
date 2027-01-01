@@ -26,4 +26,9 @@ fn main() {
     let target = Path::new(&env::var("OUT_DIR").unwrap()).join("bundled_files.rs");
     fs::write(target, format!("pub static BUNDLED_FILES: &[(&str, &[u8])] = &[\n{entries}];\n")).unwrap();
     println!("cargo::rerun-if-changed=assets");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let resources = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("icon/windows.res");
+        println!("cargo::rerun-if-changed=icon/windows.res");
+        println!("cargo::rustc-link-arg-bins={}", resources.display());
+    }
 }

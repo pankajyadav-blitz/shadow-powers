@@ -1,5 +1,6 @@
 #![cfg_attr(not(feature = "rehearsal"), windows_subsystem = "windows")]
 
+mod app_icon;
 mod arena;
 mod bundled_assets;
 mod canvas;
@@ -32,6 +33,8 @@ fn main() {
     trouble::show_trouble_in_a_window();
     let window = Window {
         title: "Shadow Powers".into(),
+        // Linux finds the icon of the app by this name.
+        name: Some("shadow-powers".into()),
         resolution: WindowResolution::new(1280, 720),
         present_mode: PresentMode::AutoVsync,
         resize_constraints: WindowResizeConstraints {
@@ -52,6 +55,7 @@ fn main() {
             primary_window: Some(window),
             ..default()
         }))
+        .add_plugins(app_icon::plugin)
         .add_plugins((
             bundled_assets::plugin,
             interface::plugin,

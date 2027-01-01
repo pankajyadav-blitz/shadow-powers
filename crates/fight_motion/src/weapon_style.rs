@@ -21,6 +21,18 @@ pub struct WeaponStyle {
     pub run_carry: RunCarry,
     pub lowest_corner: Vec3,
     pub highest_corner: Vec3,
+    pub pair_guard: Option<PairGuard>,
+    // Continues the forearm instead of pointing where the fighter aims.
+    pub sits_on_forearm: bool,
+}
+
+// How a pair of weapons changes the stance of every fighter who holds it. Wrists are seen from the neck.
+#[derive(Clone, Copy)]
+pub struct PairGuard {
+    pub wrists: [Vec3; 2],
+    pub elbows_out: f32,
+    pub depth: f32,
+    pub lean: f32,
 }
 
 // Where the right wrist (seen from the neck) and the weapon go while running.
@@ -65,6 +77,16 @@ const fn style(carry: Carry, edge: [f32; 2], guard_wrist: Option<Vec3>, guard_di
         run_carry,
         lowest_corner: box_corners[0],
         highest_corner: box_corners[1],
+        pair_guard: None,
+        sits_on_forearm: false,
+    }
+}
+
+const fn on_forearms(edge: [f32; 2], pair_guard: PairGuard, box_corners: [Vec3; 2]) -> WeaponStyle {
+    WeaponStyle {
+        pair_guard: Some(pair_guard),
+        sits_on_forearm: true,
+        ..style(Carry::Pair, edge, None, Vec3::Z, TUCKED_BACK, box_corners)
     }
 }
 
@@ -129,20 +151,22 @@ static GREATSWORD: WeaponStyle = style(
     [vec3(-0.185, -0.28, -0.027), vec3(0.185, 1.15, 0.027)],
 );
 static GLAIVE: WeaponStyle = style(
-    two_handed(440), [0.75, 1.25], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.35, 0.93), LEVELLED,
-    [vec3(-0.1, -0.85, -0.03), vec3(0.1, 1.25, 0.03)],
+    two_handed(500), [0.85, 1.3], Some(vec3(-0.12, -0.25, 0.33)), vec3(-0.14, 0.5, 0.85), LEVELLED,
+    [vec3(-0.111, -0.8, -0.051), vec3(0.109, 1.3, 0.048)],
 );
-static CLAWS: WeaponStyle = style(
-    Carry::Pair, [0.06, 0.32], None, vec3(0.05, 0.45, 0.89), TUCKED_BACK,
-    [vec3(-0.06, -0.06, -0.04), vec3(0.06, 0.32, 0.04)],
+static CLAWS: WeaponStyle = on_forearms(
+    [0.07, 0.345],
+    PairGuard { wrists: [vec3(0.18, -0.2, 0.44), vec3(-0.22, -0.28, 0.34)], elbows_out: 0.9, depth: -0.06, lean: 0.05 },
+    [vec3(-0.1, -0.019, -0.021), vec3(0.068, 0.347, 0.021)],
 );
 static KATANA: WeaponStyle = style(
-    two_handed(150), [0.1, 0.78], Some(vec3(-0.1, -0.36, 0.33)), vec3(0.02, 0.62, 0.78), TRAILING,
-    [vec3(-0.04, -0.24, -0.04), vec3(0.06, 0.78, 0.04)],
+    two_handed(150), [0.07, 0.765], Some(vec3(-0.17, -0.5, 0.2)), vec3(-0.3, -0.28, 0.91), TRAILING,
+    [vec3(-0.032, -0.232, -0.033), vec3(0.13, 0.768, 0.033)],
 );
-static TONFAS: WeaponStyle = style(
-    Carry::Pair, [0.05, 0.2], None, vec3(0.05, 0.6, 0.8), TUCKED_BACK,
-    [vec3(-0.03, -0.35, -0.03), vec3(0.03, 0.2, 0.03)],
+static TONFAS: WeaponStyle = on_forearms(
+    [0.05, 0.165],
+    PairGuard { wrists: [vec3(0.13, 0.03, 0.34), vec3(-0.15, 0.0, 0.24)], elbows_out: 0.15, depth: 0.0, lean: -0.02 },
+    [vec3(-0.085, -0.335, -0.022), vec3(0.072, 0.165, 0.022)],
 );
 
 pub fn style_of(weapon: Weapon) -> &'static WeaponStyle {

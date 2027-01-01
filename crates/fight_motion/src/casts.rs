@@ -1,7 +1,7 @@
 use fight_core::PowerKind;
 use glam::{Vec3, vec3};
 
-use crate::filters::smooth;
+use crate::filters::{Key, curve_through, smooth};
 use crate::joints::{Pose, Side};
 use crate::limb_reach::{lower_body, move_wrist, twist_upper_body};
 
@@ -10,6 +10,8 @@ const TOTAL_SECONDS: f32 = 0.72;
 const SUPER_CHARGE_SECONDS: f32 = 0.95;
 const SUPER_TOTAL_SECONDS: f32 = 2.5;
 const SUPER_SIZE: f32 = 1.2;
+// The shown hand trails behind its keys.
+const SOFTENING_LAG_SECONDS: f32 = 0.028;
 
 #[derive(Clone, Copy)]
 struct Stance {
@@ -85,30 +87,92 @@ static VOID: CastMotion = lasting(0.18, throwing(
     stance(vec3(0.2, 1.05, 0.12), vec3(-0.08, 1.16, 0.18), 0.14, -0.04, -0.3),
 ));
 
-fn motion_of(power: PowerKind) -> &'static CastMotion {
+// Seconds from the release, then the left and the right hand (leftward, up, forward), body depth, lean, and twist to the left.
+type CastKey = Key<9>;
+
+// From behind the right hip up over the head, as if both hands scooped the sand off the ground.
+const SAND_BLAST: &[CastKey] = &[
+    (-0.3, [0.2, 1.1, 0.25, -0.25, 1.0, 0.2, 0.05, 0.05, 0.0]), (-0.09, [-0.08, 0.62, 0.28, -0.46, 0.56, -0.02, 0.26, 0.3, -0.6]),
+    (0.03, [0.28, 1.15, 0.55, 0.0, 1.05, 0.62, 0.14, 0.12, 0.2]), (0.15, [0.5, 1.64, 0.35, 0.14, 1.7, 0.48, 0.02, -0.06, 0.5]), (0.42, [0.4, 1.3, 0.3, -0.05, 1.25, 0.4, 0.03, 0.0, 0.2]),
+];
+const SANDSTORM: &[CastKey] = &[
+    (-0.95, [0.2, 1.1, 0.3, -0.2, 1.1, 0.3, 0.05, 0.05, 0.0]), (-0.55, [0.2, 0.62, 0.36, -0.5, 0.6, 0.0, 0.26, 0.28, -0.5]), (-0.16, [0.46, 0.55, 0.12, -0.16, 0.55, 0.4, 0.32, 0.34, 0.5]),
+    (0.05, [0.52, 1.62, 0.3, -0.52, 1.62, 0.3, 0.02, -0.08, 0.0]), (0.36, [0.2, 1.82, 0.36, -0.58, 1.42, 0.14, 0.08, 0.02, -0.5]), (0.7, [0.58, 1.42, 0.14, -0.2, 1.82, 0.36, 0.08, 0.02, 0.5]),
+    (1.04, [0.2, 1.82, 0.36, -0.58, 1.42, 0.14, 0.08, 0.02, -0.5]), (1.36, [0.5, 1.4, 0.2, -0.3, 1.5, 0.3, 0.05, 0.0, 0.3]), (1.55, [0.3, 1.2, 0.3, -0.3, 1.2, 0.3, 0.04, 0.0, 0.0]),
+];
+const CROUCH_BEFORE_THE_LEAP: &[CastKey] = &[
+    (-0.3, [0.28, 1.0, 0.34, -0.28, 1.0, 0.34, 0.06, 0.1, 0.0]), (-0.12, [0.3, 0.66, 0.16, -0.3, 0.66, 0.16, 0.26, 0.34, 0.0]), (0.0, [0.3, 0.6, 0.02, -0.3, 0.6, 0.02, 0.3, 0.4, 0.0]),
+    (0.42, [0.3, 0.9, 0.3, -0.3, 0.9, 0.3, 0.05, 0.1, 0.0]),
+];
+const ROAR: &[CastKey] = &[
+    (-0.95, [0.26, 1.1, 0.34, -0.26, 1.1, 0.34, 0.05, 0.08, 0.0]), (-0.5, [-0.06, 0.95, 0.3, 0.06, 0.88, 0.36, 0.2, 0.4, 0.0]), (-0.12, [-0.1, 0.9, 0.28, 0.1, 0.84, 0.34, 0.26, 0.5, 0.0]),
+    (0.06, [0.66, 1.3, 0.1, -0.66, 1.3, 0.1, -0.1, -0.38, 0.0]), (0.45, [0.68, 1.42, 0.02, -0.68, 1.42, 0.02, -0.06, -0.46, 0.07]), (0.85, [0.7, 1.34, 0.06, -0.7, 1.34, 0.06, -0.08, -0.4, -0.07]),
+    (1.2, [0.66, 1.4, 0.04, -0.66, 1.4, 0.04, -0.08, -0.4, 0.0]), (1.55, [0.34, 1.05, 0.34, -0.34, 1.05, 0.34, 0.08, 0.1, 0.0]),
+];
+// A claw reaches out and drags the blood back to the chest.
+// The thread of blood runs from the left hand for 0.45 s, so that hand stays out.
+const BLOOD_DRAIN: &[CastKey] = &[
+    (-0.3, [0.2, 1.2, 0.2, -0.16, 1.2, 0.3, 0.04, 0.0, 0.0]), (-0.1, [0.34, 1.42, -0.18, -0.14, 1.28, 0.38, 0.1, -0.08, 0.5]), (0.02, [0.04, 1.42, 0.64, -0.3, 1.08, 0.04, 0.1, 0.16, -0.4]),
+    (0.12, [0.04, 1.42, 0.66, -0.32, 1.06, 0.0, 0.12, 0.18, -0.44]), (0.32, [0.1, 1.34, 0.46, -0.28, 1.08, 0.06, 0.14, 0.0, -0.12]), (0.42, [0.14, 1.28, 0.4, -0.26, 1.1, 0.12, 0.12, -0.05, 0.0]),
+];
+const CRIMSON_BLOOM: &[CastKey] = &[
+    (-0.95, [0.16, 1.2, 0.3, -0.2, 1.2, 0.2, 0.04, 0.0, 0.0]), (-0.5, [0.06, 0.9, 0.34, -0.06, 0.86, 0.34, 0.16, 0.24, 0.0]), (-0.14, [0.3, 1.4, -0.14, -0.3, 1.4, -0.14, 0.1, -0.14, 0.0]),
+    (0.04, [0.2, 1.46, 0.6, -0.2, 1.46, 0.6, 0.12, 0.18, 0.0]), (0.34, [0.24, 1.1, 0.2, -0.14, 1.46, 0.58, 0.14, 0.04, 0.35]), (0.66, [0.14, 1.46, 0.58, -0.24, 1.1, 0.2, 0.14, 0.04, -0.35]),
+    (0.98, [0.24, 1.1, 0.2, -0.14, 1.46, 0.58, 0.14, 0.04, 0.35]), (1.28, [0.5, 1.55, 0.12, -0.5, 1.55, 0.12, 0.04, -0.14, 0.0]), (1.55, [0.25, 1.15, 0.25, -0.25, 1.15, 0.25, 0.04, 0.0, 0.0]),
+];
+// The fuse is lit in front of the chest before the arm goes back.
+const TIME_BOMB: &[CastKey] = &[
+    (-0.3, [0.06, 1.14, 0.34, -0.08, 1.14, 0.34, 0.06, 0.1, 0.0]), (-0.21, [0.06, 1.16, 0.34, -0.03, 1.24, 0.34, 0.06, 0.12, 0.05]), (-0.07, [0.16, 1.45, 0.42, -0.36, 1.66, -0.2, 0.1, -0.12, -0.6]),
+    (0.03, [0.28, 1.1, 0.1, -0.1, 1.74, 0.5, 0.06, 0.14, 0.3]), (0.13, [0.3, 1.0, -0.04, 0.08, 1.1, 0.5, 0.14, 0.3, 0.5]), (0.42, [0.26, 1.1, 0.15, -0.1, 1.05, 0.36, 0.06, 0.1, 0.2]),
+];
+const BOMB_RAIN: &[CastKey] = &[
+    (-0.95, [0.06, 1.14, 0.34, -0.08, 1.14, 0.34, 0.06, 0.1, 0.0]), (-0.6, [0.06, 1.16, 0.34, -0.02, 1.26, 0.34, 0.08, 0.14, 0.05]), (-0.4, [0.06, 1.14, 0.34, -0.06, 1.16, 0.36, 0.08, 0.14, 0.0]), (-0.14, [0.18, 1.45, 0.4, -0.36, 1.62, -0.18, 0.12, -0.12, -0.6]),
+    (0.03, [0.3, 1.3, 0.0, -0.08, 1.74, 0.5, 0.06, 0.14, 0.3]), (0.26, [0.36, 1.62, -0.18, -0.16, 1.2, 0.42, 0.12, -0.08, 0.6]), (0.43, [0.08, 1.74, 0.5, -0.3, 1.3, 0.0, 0.06, 0.14, -0.3]),
+    (0.66, [0.16, 1.2, 0.42, -0.36, 1.62, -0.18, 0.12, -0.08, -0.6]), (0.83, [0.3, 1.3, 0.0, -0.08, 1.74, 0.5, 0.06, 0.14, 0.3]), (1.06, [0.36, 1.62, -0.18, -0.16, 1.2, 0.42, 0.12, -0.08, 0.6]),
+    (1.23, [0.08, 1.74, 0.5, -0.3, 1.2, 0.05, 0.06, 0.16, -0.3]), (1.55, [0.2, 1.1, 0.34, -0.24, 1.1, 0.3, 0.06, 0.08, 0.0]),
+];
+
+enum PowerMotion {
+    Stances(&'static CastMotion),
+    Keyed(&'static [CastKey]),
+}
+
+fn motion_of(power: PowerKind) -> PowerMotion {
     use PowerKind::*;
+    use PowerMotion::*;
     match power {
-        Fireball | FireBeam => &FIRE,
-        LightningStrike | LightningStorm => &LIGHTNING,
-        IceTrail | IceEruption | Shockwave | FallingBoulders => &GROUND,
-        WindBlade | Tornado | SandBlast | Sandstorm => &WIND,
-        PoisonCloud | VenomRain => &POISON,
-        IronCharge | IronStorm | TigerPounce | TigerHunt => &IRON,
-        ShadowStep | ShadowClones => &SHADOW,
-        SunFlare | SolarRain => &SUN,
-        SpiritTrident | TridentRain | TimeBomb | BombRain => &JAVELIN,
-        TideWave | Maelstrom => &TIDE,
-        VoidPull | Eclipse | BloodDrain | CrimsonBloom => &VOID,
+        Fireball | FireBeam => Stances(&FIRE),
+        LightningStrike | LightningStorm => Stances(&LIGHTNING),
+        IceTrail | IceEruption | Shockwave | FallingBoulders => Stances(&GROUND),
+        WindBlade | Tornado => Stances(&WIND),
+        PoisonCloud | VenomRain => Stances(&POISON),
+        IronCharge | IronStorm => Stances(&IRON),
+        ShadowStep | ShadowClones => Stances(&SHADOW),
+        SunFlare | SolarRain => Stances(&SUN),
+        SpiritTrident | TridentRain => Stances(&JAVELIN),
+        TideWave | Maelstrom => Stances(&TIDE),
+        VoidPull | Eclipse => Stances(&VOID),
+        SandBlast => Keyed(SAND_BLAST),
+        Sandstorm => Keyed(SANDSTORM),
+        TigerPounce => Keyed(CROUCH_BEFORE_THE_LEAP),
+        TigerHunt => Keyed(ROAR),
+        BloodDrain => Keyed(BLOOD_DRAIN),
+        CrimsonBloom => Keyed(CRIMSON_BLOOM),
+        TimeBomb => Keyed(TIME_BOMB),
+        BombRain => Keyed(BOMB_RAIN),
     }
 }
 
 pub fn pose_cast(pose: &mut Pose, power: PowerKind, seconds: f32) {
-    let motion = motion_of(power);
     let is_super = power.is_super();
     let (charge_seconds, total_seconds) = if is_super {
         (SUPER_CHARGE_SECONDS, SUPER_TOTAL_SECONDS)
     } else {
         (CHARGE_SECONDS, TOTAL_SECONDS)
+    };
+    let motion = match motion_of(power) {
+        PowerMotion::Keyed(keys) => return pose_keyed_cast(pose, keys, seconds - charge_seconds, total_seconds - charge_seconds),
+        PowerMotion::Stances(motion) => motion,
     };
     let weight = (seconds / 0.14).min((total_seconds - seconds) / 0.2).clamp(0.0, 1.0);
     let release = smooth((seconds - charge_seconds + 0.07) / motion.release_seconds);
@@ -126,6 +190,17 @@ pub fn pose_cast(pose: &mut Pose, power: PowerKind, seconds: f32) {
             target.x += (seconds * 70.0).sin() * 0.008;
         }
         move_wrist(pose, side, target, weight, 0.6);
+    }
+}
+
+fn pose_keyed_cast(pose: &mut Pose, keys: &[CastKey], from_release: f32, ends: f32) {
+    let starts = keys[0].0;
+    let weight = smooth((from_release - starts) / 0.14) * smooth((ends - from_release) / 0.2);
+    let [left_x, left_y, left_z, right_x, right_y, right_z, depth, lean, twist] = curve_through(keys, from_release + SOFTENING_LAG_SECONDS);
+    lower_body(pose, depth * weight, lean * weight);
+    twist_upper_body(pose, twist * weight);
+    for (side, hand) in Side::BOTH.into_iter().zip([vec3(left_x, left_y, left_z), vec3(right_x, right_y, right_z)]) {
+        move_wrist(pose, side, hand, weight, 0.6);
     }
 }
 

@@ -3,7 +3,9 @@ use std::collections::VecDeque;
 use fight_core::Weapon;
 use glam::{Mat3, Quat, Vec3};
 
+use crate::body::Forearm;
 use crate::filters::TurnPursuit;
+use crate::joints::Side;
 use crate::nunchaku::SwingingStick;
 use crate::weapon_style::{Carry, WeaponStyle, style_of};
 
@@ -60,6 +62,8 @@ fn nearest_clear_rise(wanted: f32, depth: impl Fn(f32) -> f32) -> f32 {
 
 pub struct WeaponMoment {
     pub grips: [Vec3; 2],
+    // Turned like the world.
+    pub forearms: [Forearm; 2],
     pub root_turn: Quat,
     pub is_swinging: bool,
     pub strikes_with_left: bool,
@@ -128,29 +132,32 @@ impl HeldWeapon {
         let lying = wanted.y * (1.0 - self.flatness);
         let tilted = |rise: f32| {
             // A swing that would pass through the ground goes around the right side of the body instead.
-            let around = root_turn * Vec3::NEG_X * (rise - wanted.y).abs();
-            let level = (Vec3::new(wanted.x, 0.0, wanted.z) + around).normalize_or(root_turn * Vec3::Z);
-            (level * (1.0 - rise * rise).max(0.0).sqrt() + Vec3::Y * rise).normalize_or(Vec3::Y)
+            risen(wanted, rise, root_turn * Vec3::NEG_X, root_turn)
         };
-        let depth = |rise: f32| {
-            let rotation = Quat::from_mat3(&self.blade_axes(tilted(rise), root_turn));
-            self.depth_below_ground(Vec3::Y * grip_height, rotation)
-        };
+        let depth = |rise: f32| self.depth_below_ground(Vec3::Y * grip_height, self.turn_along(tilted(rise), root_turn));
         tilted(nearest_clear_rise(lying, depth))
     }
 
     // How far the hands have to rise so that the weapon does not enter the ground.
-    pub fn missing_height(&self, grip: Vec3, root_turn: Quat) -> f32 {
-        self.depth_below_ground(grip, Quat::from_mat3(&self.blade_axes(self.world_direction, root_turn)))
+    pub fn missing_height(&self, grip: Vec3, forearm: Forearm, side: Side, root_turn: Quat) -> f32 {
+        self.depth_below_ground(grip, self.turn_in_hand(grip, forearm, side, root_turn).1)
     }
 
-    fn blade_axes(&self, direction: Vec3, root_turn: Quat) -> Mat3 {
-        let sideways = (root_turn * Vec3::X).lerp(Vec3::Y, self.flatness);
-        let across = direction
-            .cross(sideways)
-            .try_normalize()
-            .unwrap_or_else(|| direction.cross(root_turn * Vec3::Z).normalize_or(root_turn * Vec3::X));
-        Mat3::from_cols(across, direction, across.cross(direction))
+    fn turn_along(&self, direction: Vec3, root_turn: Quat) -> Quat {
+        blade_turn(direction, (root_turn * Vec3::X).lerp(Vec3::Y, self.flatness), root_turn)
+    }
+
+    // Where the weapon in this hand points, and how it is turned.
+    fn turn_in_hand(&self, grip: Vec3, forearm: Forearm, side: Side, root_turn: Quat) -> (Vec3, Quat) {
+        if !self.style.sits_on_forearm {
+            return (self.world_direction, self.turn_along(self.world_direction, root_turn));
+        }
+        let outward = root_turn * Vec3::X * side.outward();
+        let turned = |rise: f32| {
+            let direction = if rise == forearm.along.y { forearm.along } else { risen(forearm.along, rise, outward, root_turn) };
+            (direction, blade_turn(direction, -forearm.hinge, root_turn))
+        };
+        turned(nearest_clear_rise(forearm.along.y, |rise| self.depth_below_ground(grip, turned(rise).1)))
     }
 
     fn depth_below_ground(&self, grip: Vec3, rotation: Quat) -> f32 {
@@ -167,16 +174,16 @@ impl HeldWeapon {
         if !self.style.is_held() {
             return;
         }
-        let direction = self.world_direction;
-        let rotation = Quat::from_mat3(&self.blade_axes(direction, moment.root_turn));
-        let held_at = |grip: Vec3| WeaponTransform {
-            translation: grip + Vec3::Y * self.depth_below_ground(grip, rotation),
-            rotation,
-            scale: self.style.scale,
+        let held_in = |side: Side| {
+            let grip = moment.grips[side.index()];
+            let (direction, rotation) = self.turn_in_hand(grip, moment.forearms[side.index()], side, moment.root_turn);
+            let translation = grip + Vec3::Y * self.depth_below_ground(grip, rotation);
+            (direction, WeaponTransform { translation, rotation, scale: self.style.scale })
         };
-        let [left, right] = moment.grips;
-        self.transforms = [Some(held_at(right)), (self.style.carry == Carry::Pair).then(|| held_at(left))];
-        let striking_grip = if moment.strikes_with_left && self.style.carry == Carry::Pair { left } else { right };
+        let is_pair = self.style.carry == Carry::Pair;
+        let striking_side = if moment.strikes_with_left && is_pair { Side::Left } else { Side::Right };
+        let (striking_grip, direction) = (moment.grips[striking_side.index()], held_in(striking_side).0);
+        self.transforms = [Some(held_in(Side::Right).1), is_pair.then(|| held_in(Side::Left).1)];
         let mut edge = self.style.edge.map(|distance| striking_grip + direction * distance);
         if let Some(stick) = &mut self.loose_stick {
             stick.update(edge[1], seconds);
@@ -198,6 +205,20 @@ impl HeldWeapon {
             self.trail.push_back(TrailSample { base: edge[0].lerp(edge[1], 0.4), tip: edge[1], age_seconds: 0.0 });
         }
     }
+}
+
+// The wanted direction at another steepness, swung around on the given side.
+fn risen(wanted: Vec3, rise: f32, aside: Vec3, root_turn: Quat) -> Vec3 {
+    let level = (wanted.with_y(0.0) + aside * (rise - wanted.y).abs()).normalize_or(root_turn * Vec3::Z);
+    (level * (1.0 - rise * rise).max(0.0).sqrt() + Vec3::Y * rise).normalize_or(Vec3::Y)
+}
+
+fn blade_turn(direction: Vec3, sideways: Vec3, root_turn: Quat) -> Quat {
+    let across = direction
+        .cross(sideways)
+        .try_normalize()
+        .unwrap_or_else(|| direction.cross(root_turn * Vec3::Z).normalize_or(root_turn * Vec3::X));
+    Quat::from_mat3(&Mat3::from_cols(across, direction, across.cross(direction)))
 }
 
 fn depth_below_ground(style: &WeaponStyle, grip: Vec3, rotation: Quat) -> f32 {

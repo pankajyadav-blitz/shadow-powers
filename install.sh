@@ -10,19 +10,32 @@ if command -v apt-get >/dev/null; then
     sudo apt-get install -y curl "$sound" libwayland-client0 libxkbcommon-x11-0 mesa-vulkan-drivers
 fi
 
-mkdir -p "$folder" "$HOME/.local/share/applications"
+icons="$HOME/.local/share/icons/hicolor/256x256/apps"
+entry="$HOME/.local/share/applications/shadow-powers.desktop"
+mkdir -p "$folder" "$icons" "$HOME/.local/share/applications"
 echo "Downloading Shadow Powers..."
 curl -fL --retry 3 -o "$game.download" https://github.com/pankajyadav-blitz/shadow-powers/releases/latest/download/ShadowPowers-linux
 chmod +x "$game.download"
 mv "$game.download" "$game"
 
-cat > "$HOME/.local/share/applications/shadow-powers.desktop" <<ENTRY
+curl -fsSL --retry 3 -o "$icons/shadow-powers.png" https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/crates/shadow_powers/icon/icon_256.png || true
+
+cat > "$entry" <<ENTRY
 [Desktop Entry]
 Type=Application
 Name=Shadow Powers
 Exec=$game
+Icon=$icons/shadow-powers.png
+StartupWMClass=shadow-powers
 Categories=Game;
 ENTRY
+
+desktop=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+if [ -d "$desktop" ] && [ "$desktop" != "$HOME" ]; then
+    cp "$entry" "$desktop/shadow-powers.desktop"
+    chmod +x "$desktop/shadow-powers.desktop"
+    gio set "$desktop/shadow-powers.desktop" metadata::trusted true 2>/dev/null || true
+fi
 
 echo "Done. Next time, open Shadow Powers from your apps, or run: $game"
 exec "$game"

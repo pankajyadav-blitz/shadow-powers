@@ -155,7 +155,7 @@ impl Emote {
     }
 }
 
-fn shift_above_feet(pose: &mut Pose, offset: Vec3) {
+pub fn shift_above_feet(pose: &mut Pose, offset: Vec3) {
     for joint in pose.upper_body_mut() {
         *joint += offset;
     }

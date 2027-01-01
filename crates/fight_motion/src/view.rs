@@ -48,6 +48,7 @@ pub struct FighterView {
     pub(crate) is_frozen: bool,
     pub(crate) is_grounded: bool,
     pub(crate) is_limping: bool,
+    pub(crate) is_slowed: bool,
     // How fast the fight runs compared with real time; None while a change of state hides it.
     pub(crate) fight_rate: Option<f32>,
     pub(crate) path: TickPath,
@@ -120,6 +121,7 @@ impl FighterView {
             is_frozen: shown.frozen_centiticks > 0,
             is_grounded: shown.is_grounded(),
             is_limping: shown.limping_centiticks > 0,
+            is_slowed: shown.slowed_centiticks > 0,
             fight_rate: is_steady.then_some(elapsed as f32 / CENTITICKS_PER_TICK as f32),
             path: TickPath {
                 from: place(before.spot, before.height_um),
@@ -155,6 +157,7 @@ impl FighterView {
             is_frozen: false,
             is_grounded: true,
             is_limping: false,
+            is_slowed: false,
             fight_rate: Some(1.0),
             path: TickPath { from: Vec3::ZERO, to: Vec3::ZERO, share: 0.0, is_teleport: false },
         }

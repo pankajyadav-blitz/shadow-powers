@@ -183,13 +183,14 @@ impl Settling {
         shown.normalize_or(direction)
     }
 
-    pub fn notice_strike(&mut self, limb: StrikingLimb, end: Vec3, seconds: f32) {
+    // The correction comes again every frame, so its speed must not be carried on as well.
+    pub fn notice_strike(&mut self, limb: StrikingLimb, end: Vec3) {
         let Some(before) = &mut self.before else {
             return;
         };
         match limb {
-            StrikingLimb::Hand(side) => before.grips[side.index()].notice_moved(end, seconds),
-            StrikingLimb::Foot(side) => before.toes[side.index()].notice_moved(end, seconds),
+            StrikingLimb::Hand(side) => before.grips[side.index()].notice_shown(end),
+            StrikingLimb::Foot(side) => before.toes[side.index()].notice_shown(end),
         }
     }
 

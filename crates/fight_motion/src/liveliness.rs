@@ -1,0 +1,115 @@
+use fight_core::FighterState;
+use glam::{Quat, Vec3, vec3};
+
+use crate::choreography::Moment;
+use crate::filters::{Key, curve_through, smooth};
+use crate::gait::Gait;
+use crate::joints::{Joint, Pose, Side};
+use crate::limb_reach::{lean_body, lower_body, move_ankle, twist_upper_body};
+use crate::moves::{Clip, MoveLibrary, StrikingLimb};
+use crate::personality::shift_above_feet;
+use crate::strike_motion::StrikeMoment;
+use crate::weapon_style::uses_whole_body_clip;
+
+const BREATH_METRES: f32 = 0.007;
+const BREATH_SPEED: f32 = 2.1;
+const PANTING_METRES: f32 = 0.016;
+const PANTING_SPEED: f32 = 5.2;
+const WEIGHT_SHIFT_METRES: f32 = 0.014;
+const WEIGHT_SHIFT_SPEED: f32 = 0.83;
+const HIPS_SWAY: f32 = 0.06;
+const EXHAUSTED_LEAN: f32 = 0.09;
+const EXHAUSTED_DIP: f32 = 0.03;
+const HANGING_HANDS: f32 = 0.07;
+const SPARED_LEG_SHIFT: f32 = 0.045;
+const LIGHT_BLOW: f32 = 0.7;
+const HEAVY_BLOW: f32 = 1.15;
+const HEAVY_DIP: f32 = 0.13;
+const HEAVY_LEAN: f32 = 0.16;
+const SETTLING_RATE: f32 = 7.5;
+const SETTLING_SPEED: f32 = 13.0;
+const SETTLES_BEFORE_END: f32 = 0.16;
+// The blade is still on its target until then.
+const SETTLING_STARTS_AFTER_IMPACT: f32 = 0.1;
+
+// Seconds from the impact, then how far the hips have turned into the blow, how far the chest has, and metres forward.
+const HIPS_LEAD_SHOULDERS: &[Key<3>] = &[
+    (-0.36, [0.0, 0.0, 0.0]), (-0.17, [-0.3, -0.1, -0.035]), (-0.05, [0.3, -0.06, 0.025]), (0.04, [0.38, 0.08, 0.03]), (0.16, [0.22, 0.15, 0.02]), (0.36, [0.0, 0.0, 0.0]),
+];
+
+// What a fighter's body does besides the move itself.
+pub fn enliven(pose: &mut Pose, moves: &MoveLibrary, moment: &Moment) {
+    if moment.airborne.is_some() {
+        return;
+    }
+    match &moment.strike {
+        Some(strike) => throw_weight_into_blow(pose, moves, strike),
+        None if moment.state == FighterState::Stand => breathe_and_sway(pose, &moment.gait, moment.guard_seconds),
+        None => {}
+    }
+}
+
+fn breathe_and_sway(pose: &mut Pose, gait: &Gait, clock: f32) {
+    let calm = 1.0 - gait.run_share();
+    let standing = 1.0 - gait.weight;
+    let exhaustion = gait.exhaustion;
+    let aside = (clock * WEIGHT_SHIFT_SPEED).sin() * WEIGHT_SHIFT_METRES - gait.limp * SPARED_LEG_SHIFT;
+    shift_above_feet(pose, Vec3::X * (aside * standing));
+    turn_hips_on_feet(pose, (clock * WEIGHT_SHIFT_SPEED * 0.61 + 1.0).sin() * HIPS_SWAY * standing);
+    lower_body(pose, EXHAUSTED_DIP * exhaustion * calm, EXHAUSTED_LEAN * exhaustion * calm);
+    let quiet_breath = (clock * BREATH_SPEED).sin() * BREATH_METRES;
+    let panting = (clock * PANTING_SPEED).sin() * PANTING_METRES;
+    let breath = (quiet_breath + (panting - quiet_breath) * exhaustion) * calm;
+    for joint in [Joint::Neck, Joint::Head, Joint::LeftShoulder, Joint::RightShoulder] {
+        pose[joint] += vec3(0.0, breath, breath * 0.4);
+    }
+    for side in Side::BOTH {
+        let shoulder_moves = vec3(0.0, breath, breath * 0.4);
+        let hanging = Vec3::NEG_Y * (HANGING_HANDS * exhaustion * calm);
+        pose[side.elbow()] += shoulder_moves + hanging * 0.4;
+        for joint in [side.wrist(), side.hand()] {
+            pose[joint] += shoulder_moves * 0.6 + hanging;
+        }
+    }
+}
+
+fn throw_weight_into_blow(pose: &mut Pose, moves: &MoveLibrary, strike: &StrikeMoment) {
+    if !strike.is_grounded {
+        return;
+    }
+    let (impact, duration) = (moves.impact_seconds(strike.clip), moves.duration_seconds(strike.clip));
+    let from_impact = strike.seconds - impact;
+    let is_heavy = strike.spec.knocks_down || strike.spec.breaks_block;
+    if !uses_whole_body_clip(strike.spec, strike.clip) {
+        let [hips, chest, forward] = curve_through(HIPS_LEAD_SHOULDERS, from_impact);
+        let size = if is_heavy { HEAVY_BLOW } else { LIGHT_BLOW } * smooth(strike.seconds / 0.1) * smooth((duration - strike.seconds) / SETTLES_BEFORE_END);
+        let way = leftward_turn(strike);
+        shift_above_feet(pose, Vec3::Z * (forward * size));
+        turn_hips_on_feet(pose, hips * size * way);
+        twist_upper_body(pose, chest * size * way);
+    }
+    let settling_seconds = from_impact - SETTLING_STARTS_AFTER_IMPACT;
+    if is_heavy && settling_seconds > 0.0 {
+        let swing = (-settling_seconds * SETTLING_RATE).exp() * (settling_seconds * SETTLING_SPEED).sin() * smooth((duration - strike.seconds) / SETTLES_BEFORE_END);
+        lower_body(pose, HEAVY_DIP * swing.max(-0.02), 0.0);
+        lean_body(pose, Vec3::Z * (HEAVY_LEAN * swing));
+    }
+}
+
+// A right fist turns the body to the left.
+fn leftward_turn(strike: &StrikeMoment) -> f32 {
+    let hand = match strike.limb() {
+        StrikingLimb::Hand(Side::Left) => -1.0,
+        _ => 1.0,
+    };
+    if strike.clip == Clip::BackSwing { -hand } else { hand }
+}
+
+fn turn_hips_on_feet(pose: &mut Pose, angle: f32) {
+    let (hips, turn) = (pose[Joint::Hips], Quat::from_rotation_y(angle));
+    for side in Side::BOTH {
+        let ankle = pose[side.ankle()];
+        pose[side.hip()] = hips + turn * (pose[side.hip()] - hips);
+        move_ankle(pose, side, ankle, 1.0);
+    }
+}

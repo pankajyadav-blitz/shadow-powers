@@ -4,7 +4,7 @@ use std::sync::Arc;
 use fight_core::{FighterName, FighterState, HitZone, StrikeKind, Weapon};
 use glam::{Quat, Vec3, vec3};
 
-use crate::body::{FighterBody, PoseOptions, Region, Suddenness};
+use crate::body::{FighterBody, Forearm, PoseOptions, Region, Suddenness};
 use crate::choreography::{Airborne, Moment, compose_pose, join_hands};
 use crate::cloth::{ClothMotion, ClothStrip, strips_worn_by};
 use crate::error::MotionError;
@@ -16,6 +16,7 @@ use crate::gait::{Gait, Movement};
 use crate::gestures::tossing_side;
 use crate::held_weapon::{HeldWeapon, TrailSample, WeaponMoment, WeaponTransform};
 use crate::joints::{JOINT_COUNT, Joint, Pose, Side};
+use crate::liveliness::enliven;
 use crate::moves::{Clip, MoveLibrary, StrikingLimb};
 use crate::ragdoll::{Ragdoll, push_from_hit};
 use crate::settling::{MotionLimits, Settling};
@@ -39,6 +40,9 @@ const PARRY_FLOURISH_SECONDS: f32 = 0.28;
 const RUSH_STRIDE_METRES: f32 = 1.9;
 const WIND_STRENGTH: f32 = 5.0;
 const BLOCKED_PUSH: f32 = 0.9;
+const LIGHTEST_PUSH: f32 = 1.3;
+const PUSH_PER_DAMAGE: f32 = 0.32;
+const HARDEST_PUSH: f32 = 6.8;
 const SMALLEST_BLOW: f32 = 0.5;
 const BLOW_MEMORY_SECONDS: f32 = 0.25;
 const SHOWN_SWING_SECONDS: f32 = 0.17;
@@ -88,6 +92,7 @@ const GETTING_UP_HEADING_RATE: f32 = 9.0;
 const STAYS_DOWN_SECONDS: f32 = 0.3;
 const HAND_WIDTH_ON_HANDLE: f32 = 0.09;
 const ARM_STRETCH: f32 = 0.95;
+const CASTING_ARM_SHARE: f32 = 0.6;
 
 const BLOCK_DIRECTION: Vec3 = vec3(0.5, 0.8, 0.3);
 const PARRY_DIRECTION: Vec3 = vec3(-0.55, 0.8, 0.2);
@@ -226,6 +231,7 @@ pub struct Puppet {
     settled_direction: Vec3,
     blade_aim: f32,
     blade_target: Vec3,
+    striking_side: Side,
     above_fight: f32,
     raised: f32,
     lifted_joints: f32,
@@ -292,6 +298,7 @@ impl Puppet {
             settled_direction: Vec3::Y,
             blade_aim: 0.0,
             blade_target: Vec3::ZERO,
+            striking_side: Side::Right,
             above_fight: 0.0,
             raised: 0.0,
             lifted_joints: 0.0,
@@ -484,6 +491,7 @@ impl Puppet {
             travelled: from_world * (moved * LEVEL),
             is_stepping,
             is_limping: view.is_limping,
+            is_slowed: view.is_slowed,
             pose_scale: self.body.pose_scale,
             run: self.moves.run,
         };
@@ -596,7 +604,7 @@ impl Puppet {
             return self.flinch.strike(zone, away, BLOCKED_PUSH);
         }
         let sideways = (self.random_share() - 0.5) * 0.3;
-        self.flinch.strike(zone, Quat::from_rotation_y(sideways) * away, (1.6 + damage * 0.26).min(5.5));
+        self.flinch.strike(zone, Quat::from_rotation_y(sideways) * away, (LIGHTEST_PUSH + damage * PUSH_PER_DAMAGE).min(HARDEST_PUSH));
     }
 
     fn notice_parry(&mut self, view: &FighterView, opponent: &FighterView, timing: Timing) {
@@ -677,7 +685,9 @@ impl Puppet {
             let mut pose = if self.is_presenting {
                 emote_pose(&self.personality().emote.moment(self.guard_seconds), self.guard_seconds)
             } else {
-                compose_pose(&self.moves, &moment)
+                let mut pose = compose_pose(&self.moves, &moment);
+                enliven(&mut pose, &self.moves, &moment);
+                pose
             };
             self.takeover.apply(&mut pose, timing.fight_seconds);
             pose
@@ -741,7 +751,10 @@ impl Puppet {
         let suddenness = match view.state {
             FighterState::Stunned | FighterState::Fallen if self.since_new_action < NEW_ACTION_SECONDS => Suddenness::Interrupted,
             _ if self.since_new_action < NEW_ACTION_SECONDS => Suddenness::NewAction,
-            FighterState::Strike | FighterState::Tossing | FighterState::Dodging | FighterState::Throwing | FighterState::Held | FighterState::Protecting => Suddenness::Intended,
+            FighterState::Strike => Suddenness::Striking,
+            FighterState::Tossing => Suddenness::Tossing,
+            FighterState::Throwing | FighterState::Held | FighterState::Protecting => Suddenness::Handling,
+            FighterState::Dodging => Suddenness::Rolling,
             _ => Suddenness::Unexpected,
         };
         let has_moved_an_arm = self.body.pace_limbs(root_turn, self.above_fight, self.above_fight - self.root.y, self.footwork.planted_feet(), suddenness, timing.seconds);
@@ -909,7 +922,11 @@ impl Puppet {
         let aim = strike.map_or(0.0, |strike| strike.aim_weight(&self.moves));
         self.blade_aim += (aim - self.blade_aim).clamp(-FASTEST_BLADE_AIM * seconds, FASTEST_BLADE_AIM * seconds);
         if let Some(strike) = strike {
-            let grip = self.body.grip_position(Side::Right);
+            self.striking_side = match strike.limb() {
+                StrikingLimb::Hand(side) if self.weapon.style.carry == Carry::Pair => side,
+                _ => Side::Right,
+            };
+            let grip = self.body.grip_position(if self.weapon.style.sits_on_forearm { self.striking_side } else { Side::Right });
             let target = strike.nearest_target(grip / self.body.pose_scale) * self.body.pose_scale;
             self.blade_target = self.root + root_turn * target;
         }
@@ -951,7 +968,7 @@ impl Puppet {
                 self.body.toe_position(side)
             }
         };
-        self.settling.notice_strike(limb, root_turn * end + Vec3::Y * self.above_fight, seconds);
+        self.settling.notice_strike(limb, root_turn * end + Vec3::Y * self.above_fight);
     }
 
     fn aim_weapon(&mut self, view: &FighterView, strike: Option<&StrikeMoment>, pose: &Pose, seconds: f32) {
@@ -972,6 +989,11 @@ impl Puppet {
             match view.state {
                 FighterState::Fallen => ((pose[Joint::RightWrist] - pose[Joint::RightElbow]).normalize_or(Vec3::Z), 16.0),
                 FighterState::Victory => (self.personality().victory.weapon_direction(), 26.0),
+                // A weapon in a casting hand goes along with the arm.
+                FighterState::Cast | FighterState::Super => {
+                    let along_the_arm = (pose[Joint::RightWrist] - pose[Joint::RightElbow]).normalize_or(Vec3::Z);
+                    (self.weapon.style.guard_direction.normalize().lerp(along_the_arm, CASTING_ARM_SHARE).normalize_or(Vec3::Y), 26.0)
+                }
                 FighterState::Throwing => (THROWING_DIRECTION.normalize(), 26.0),
                 _ => {
                     let style = self.weapon.style;
@@ -1048,6 +1070,17 @@ impl Puppet {
         Side::BOTH.map(|side| self.root + root_turn * self.body.grip_position(side))
     }
 
+    // The weapon on a striking forearm turns with the blow toward the body it hits.
+    fn world_forearms(&self, root_turn: Quat) -> [Forearm; 2] {
+        Side::BOTH.map(|side| {
+            let forearm = self.body.forearm(side);
+            let along = root_turn * forearm.along;
+            let aim = if side == self.striking_side { self.blade_aim } else { 0.0 };
+            let toward_target = (self.blade_target - self.world_grips(root_turn)[side.index()]).normalize_or(along);
+            Forearm { along: along.lerp(toward_target, aim).normalize_or(along), hinge: root_turn * forearm.hinge }
+        })
+    }
+
     fn hold_weapon(&mut self, root_turn: Quat, seconds: f32) {
         if !self.weapon.style.is_held() {
             return;
@@ -1079,10 +1112,9 @@ impl Puppet {
         self.weapon.world_direction = self.weapon.clear_direction(self.weapon.world_direction, self.world_grips(root_turn), root_turn);
         let holding: &[Side] = if self.weapon.style.carry == Carry::Pair { &Side::BOTH } else { &[Side::Right] };
         for &side in holding {
-            let missing = self.weapon.missing_height(self.world_grips(root_turn)[side.index()], root_turn);
+            let missing = self.weapon.missing_height(self.world_grips(root_turn)[side.index()], self.world_forearms(root_turn)[side.index()], side, root_turn);
             if missing > 0.0 {
-                let raised = self.body.grip_position(side) + Vec3::Y * missing.min(HIGHEST_RAISE);
-                self.body.move_hand(side, raised);
+                self.body.raise_hand(side, missing.min(HIGHEST_RAISE));
             }
         }
     }
@@ -1101,6 +1133,7 @@ impl Puppet {
         });
         let moment = WeaponMoment {
             grips: self.world_grips(root_turn),
+            forearms: self.world_forearms(root_turn),
             root_turn,
             is_swinging,
             strikes_with_left: strike.is_some_and(|strike| strike.limb() == StrikingLimb::Hand(Side::Left)),
