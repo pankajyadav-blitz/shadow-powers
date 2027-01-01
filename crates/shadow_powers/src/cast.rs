@@ -22,6 +22,10 @@ pub fn describe_fighter(fighter: FighterName) -> FighterDescription {
         FighterName::Ishani => ("Ishani", "ishani", [1.0, 0.3, 0.42], Weapon::Trident),
         FighterName::Morgan => ("Morgan", "morgan", [0.03, 0.55, 0.5], Weapon::Sabres),
         FighterName::Kaal => ("Kaal", "kaal", [0.75, 0.01, 0.05], Weapon::Greatsword),
+        FighterName::Zara => ("Zara", "zara", [1.0, 0.62, 0.2], Weapon::Glaive),
+        FighterName::Bagha => ("Bagha", "bagha", [1.0, 0.27, 0.0], Weapon::Claws),
+        FighterName::Nyra => ("Nyra", "nyra", [1.0, 0.03, 0.22], Weapon::Katana),
+        FighterName::Otto => ("Otto", "otto", [0.95, 0.85, 0.12], Weapon::Tonfas),
     };
     FighterDescription {
         name,
@@ -47,6 +51,34 @@ pub fn weapon_label(weapon: Weapon) -> &'static str {
         Weapon::Trident => "Trident",
         Weapon::Sabres => "Twin sabres",
         Weapon::Greatsword => "Greatsword",
+        Weapon::Glaive => "Glaive",
+        Weapon::Claws => "Claws",
+        Weapon::Katana => "Katana",
+        Weapon::Tonfas => "Tonfas",
+    }
+}
+
+/// What the skill of a weapon does, and with it how to fight.
+pub fn weapon_skill_words(weapon: Weapon) -> (&'static str, &'static str) {
+    match weapon {
+        Weapon::Fists => ("Rising rhythm", "every hit of a combo is stronger than the one before"),
+        Weapon::Sword => ("Counter", "a hit after a parry or a perfect dodge does nearly double damage"),
+        Weapon::Daggers => ("Backstab", "60 % more damage from behind"),
+        Weapon::Staff => ("Long push", "throws the opponent far away"),
+        Weapon::Hammer => ("Guard breaker", "hurts right through a block"),
+        Weapon::Nunchaku => ("Daze", "the opponent stays stunned for longer"),
+        Weapon::Spear => ("Keen tip", "30 % more damage from the far end of its reach"),
+        Weapon::Axes => ("Finisher", "40 % more damage to an opponent who is nearly beaten"),
+        Weapon::Sai => ("Blade catcher", "whoever hits your block loses their balance"),
+        Weapon::Scythe => ("Reaper", "gives you back health with every hit"),
+        Weapon::Mace => ("Shield crusher", "hits through stone skin, iron skin and other protections"),
+        Weapon::Trident => ("Storm caller", "fills your power nearly twice as fast"),
+        Weapon::Sabres => ("Dancer", "you can dodge again almost at once"),
+        Weapon::Greatsword => ("Unstoppable", "punches and kicks do not interrupt its heavy blows"),
+        Weapon::Glaive => ("Hamstring", "slows the opponent's steps"),
+        Weapon::Claws => ("Open wounds", "the opponent goes on bleeding after a hit"),
+        Weapon::Katana => ("First cut", "the first hit of every attack does 30 % more damage"),
+        Weapon::Tonfas => ("Wall", "blocking costs almost no health and fills your power"),
     }
 }
 
@@ -66,6 +98,10 @@ pub fn weapon_model(weapon: Weapon) -> Option<&'static str> {
         Weapon::Trident => "trident",
         Weapon::Sabres => "sabre",
         Weapon::Greatsword => "greatsword",
+        Weapon::Glaive => "glaive",
+        Weapon::Claws => "claws",
+        Weapon::Katana => "katana",
+        Weapon::Tonfas => "tonfa",
     })
 }
 
@@ -95,6 +131,14 @@ pub fn power_label(power: PowerKind) -> &'static str {
         PowerKind::Maelstrom => "Maelstrom",
         PowerKind::VoidPull => "Void pull",
         PowerKind::Eclipse => "Eclipse",
+        PowerKind::SandBlast => "Sand blast",
+        PowerKind::Sandstorm => "Sandstorm",
+        PowerKind::TigerPounce => "Tiger pounce",
+        PowerKind::TigerHunt => "Tiger hunt",
+        PowerKind::BloodDrain => "Blood drain",
+        PowerKind::CrimsonBloom => "Crimson bloom",
+        PowerKind::TimeBomb => "Time bomb",
+        PowerKind::BombRain => "Bomb rain",
     }
 }
 
@@ -127,6 +171,10 @@ pub fn tool_label(tool: ToolKind) -> &'static str {
         ToolKind::LotusArrow => "Arrows",
         ToolKind::Harpoon => "Harpoon",
         ToolKind::ShadowBlade => "Shadow blade",
+        ToolKind::SandKnife => "Sand knives",
+        ToolKind::BoneBoomerang => "Boomerang",
+        ToolKind::BloodNeedle => "Needles",
+        ToolKind::FuseBomb => "Bombs",
     }
 }
 
@@ -144,6 +192,10 @@ pub fn protection_label(protection: ProtectionKind) -> &'static str {
         ProtectionKind::LotusBlessing => "Blessing",
         ProtectionKind::TideBubble => "Tide bubble",
         ProtectionKind::VoidCloak => "Void cloak",
+        ProtectionKind::SandVeil => "Sand veil",
+        ProtectionKind::TigerRoar => "Tiger roar",
+        ProtectionKind::BloodPact => "Blood pact",
+        ProtectionKind::BlastVest => "Blast vest",
     }
 }
 
@@ -162,5 +214,9 @@ pub fn protection_words(protection: ProtectionKind) -> &'static str {
         ProtectionKind::LotusBlessing => "heals you and your friend",
         ProtectionKind::TideBubble => "heals and washes off poison and fire",
         ProtectionKind::VoidCloak => "powers turn into your energy",
+        ProtectionKind::SandVeil => "softer hits and much faster steps",
+        ProtectionKind::TigerRoar => "stuns every opponent close to you",
+        ProtectionKind::BloodPact => "hits give you health instead of taking it",
+        ProtectionKind::BlastVest => "blows up in the face of whoever hits you",
     }
 }

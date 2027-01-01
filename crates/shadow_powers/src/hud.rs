@@ -1,8 +1,11 @@
 use crate::canvas::{Canvas, light, paint};
 use crate::cast::{describe_fighter, power_label, protection_label, tool_label};
+use crate::effects::place_of;
 use crate::interface::{ACCENT, Fonts, LIGHT, PANEL, SOFT, full_screen};
 use crate::menus::{Menu, Screen};
 use crate::session::{FIGHT_KEYS, FightRoom, Session, Wifi};
+use crate::sides::{Role, TARGET_MARK, role_of};
+use crate::tags::short_name;
 use crate::warriors::WarriorStage;
 use bevy::prelude::*;
 use fight_core::fight::WINS_NEEDED;
@@ -10,6 +13,7 @@ use fight_core::fighter::{FULL_ENERGY_MILLI, POWER_COST_MILLI};
 use fight_core::players::TEAM_COUNT;
 use fight_core::protection::PROTECTION_COST_MILLI;
 use fight_core::{Buttons, FightEvent, Fighter, HitZone, PLAYERS_MAXIMUM, team_of};
+use std::f32::consts::FRAC_PI_2;
 
 const MOVE_KEYS: [&[(&str, &str, Buttons)]; 3] = [
     &[("Q", "Block", Buttons::BLOCK), ("W", "Closer", Buttons::FORWARD), ("E", "Power", Buttons::POWER)],
@@ -20,8 +24,6 @@ const ATTACK_KEYS: [&[(&str, &str, Buttons)]; 2] = [
     &[("U", "Weapon", Buttons::TOOL), ("I", "Protect", Buttons::PROTECT), ("O", "Dodge", Buttons::DODGE)],
     &[("J", "Punch", Buttons::ATTACK), ("K", "Kick", Buttons::KICK), ("L", "Throw", Buttons::THROW)],
 ];
-const FRIEND_COLOR: LinearRgba = LinearRgba::rgb(0.1, 0.75, 0.35);
-const TARGET_COLOR: LinearRgba = LinearRgba::rgb(1.0, 0.72, 0.08);
 const COMBO_SECONDS: f32 = 1.3;
 const REMARK_SECONDS: f32 = 0.9;
 
@@ -114,7 +116,7 @@ fn title_of(session: &Session, player: usize) -> String {
     let fighter = describe_fighter(session.after.fighters()[player].name).name;
     match session.names.get(player).filter(|name| !name.is_empty()) {
         Some(_) if player == session.local_player => format!("{fighter} (you)"),
-        Some(name) => format!("{fighter} ({name})"),
+        Some(_) => format!("{fighter} ({})", short_name(session, player)),
         None if player != session.local_player && session.after.is_team_fight() && side_of(session, player) == 0 => format!("{fighter} (friend)"),
         None if session.is_on_wifi => format!("{fighter} (computer)"),
         None => fighter.into(),
@@ -414,6 +416,11 @@ fn update_gauges(time: Res<Time>, room: Res<FightRoom>, mut announcer: ResMut<An
     }
 }
 
+/// Lighter than the outline, so it can be read on the dark panel.
+fn name_color(role: Role) -> LinearRgba {
+    role.color().mix(&LinearRgba::WHITE, if role == Role::Target { 0.55 } else { 0.35 })
+}
+
 fn fading(seconds_left: f32) -> f32 {
     (seconds_left / 0.25).clamp(0.0, 1.0)
 }
@@ -460,7 +467,13 @@ fn update_labels(room: Res<FightRoom>, wifi: Res<Wifi>, announcer: Res<Announcer
             }
             Label::PlayerName(player) => {
                 let Some(fighter) = fighters.get(player) else { continue };
-                color.0 = if fighter.is_defeated() { SOFT.with_alpha(0.4) } else { LIGHT };
+                color.0 = if fighter.is_defeated() {
+                    SOFT.with_alpha(0.4)
+                } else if session.after.is_team_fight() {
+                    Color::LinearRgba(name_color(role_of(session, player)))
+                } else {
+                    LIGHT
+                };
                 title_of(session, player)
             }
             Label::Connection => match &wifi.game {
@@ -479,29 +492,57 @@ fn update_labels(room: Res<FightRoom>, wifi: Res<Wifi>, announcer: Res<Announcer
     }
 }
 
-/// A yellow arrow over the opponent being aimed at, a green one over a friend, both only where they are needed.
+fn floor_arrow(canvas: &mut Canvas, place: Vec3, ahead: Vec3, color: LinearRgba) {
+    let across = ahead.cross(Vec3::Y) * 0.15;
+    let notch = place + ahead * 0.06;
+    for side in [across, -across] {
+        canvas.sheet(&[(place + side, notch, paint(color, 0.9)), (place + ahead * 0.26, place + ahead * 0.26, paint(color, 0.9))]);
+    }
+}
+
+fn target_mark(canvas: &mut Canvas, feet: Vec3, top: Vec3, clock: f32, size: f32) {
+    for quarter in 0..4 {
+        let arc: Vec<_> = (0..=8)
+            .map(|step| {
+                let (sine, cosine) = (clock * 1.4 + quarter as f32 * FRAC_PI_2 + step as f32 / 8.0 * 1.05).sin_cos();
+                let way = Vec3::new(cosine, 0.0, sine);
+                (feet + way * 0.68, feet + way * 0.8, paint(TARGET_MARK, 0.9))
+            })
+            .collect();
+        canvas.sheet(&arc);
+    }
+    let tip = top + Vec3::Y * (0.3 + (clock * 4.0).sin() * 0.03);
+    let (side, height) = (canvas.right * 0.13 * size, Vec3::Y * 0.2 * size);
+    canvas.sheet(&[(tip, tip, paint(TARGET_MARK, 1.0)), (tip + height - side, tip + height + side, paint(TARGET_MARK, 1.0))]);
+    canvas.disc(tip + height * 0.6, 0.24 * size, light(TARGET_MARK, 0.25));
+}
+
+/// Rings on the floor tell who is who; the arrow on the own ring points at the target.
 fn mark_fighters(time: Res<Time>, room: Res<FightRoom>, menu: Res<Menu>, stage: Res<WarriorStage>, mut canvas: ResMut<Canvas>) {
-    let Some(session) = room.session.as_ref().filter(|session| menu.screen == Screen::Fight && session.after.is_team_fight()) else {
+    let Some(session) = room.session.as_ref().filter(|_| menu.screen == Screen::Fight) else {
         return;
     };
     let fighters = session.after.fighters();
-    let watched = session.watched_player();
-    for fighter in fighters.iter().filter(|fighter| fighter.player != watched && !fighter.is_defeated()) {
-        let color = if fighters[watched].target == fighter.player {
-            TARGET_COLOR
-        } else if team_of(fighter.player) == team_of(watched) {
-            FRIEND_COLOR
-        } else {
-            continue;
-        };
-        let Some(frame) = &stage.frames[fighter.player] else { continue };
-        let bob = (time.elapsed_secs() * 4.0).sin() * 0.03;
-        let (head, hips) = (frame.points.head, frame.points.hips);
-        let size = (hips.distance(canvas.eye) / 5.0).clamp(0.7, 2.0);
-        let tip = hips.lerp(head, 0.5).with_y(head.y.max(hips.y + 0.5) + 0.36 + bob);
-        let (side, top) = (canvas.right * 0.11 * size, Vec3::Y * 0.17 * size);
-        canvas.sheet(&[(tip, tip, paint(color, 1.0)), (tip + top - side, tip + top + side, paint(color, 1.0))]);
-        canvas.disc(tip + top * 0.6, 0.22 * size, light(color, 0.2));
+    let is_team_fight = session.after.is_team_fight();
+    for fighter in fighters.iter().filter(|fighter| !fighter.is_defeated()) {
+        let Some(points) = stage.frames[fighter.player].as_ref().map(|frame| frame.points) else { continue };
+        let role = role_of(session, fighter.player);
+        let feet = points.hips.with_y(0.035);
+        match role {
+            Role::You => {
+                canvas.floor_ring(feet, 0.62, 0.075, light(role.color(), 1.1));
+                let ahead = (place_of(fighters[fighter.target].spot, 0) - feet).with_y(0.0).normalize_or_zero();
+                floor_arrow(&mut canvas, feet + ahead * 0.72, ahead, role.color());
+            }
+            Role::Friend => canvas.floor_ring(feet, 0.58, 0.06, light(role.color(), 0.8)),
+            Role::Target if is_team_fight => {
+                let size = (points.hips.distance(canvas.eye) / 5.0).clamp(0.7, 2.0);
+                let top = points.hips.lerp(points.head, 0.5).with_y(points.head.y.max(points.hips.y + 0.5));
+                target_mark(&mut canvas, feet, top, time.elapsed_secs(), size);
+            }
+            Role::Opponent => canvas.floor_ring(feet, 0.55, 0.045, light(role.color(), 0.5)),
+            Role::Target => {}
+        }
     }
 }
 

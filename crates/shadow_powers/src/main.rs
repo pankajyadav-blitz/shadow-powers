@@ -14,9 +14,11 @@ mod progress;
 #[cfg(feature = "rehearsal")]
 mod rehearsal;
 mod session;
+mod sides;
 mod sounds;
 mod trouble;
 mod story;
+mod tags;
 mod view;
 mod ward_effects;
 mod warriors;
@@ -65,6 +67,7 @@ fn main() {
             effects::plugin,
             menus::plugin,
             hud::plugin,
+            tags::plugin,
         ));
     #[cfg(feature = "rehearsal")]
     app.add_plugins(rehearsal::plugin);

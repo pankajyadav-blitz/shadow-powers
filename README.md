@@ -2,7 +2,7 @@
 
 A 3D shadow fighting game in round arenas. Play the story, fight the computer, or play with your friends on the same Wi-Fi: 1 against 1 or 2 against 2, up to four players.
 
-12 fighters, each with an own power, super, thrown weapon and protection. 14 weapons, 6 arenas. Only the keyboard is needed; your fighter always aims at the opponent.
+16 fighters, each with an own power, super, thrown weapon and protection. 18 weapons, each with an own skill. 9 arenas. Only the keyboard is needed; your fighter always aims at the opponent.
 
 ## Download
 
@@ -69,6 +69,50 @@ Keys work together, for example D and Q to circle while you block.
 - Block covers only the front. Walk around a blocking opponent, or throw them with L.
 - Keep 25 energy for your protection when the opponent's bar is full.
 - Every protection is different: some burn, freeze or poison the attacker, some throw powers back, Kenji's smoke hides him, Ishani heals her friend too.
+
+## Who is who
+
+Every fighter has a name over the head; on Wi-Fi it is the name you typed, up to six letters. In 2 against 2 the colours tell the sides apart:
+
+- **You**: blue outline, a blue ring on the floor with an arrow that points at your target.
+- **Your friend**: green.
+- **Opponents**: red. The one you aim at carries a yellow arrow and the word TARGET. Tab changes the target.
+
+## Weapons and their skills
+
+Any fighter can carry any weapon. Choose the one that fits your plan.
+
+| Weapon | Skill | What it does |
+|---|---|---|
+| Fists | Rising rhythm | every hit of a combo is stronger than the one before |
+| Sword | Counter | a hit after a parry or a perfect dodge does nearly double damage |
+| Daggers | Backstab | 60 % more damage from behind |
+| Staff | Long push | throws the opponent far away |
+| War hammer | Guard breaker | hurts right through a block |
+| Nunchaku | Daze | the opponent stays stunned for longer |
+| Spear | Keen tip | 30 % more damage from the far end of its reach |
+| Twin axes | Finisher | 40 % more damage to an opponent who is nearly beaten |
+| Sai | Blade catcher | whoever hits your block loses their balance |
+| Scythe | Reaper | gives you back health with every hit |
+| Mace | Shield crusher | hits through stone skin, iron skin and other protections |
+| Trident | Storm caller | fills your power nearly twice as fast |
+| Twin sabres | Dancer | you can dodge again almost at once |
+| Greatsword | Unstoppable | punches and kicks do not interrupt its heavy blows |
+| Glaive | Hamstring | slows the opponent's steps |
+| Claws | Open wounds | the opponent goes on bleeding after a hit |
+| Katana | First cut | the first hit of every attack does 30 % more damage |
+| Tonfas | Wall | blocking costs almost no health and fills your power |
+
+## The four newest fighters
+
+| Fighter | Power and super | Throws | Protection |
+|---|---|---|---|
+| Zara, desert raider | Sand blast, Sandstorm | Sand knives that slow | Sand veil: softer hits, faster steps |
+| Bagha, tiger spirit | Tiger pounce, Tiger hunt | Boomerang that comes back | Tiger roar: stuns everybody close |
+| Nyra, crimson duelist | Blood drain, Crimson bloom | Needles that give health back | Blood pact: hits heal instead of hurt |
+| Otto, bomb maker | Time bomb, Bomb rain | Bombs with a fuse | Blast vest: blows up at the attacker |
+
+A dodge shakes off Otto's time bomb. Keep out of Nyra's reach and the drain stops.
 
 ## Play with friends on the same Wi-Fi
 

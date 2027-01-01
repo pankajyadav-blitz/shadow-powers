@@ -1,9 +1,9 @@
 use crate::arena::{ARENAS, ArenaStage};
-use crate::cast::{describe_fighter, power_label, protection_label, protection_words, tool_label, weapon_label};
+use crate::cast::{describe_fighter, power_label, protection_label, protection_words, tool_label, weapon_label, weapon_skill_words};
 use crate::effects::Effects;
 use crate::interface::{ACCENT, DIM, Fonts, IsLoaded, LIGHT, PANEL, SOFT, full_screen};
 use crate::particles::Particles;
-use crate::progress::Progress;
+use crate::progress::{NAME_LENGTH_MAXIMUM, Progress};
 use crate::session::{FightRoom, Wifi, WifiGame, WifiNews};
 use crate::sounds::{Sound, SoundBoard};
 use crate::story::{OPENING, STORY_FIGHTS, story_opponent};
@@ -18,16 +18,16 @@ use fight_net::{BattleMode, NetStage, Occupant, PlayerProfile, local_addresses};
 use std::f32::consts::FRAC_PI_2;
 use std::net::{IpAddr, SocketAddr};
 
-const FIGHTING_TIPS: [&str; 6] = [
+const FIGHTING_TIPS: [&str; 7] = [
     "Head hits hurt most, leg hits hurt less but slow the opponent down.",
     "Block just before a hit lands: that is a parry, and your next hit is stronger.",
     "Dodge with O and a direction. A dodge at the last moment gives energy.",
     "Block only covers the front. Walk around the opponent and hit from the side or back.",
     "Protection stops powers. Duck under thrown weapons, jump over ground powers.",
     "In a team fight, Tab changes the opponent you aim at.",
+    "Every weapon has its own skill. Read it when you choose, and fight that way.",
 ];
 const RESULT_DEAF_SECONDS: f32 = 0.9;
-const NAME_LENGTH_MAXIMUM: usize = 14;
 const ADDRESS_LENGTH_MAXIMUM: usize = 21;
 
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
@@ -533,13 +533,13 @@ fn read_keys(
     }
     let rows = rows_of(&menu, &around.room, &around.wifi, &around.progress).len();
     let is_host = is_hosting(&around.wifi);
-    let columns = if matches!(menu.screen, Screen::Choosing { .. }) && rows > 6 { 2 } else { 1 };
+    let columns = columns_of(&menu.screen, rows) as isize;
     let row = menu.row as isize
         + match press {
             Press::Up => -columns,
             Press::Down => columns,
-            Press::Left if columns == 2 => -1,
-            Press::Right if columns == 2 => 1,
+            Press::Left if columns > 1 => -1,
+            Press::Right if columns > 1 => 1,
             _ => 0,
         };
     match press {
@@ -869,6 +869,14 @@ fn arrange_stage(menu: Res<Menu>, room: Res<FightRoom>, wifi: Res<Wifi>, mut sta
     }
 }
 
+fn columns_of(screen: &Screen, row_count: usize) -> u16 {
+    match (screen, row_count) {
+        (Screen::Choosing { .. }, 13..) => 3,
+        (Screen::Choosing { .. }, 7..) => 2,
+        _ => 1,
+    }
+}
+
 fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> (String, Vec<String>, &'static str) {
     let is_host = is_hosting(wifi);
     let choose = "W A S D to choose, J to pick, Esc to go back";
@@ -908,6 +916,10 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                 details.push(format!("Power: {}.  Super: {}", power_label(fighter.power()), power_label(fighter.super_power())));
                 details.push(format!("Throws: {}", tool_label(fighter.tool()).to_lowercase()));
                 details.push(format!("Protection: {}, {}", protection_label(fighter.protection()), protection_words(fighter.protection())));
+            }
+            if let Some(Step::Weapon(_)) = menu.step(is_host) {
+                let (skill, words) = weapon_skill_words(Weapon::ALL[menu.row]);
+                details.push(format!("{skill}: {words}"));
             }
             if menu.is_locked(menu.row, is_host, progress) {
                 details.push("Locked. Beat this guardian in the story to open it.".into());
@@ -1139,10 +1151,9 @@ fn draw_menu(
                         for detail in details {
                             page.spawn(Node { max_width: vw(46), ..default() }).with_child(fonts.words(detail, 3.2, SOFT));
                         }
-                        let columns = if matches!(screen, Screen::Choosing { .. }) && rows.len() > 6 { 2 } else { 1 };
                         page.spawn(Node {
                             display: Display::Grid,
-                            grid_template_columns: RepeatedGridTrack::auto(columns),
+                            grid_template_columns: RepeatedGridTrack::auto(columns_of(screen, rows.len())),
                             column_gap: vw(1),
                             row_gap: vh(0.5),
                             ..default()

@@ -40,6 +40,9 @@ pub enum Sound {
     Reflect,
     Dodge,
     Defeat,
+    Explosion,
+    Roar,
+    Blood,
 }
 
 #[derive(Resource)]
@@ -60,11 +63,14 @@ pub fn power_sound(power: PowerKind) -> Sound {
         PowerKind::LightningStrike | PowerKind::LightningStorm => Sound::Lightning,
         PowerKind::IceTrail | PowerKind::IceEruption => Sound::Ice,
         PowerKind::Shockwave | PowerKind::FallingBoulders | PowerKind::IronCharge | PowerKind::IronStorm => Sound::Earth,
-        PowerKind::WindBlade | PowerKind::Tornado => Sound::Wind,
+        PowerKind::WindBlade | PowerKind::Tornado | PowerKind::SandBlast | PowerKind::Sandstorm => Sound::Wind,
         PowerKind::ShadowStep | PowerKind::ShadowClones | PowerKind::VoidPull | PowerKind::Eclipse => Sound::Shadow,
         PowerKind::PoisonCloud | PowerKind::VenomRain => Sound::Poison,
         PowerKind::SunFlare | PowerKind::SolarRain | PowerKind::SpiritTrident | PowerKind::TridentRain => Sound::Sun,
         PowerKind::TideWave | PowerKind::Maelstrom => Sound::Water,
+        PowerKind::TigerPounce | PowerKind::TigerHunt => Sound::Roar,
+        PowerKind::BloodDrain | PowerKind::CrimsonBloom => Sound::Blood,
+        PowerKind::TimeBomb | PowerKind::BombRain => Sound::Toss,
     }
 }
 
@@ -272,11 +278,20 @@ fn record(sound: Sound) -> Recording {
         Sound::Shield => recording.bells(&[294.0, 441.0, 662.0], swell(0.24, 0.8, 0.09)).hiss(500.0, 2200.0, Band(1.6), swell(0.35, 0.5, 0.12)),
         Sound::Reflect => recording.bells(&[1320.0, 1980.0, 2640.0], fade(0.2, 0.5)).tone(500.0, 1900.0, fade(0.18, 0.18)),
         Sound::Dodge => recording.hiss(700.0, 2400.0, Band(1.4), swell(0.34, 0.22, 0.06)),
+        Sound::Explosion => recording
+            .tone(95.0, 24.0, fade(1.2, 1.0))
+            .hiss(2400.0, 70.0, Low, fade(1.5, 1.1))
+            .hiss(5200.0, 900.0, High, fade(0.3, 0.14)),
+        Sound::Roar => recording
+            .hiss(420.0, 190.0, Band(3.5), swell(1.1, 0.9, 0.12))
+            .hiss(900.0, 380.0, Band(4.0), swell(0.5, 0.8, 0.1))
+            .tone(118.0, 62.0, swell(0.45, 0.85, 0.1)),
+        Sound::Blood => recording.hiss(300.0, 1100.0, Band(3.0), swell(0.7, 0.6, 0.3)).tone(180.0, 320.0, swell(0.2, 0.55, 0.25)),
         Sound::Defeat => recording.tone(150.0, 48.0, fade(0.8, 0.9)).bells(&[196.0, 233.0], fade(0.3, 1.4)),
     }
 }
 
-const EVERY_SOUND: [Sound; 30] = [
+const EVERY_SOUND: [Sound; 33] = [
     Sound::Swing,
     Sound::HeavySwing,
     Sound::MenuMove,
@@ -307,6 +322,9 @@ const EVERY_SOUND: [Sound; 30] = [
     Sound::Reflect,
     Sound::Dodge,
     Sound::Defeat,
+    Sound::Explosion,
+    Sound::Roar,
+    Sound::Blood,
 ];
 
 pub fn plugin(app: &mut App) {

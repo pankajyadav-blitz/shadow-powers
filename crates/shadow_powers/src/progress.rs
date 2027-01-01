@@ -5,6 +5,9 @@ use fight_core::{FighterName, Weapon};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+/// Short enough to stand over a fighter's head.
+pub const NAME_LENGTH_MAXIMUM: usize = 6;
+
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Progress {
     pub fights_won: usize,
@@ -27,7 +30,7 @@ impl Progress {
             .unwrap_or_default();
         Self {
             fights_won: (saved["fights_won"].as_u64().unwrap_or(0) as usize).min(STORY_FIGHTS.len()),
-            player_name: saved["player_name"].as_str().unwrap_or("Player").chars().take(14).collect(),
+            player_name: saved["player_name"].as_str().unwrap_or("Player").chars().take(NAME_LENGTH_MAXIMUM).collect(),
         }
     }
 

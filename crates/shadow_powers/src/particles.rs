@@ -7,6 +7,7 @@ const PARTICLE_COUNT_MAXIMUM: usize = 1600;
 #[derive(Clone, Copy, PartialEq)]
 enum ParticleKind {
     Spark,
+    Drop,
     Flame,
     Smoke,
 }
@@ -83,10 +84,19 @@ impl Particles {
     }
 
     pub fn burst(&mut self, place: Vec3, color: LinearRgba, burst: Burst) {
+        self.scatter(ParticleKind::Spark, place, color, burst);
+    }
+
+    /// Dark drops that cover the picture instead of lighting it.
+    pub fn spray(&mut self, place: Vec3, color: LinearRgba, burst: Burst) {
+        self.scatter(ParticleKind::Drop, place, color, burst);
+    }
+
+    fn scatter(&mut self, kind: ParticleKind, place: Vec3, color: LinearRgba, burst: Burst) {
         for _ in 0..burst.count {
             let velocity = self.direction() * burst.speed * (0.3 + self.chance() * 0.7) + Vec3::Y * burst.upward + burst.push * self.chance();
             let particle = Particle {
-                kind: ParticleKind::Spark,
+                kind,
                 place,
                 velocity,
                 color,
@@ -155,6 +165,12 @@ impl Particles {
                     let tail = particle.place - particle.velocity * 0.018;
                     canvas.streak(tail, particle.place, particle.radius * (1.0 - age * 0.6), light(particle.color, 1.5 * (1.0 - age)));
                     canvas.disc(particle.place, particle.radius * 1.3 * (1.0 - age * 0.6), light(particle.color, 1.2 * (1.0 - age)));
+                }
+                ParticleKind::Drop => {
+                    let tail = particle.place - particle.velocity * 0.03;
+                    let radius = particle.radius * (1.0 - age * 0.5);
+                    canvas.ribbon(&[(tail, 0.0, paint(particle.color, 0.0)), (particle.place, radius, paint(particle.color, 0.95))]);
+                    canvas.disc(particle.place, radius * 1.4, paint(particle.color, 0.95));
                 }
                 ParticleKind::Flame => {
                     let heat = (1.0 - age) * (age * 8.0).min(1.0);

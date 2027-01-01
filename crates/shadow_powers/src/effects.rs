@@ -9,13 +9,18 @@ use crate::warriors::WarriorStage;
 use bevy::prelude::*;
 use fight_core::fighter::{CAST_CHARGE_CENTITICKS, SUPER_CHARGE_CENTITICKS};
 use fight_core::powers::BEAM_LENGTH_UM;
-use fight_core::{ActivePower, FightEvent, Fighter, FighterState, Ground, Heading, HitSource, PowerKind, StrikeKind};
+use fight_core::{ActivePower, FightEvent, Fighter, FighterState, Ground, Heading, HitSource, PowerKind, StrikeKind, ProtectionKind, Weapon};
 use std::f32::consts::TAU;
 
 pub const DUST: LinearRgba = LinearRgba::rgb(0.07, 0.035, 0.022);
 pub const ICE: LinearRgba = LinearRgba::rgb(0.3, 0.72, 1.0);
 pub const SPARKS: LinearRgba = LinearRgba::rgb(1.0, 0.74, 0.42);
 pub const FIRE: LinearRgba = LinearRgba::rgb(1.0, 0.2, 0.02);
+pub const SAND: LinearRgba = LinearRgba::rgb(0.62, 0.34, 0.12);
+/// Dark enough that fighters stay visible in it.
+pub const SAND_DUST: LinearRgba = LinearRgba::rgb(0.13, 0.065, 0.022);
+pub const BLOOD: LinearRgba = LinearRgba::rgb(0.75, 0.005, 0.02);
+const HEAVY_DAMAGE: f32 = 11.0;
 
 pub enum Shape {
     /// Grows on the floor.
@@ -27,6 +32,10 @@ pub enum Shape {
     Trident { from_height: f32 },
     Rock { velocity: Vec3, radius: f32 },
     Slash { tilt: f32 },
+    /// Three cuts side by side.
+    ClawMarks { tilt: f32 },
+    /// Splinters of light that shoot away from a heavy blow.
+    Splinters { push: Vec3, seed: f32, reach: f32 },
 }
 
 struct Lingering {
@@ -133,8 +142,29 @@ fn react_to_moments(
             FightEvent::PowerStarted { power, .. } => reaction.sounds.play(if power.is_super() { Sound::SuperCharge } else { Sound::Charge }),
             FightEvent::PowerReleased { power, player } => {
                 reaction.sounds.play(power_sound(power));
-                if matches!(power, PowerKind::Shockwave | PowerKind::TideWave | PowerKind::SunFlare) {
+                if matches!(power, PowerKind::Shockwave | PowerKind::TideWave | PowerKind::SunFlare | PowerKind::SandBlast | PowerKind::TigerHunt) {
                     reaction.shake(0.9);
+                }
+                if power == PowerKind::SandBlast {
+                    let ahead = direction_of(fighters[player].facing);
+                    let hands = place_of(fighters[player].spot, 900_000) + ahead * 0.6;
+                    for distance in [0.0, 0.9, 1.8, 2.7] {
+                        reaction.particles.smoke(hands + ahead * distance, SAND_DUST, 0.45 + distance * 0.18, 9);
+                    }
+                    reaction.particles.burst(
+                        hands,
+                        color_of(player),
+                        Burst {
+                            count: 120,
+                            speed: 2.6,
+                            gravity: 3.0,
+                            radius: 0.022,
+                            lifetime_seconds: 0.6,
+                            push: ahead * 12.0,
+                            ..default()
+                        },
+                    );
+                    reaction.arena.shine(hands, color_of(player), 14.0);
                 }
                 if power == PowerKind::SunFlare {
                     let ahead = direction_of(fighters[player].facing);
@@ -226,7 +256,8 @@ fn react_to_moments(
                 if is_blade {
                     reaction.sounds.play(Sound::Slash);
                 }
-                                let color = color_of(attacker);
+                let color = color_of(attacker);
+                reaction.show_wound(place, push, damage, is_blade, height_um);
                 reaction.effects.add(Shape::Ring { reach: 0.16 + damage * 0.012 }, place, LinearRgba::WHITE, 0.14);
                 reaction.particles.burst(
                     place,
@@ -240,15 +271,24 @@ fn react_to_moments(
                 );
                 if is_blade || matches!(source, HitSource::Weapon(_)) {
                     let tilt = reaction.particles.spread() * 0.7;
-                    reaction.effects.add(Shape::Slash { tilt }, place, color, 0.16);
+                    let shape = if matches!(source, HitSource::Weapon(Weapon::Claws)) {
+                        Shape::ClawMarks { tilt }
+                    } else {
+                        Shape::Slash { tilt }
+                    };
+                    reaction.effects.add(shape, place, color, 0.16);
                 }
                 reaction.arena.shine(place, color, 5.0 + damage);
                 let is_mine = attacker == session.local_player || victim == session.local_player;
                 reaction.shake(damage * if is_mine { 0.045 } else { 0.015 });
             }
             FightEvent::ToolThrown { .. } => reaction.sounds.play(Sound::Toss),
+            FightEvent::ToolExploded { spot, height_um, .. } => reaction.explode(place_of(spot, height_um), 1.5),
             FightEvent::Protected { player, protection } => {
-                reaction.sounds.play(Sound::Shield);
+                reaction.sounds.play(if protection == ProtectionKind::TigerRoar { Sound::Roar } else { Sound::Shield });
+                if protection == ProtectionKind::TigerRoar {
+                    reaction.shake(0.6);
+                }
                 let feet = place_of(fighters[player].spot, 0);
                 show_ward_rising(protection, feet, color_of(player), reaction.effects, reaction.particles);
                 reaction.arena.shine(feet + Vec3::Y, color_of(player), 16.0);
@@ -271,6 +311,9 @@ fn react_to_moments(
             }
             FightEvent::PaidBack { player, attacker } => {
                 let place = place_of(fighters[attacker].spot, fighters[attacker].height_um + 1_050_000);
+                if fighters[player].name.protection() == ProtectionKind::BlastVest {
+                    reaction.explode(place, 1.0);
+                }
                 let push = direction_of(fighters[player].spot.heading_to(fighters[attacker].spot).unwrap_or(fighters[player].facing));
                 warriors.feel_hit(attacker, fight_core::HitZone::Body, push);
                 reaction.sounds.play(Sound::Reflect);
@@ -320,6 +363,60 @@ impl Reaction<'_> {
         self.shake = self.shake.max(strength);
     }
 
+    /// Dark drops fly on in the direction of the blow; heavy blows also splinter and raise dust.
+    fn show_wound(&mut self, place: Vec3, push: Vec3, damage: f32, is_blade: bool, height_um: i32) {
+        let strength = (damage / 20.0).min(1.0);
+        self.particles.spray(
+            place,
+            if is_blade { BLOOD } else { LinearRgba::rgb(0.05, 0.004, 0.008) },
+            Burst {
+                count: 6 + (damage * if is_blade { 1.6 } else { 0.8 }) as usize,
+                speed: 1.6 + strength * 1.6,
+                radius: 0.02 + strength * 0.014,
+                lifetime_seconds: 0.55,
+                gravity: 9.0,
+                upward: 1.1,
+                push: push * (2.5 + strength * 5.0),
+            },
+        );
+        if damage < HEAVY_DAMAGE {
+            return;
+        }
+        let seed = self.particles.chance() * 100.0;
+        self.effects.add(Shape::Splinters { push, seed, reach: 0.55 + strength * 0.6 }, place, LinearRgba::WHITE, 0.2);
+        self.effects.add(Shape::Ring { reach: 0.5 + strength * 0.5 }, place, SPARKS, 0.22);
+        if height_um < 1_400_000 {
+            self.effects.add(Shape::FloorRing { reach: 0.8 + strength }, place.with_y(0.03), DUST, 0.35);
+            self.particles.smoke(place.with_y(0.08), DUST, 0.35, 6);
+        }
+    }
+
+    fn explode(&mut self, place: Vec3, reach: f32) {
+        let floor = place.with_y(0.03);
+        self.sounds.play(Sound::Explosion);
+        self.shake(0.9);
+        self.arena.shine(place, FIRE, 40.0);
+        self.effects.add(Shape::Ring { reach }, place, LinearRgba::rgb(1.6, 1.0, 0.5), 0.22);
+        self.effects.add(Shape::FloorRing { reach: reach * 1.3 }, floor, FIRE, 0.4);
+        let seed = self.particles.chance() * 100.0;
+        self.effects.add(Shape::Splinters { push: Vec3::ZERO, seed, reach: reach * 1.1 }, place, SPARKS, 0.25);
+        self.particles.flame(place, FIRE, 0.5 * reach, 26);
+        self.particles.smoke(place, LinearRgba::rgb(0.02, 0.016, 0.015), 0.55 * reach, 16);
+        self.particles.burst(
+            place,
+            FIRE,
+            Burst {
+                count: 60,
+                speed: 7.0,
+                upward: 1.5,
+                gravity: 8.0,
+                radius: 0.035,
+                ..default()
+            },
+        );
+        self.throw_rocks(floor, 4);
+    }
+
     fn show_impact(&mut self, power: PowerKind, place: Vec3, color: LinearRgba) {
         let floor = place.with_y(0.03);
         let chest = place.with_y(1.0);
@@ -343,6 +440,54 @@ impl Reaction<'_> {
                     },
                 );
                 self.particles.smoke(floor, DUST, 0.3, 5);
+            }
+            PowerKind::TimeBomb | PowerKind::BombRain => self.explode(place.with_y(place.y.max(0.5)), 1.7),
+            PowerKind::Sandstorm => {
+                self.particles.smoke(floor + Vec3::Y * 0.5, SAND_DUST, 0.8, 14);
+                let tilt = self.particles.spread();
+                self.effects.add(Shape::Slash { tilt }, chest, color, 0.2);
+                self.effects.add(Shape::FloorRing { reach: 1.8 }, floor, SAND, 0.4);
+                self.particles.burst(
+                    chest,
+                    color,
+                    Burst {
+                        count: 50,
+                        speed: 5.5,
+                        gravity: 1.0,
+                        radius: 0.022,
+                        ..default()
+                    },
+                );
+            }
+            PowerKind::TigerPounce | PowerKind::TigerHunt => {
+                let tilt = self.particles.spread();
+                self.effects.add(Shape::ClawMarks { tilt }, chest, color, 0.28);
+                self.effects.add(Shape::ClawMarks { tilt: -tilt - 0.4 }, chest, LinearRgba::WHITE, 0.2);
+                self.particles.smoke(chest, LinearRgba::BLACK, 0.5, 8);
+                self.particles.flame(chest, color, 0.3, 12);
+            }
+            PowerKind::CrimsonBloom | PowerKind::BloodDrain => {
+                for petal in 0..7 {
+                    let (sine, cosine) = (petal as f32 / 7.0 * TAU).sin_cos();
+                    let shape = Shape::Splinters {
+                        push: Vec3::new(cosine, 0.7, sine),
+                        seed: petal as f32,
+                        reach: 1.0,
+                    };
+                    self.effects.add(shape, floor + Vec3::Y * 0.2, BLOOD, 0.4);
+                }
+                self.effects.add(Shape::FloorRing { reach: 1.5 }, floor, BLOOD, 0.45);
+                self.particles.burst(
+                    floor,
+                    color,
+                    Burst {
+                        count: 60,
+                        speed: 2.6,
+                        upward: 3.4,
+                        gravity: 6.0,
+                        ..default()
+                    },
+                );
             }
             PowerKind::IceTrail => self.grow_spikes(floor, 2, 0.6, 0.2),
             PowerKind::IceEruption => self.grow_spikes(floor, 14, 1.3, 0.8),
@@ -548,6 +693,26 @@ fn show_fighter_states(time: Res<Time>, room: Res<FightRoom>, warriors: Res<Warr
         if fighter.poisoned_centiticks > 0 {
             particles.smoke(random_joint, LinearRgba::rgb(0.05, 0.25, 0.01), 0.16, puffs);
         }
+        if fighter.bleeding_centiticks > 0 {
+            let drops = usize::from(particles.chance() < 0.45) * puffs;
+            particles.spray(
+                random_joint,
+                BLOOD,
+                Burst {
+                    count: drops,
+                    speed: 0.5,
+                    radius: 0.022,
+                    lifetime_seconds: 0.6,
+                    gravity: 9.0,
+                    ..default()
+                },
+            );
+        }
+        if fighter.slowed_centiticks > 0 {
+            let foot = points.feet[usize::from(particles.chance() > 0.5)].with_y(0.1);
+            let grains = usize::from(particles.chance() < 0.5) * puffs;
+            particles.smoke(foot, SAND_DUST, 0.22, grains);
+        }
         if fighter.empowered_centiticks > 0 {
             let hand = usize::from(particles.chance() > 0.5);
             particles.flame(points.hands[hand], SPARKS, 0.13, puffs);
@@ -589,8 +754,10 @@ fn draw_effects(
             let fighters = session.after.fighters();
             let puffs = usize::from(particles.chance() < seconds * 60.0);
             for power in session.after.powers() {
+                let hand = warriors.frames[power.caster].as_ref().map_or_else(|| place_of(power.spot, 1_160_000), |frame| frame.points.hands[0]);
                 let scene = PowerScene {
                     power,
+                    hand,
                     target: &fighters[power.target],
                     color: warriors.color_of(power.caster),
                     puffs,
@@ -625,6 +792,7 @@ fn draw_effects(
 
 struct PowerScene<'a> {
     power: &'a ActivePower,
+    hand: Vec3,
     target: &'a Fighter,
     color: LinearRgba,
     puffs: usize,
@@ -632,7 +800,13 @@ struct PowerScene<'a> {
 
 impl PowerScene<'_> {
 fn draw(&self, canvas: &mut Canvas, particles: &mut Particles, arena: &mut ArenaStage) {
-    let Self { power, target, color, puffs } = *self;
+    let Self {
+        power,
+        hand,
+        target,
+        color,
+        puffs,
+    } = *self;
     let place = place_of(power.spot, power.height_um);
     let ahead = direction_of(power.heading);
     let across = ahead.cross(Vec3::Y);
@@ -851,9 +1025,116 @@ fn draw(&self, canvas: &mut Canvas, particles: &mut Particles, arena: &mut Arena
             arena.shine(sun, color, 16.0);
         }
         PowerKind::IronStorm | PowerKind::IronCharge => arena.shine(floor + Vec3::Y, SPARKS, 6.0),
+        PowerKind::SandBlast => {
+            let front = floor + Vec3::Y * 0.9 + ahead * (age * 11.0).min(3.6);
+            particles.smoke(front, SAND_DUST, 0.55, puffs * 3);
+        }
+        PowerKind::Sandstorm => {
+            let eye = place_of(target.spot, 0);
+            for ring in 0..9 {
+                let height = ring as f32 * 0.26 + 0.1;
+                let reach = 1.15 + height * 0.16;
+                let swirl: Vec<_> = (0..=14)
+                    .map(|step| {
+                        let share = step as f32 / 14.0;
+                        let (sine, cosine) = (share * 4.4 + age * 10.0 + ring as f32 * 1.3).sin_cos();
+                        let width = 0.11 * (share * std::f32::consts::PI).sin();
+                        (eye + Vec3::new(cosine * reach, height, sine * reach), width, light(SAND, 0.55))
+                    })
+                    .collect();
+                canvas.ribbon(&swirl);
+            }
+            let (sine, cosine) = (age * 9.0).sin_cos();
+            particles.smoke(eye + Vec3::new(cosine, 0.3, sine), SAND_DUST, 0.5, puffs * 2);
+            arena.shine(eye + Vec3::Y, color, 7.0);
+        }
+        PowerKind::TigerPounce => {
+            let head = floor + Vec3::Y * 1.15 + ahead * 0.55;
+            for side in [-1.0, 1.0] {
+                for claw in 0..3 {
+                    let tip = head + across * side * (0.22 + claw as f32 * 0.11) - Vec3::Y * 0.15;
+                    canvas.ribbon(&[(tip - ahead * 1.3 + Vec3::Y * 0.25, 0.0, light(color, 0.0)), (tip - ahead * 0.3, 0.045, light(color, 0.8)), (tip + ahead * 0.25, 0.0, light(LinearRgba::WHITE, 1.0))]);
+                }
+            }
+            particles.flame(head, color, 0.2, puffs * 2);
+            arena.shine(head, color, 11.0);
+        }
+        PowerKind::TigerHunt => arena.shine(floor + Vec3::Y, color, 9.0),
+        PowerKind::BloodDrain => {
+            for strand in 0..6 {
+                let points: Vec<_> = (0..=14)
+                    .map(|step| {
+                        let share = step as f32 / 14.0;
+                        let bulge = (share * std::f32::consts::PI).sin();
+                        let wave = (share * 8.0 + age * 20.0 + strand as f32 * 1.05).sin() * 0.16 * bulge;
+                        let turn = (strand as f32 * 1.05 + age * 3.0).sin_cos();
+                        let point = hand.lerp(place, share) + Vec3::Y * (wave + turn.0 * 0.12 * bulge) + across * (wave * 0.6 + turn.1 * 0.12 * bulge);
+                        (point, 0.03 + 0.012 * bulge, light(if strand % 2 == 0 { BLOOD } else { color }, 1.0))
+                    })
+                    .collect();
+                canvas.ribbon(&points);
+            }
+            for drop in 0..5 {
+                let share = 1.0 - (age * 2.2 + drop as f32 * 0.2).fract();
+                canvas.disc(hand.lerp(place, share), 0.09, light(BLOOD, 1.2));
+            }
+            canvas.disc(hand, 0.3, light(color, 0.9));
+            canvas.disc(place, 0.4, light(BLOOD, 0.7));
+            arena.shine(hand, color, 12.0);
+        }
+        PowerKind::CrimsonBloom => {
+            let ground = place_of(target.spot, 40_000);
+            canvas.floor_ring(ground, 1.2 + (age * 8.0).sin() * 0.06, 0.09, light(BLOOD, 0.9));
+            arena.shine(ground + Vec3::Y * 0.5, color, 9.0);
+        }
+        PowerKind::TimeBomb => {
+            let blink = (age * (6.0 + age * 14.0) * TAU * 0.5).sin() > 0.0;
+            let bomb_place = if power.has_hit {
+                floor + Vec3::Y * 0.15
+            } else {
+                place + (canvas.eye - place).normalize_or_zero() * 0.4
+            };
+            draw_bomb(canvas, bomb_place, 0.13, age, blink);
+            particles.burst(
+                bomb_place + Vec3::Y * 0.2,
+                SPARKS,
+                Burst {
+                    count: puffs * 2,
+                    speed: 1.4,
+                    radius: 0.014,
+                    lifetime_seconds: 0.25,
+                    ..default()
+                },
+            );
+            canvas.floor_ring(floor + Vec3::Y * 0.035, 1.7, 0.05, light(FIRE, if blink { 1.0 } else { 0.4 }));
+            arena.shine(bomb_place, FIRE, if blink { 10.0 } else { 4.0 });
+        }
+        PowerKind::BombRain => {
+            let sky = place_of(target.spot, 3_600_000);
+            for bomb in 0..3 {
+                let fall = (age * 3.0 + bomb as f32 * 0.33).fract();
+                let (sine, cosine) = (bomb as f32 * 2.1 + (age * 3.0 + bomb as f32 * 0.33).floor() * 1.9).sin_cos();
+                let bomb_place = sky + Vec3::new(cosine * 0.7, -3.4 * fall * fall, sine * 0.7);
+                canvas.streak(bomb_place + Vec3::Y * 0.5, bomb_place, 0.05, light(FIRE, 0.6));
+                draw_bomb(canvas, bomb_place, 0.13, age, fall > 0.7);
+            }
+        }
         _ => {}
     }
 }
+}
+
+/// A dark ball with a burning fuse; it glows red while it blinks.
+pub fn draw_bomb(canvas: &mut Canvas, place: Vec3, radius: f32, age: f32, is_blinking: bool) {
+    if is_blinking {
+        canvas.disc(place, radius * 2.6, light(FIRE, 0.8));
+    }
+    canvas.disc(place, radius * 1.5, light(SPARKS, 0.5));
+    let shell = if is_blinking { LinearRgba::rgb(0.5, 0.03, 0.01) } else { LinearRgba::rgb(0.012, 0.012, 0.016) };
+    canvas.disc(place, radius * 1.3, paint(shell, 1.0));
+    let fuse = place + canvas.up * radius * 1.5 + canvas.right * radius * 0.5;
+    canvas.streak(place + canvas.up * radius * 0.9, fuse, 0.012, paint(DUST, 1.0));
+    canvas.disc(fuse, radius * (0.5 + (age * 50.0).sin() * 0.15), light(LinearRgba::rgb(1.6, 0.9, 0.3), 0.9));
 }
 
 fn draw_trident(canvas: &mut Canvas, tip: Vec3, direction: Vec3, color: LinearRgba, strength: f32) {
@@ -945,6 +1226,32 @@ impl Lingering {
             Shape::Rock { radius, .. } => {
                 canvas.disc(self.place, radius * 1.5, light(self.color, 0.4 * fade));
                 canvas.disc(self.place, radius * 1.3, paint(LinearRgba::rgb(0.01, 0.006, 0.004), 1.0));
+            }
+            Shape::ClawMarks { tilt } => {
+                let along = (canvas.right + canvas.up * (tilt + 0.9)).normalize() * (0.45 + age * 0.2);
+                let aside = along.cross(canvas.right.cross(canvas.up)).normalize_or_zero() * 0.15;
+                for claw in [-1.0, 0.0, 1.0] {
+                    let middle = self.place + aside * claw + canvas.up * 0.04 * claw;
+                    for (width, shade, strength) in [(0.07, self.color, 0.9), (0.025, LinearRgba::WHITE, 1.2)] {
+                        canvas.ribbon(&[
+                            (middle - along, 0.0, light(shade, fade)),
+                            (middle + along * 0.15, width * fade, light(shade, strength * fade)),
+                            (middle + along, 0.0, light(shade, fade)),
+                        ]);
+                    }
+                }
+            }
+            Shape::Splinters { push, seed, reach } => {
+                for splinter in 0..11 {
+                    let chance = |step: f32| ((splinter as f32 * 12.9898 + seed * 3.7 + step * 41.3).sin() * 43_758.547).fract();
+                    let way = (Vec3::new(chance(1.0), chance(2.0), chance(3.0)) + push * 0.9).normalize_or(Vec3::Y);
+                    let length = reach * (0.5 + chance(4.0).abs() * 0.5);
+                    let (near, far) = (length * (0.15 + age * 0.75), length * (0.45 + age * 0.55));
+                    canvas.ribbon(&[
+                        (self.place + way * near, 0.022 * fade, light(self.color, 1.3 * fade)),
+                        (self.place + way * far, 0.0, light(self.color, 0.6 * fade)),
+                    ]);
+                }
             }
             Shape::Slash { tilt } => {
                 let along = (canvas.right + canvas.up * tilt).normalize() * (0.35 + age * 0.35);

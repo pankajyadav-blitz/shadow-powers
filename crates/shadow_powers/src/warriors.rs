@@ -4,6 +4,7 @@ use crate::canvas::{Canvas, light, paint};
 use crate::cast::{describe_fighter, slot_colors, weapon_model};
 use crate::looks::{BodyLook, WARRIOR_COUNT_MAXIMUM, GlowLook, GlowShellMaterial, ShadowBodyMaterial};
 use crate::session::{FightRoom, Session};
+use crate::sides::{Role, role_of};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
 use bevy::mesh::VertexAttributeValues;
@@ -409,8 +410,10 @@ fn color_warriors(
             .as_ref()
             .filter(|_| order.presence == Presence::Fighting)
             .map(|session| &session.after.fighters()[slot]);
-        let own_color = stage.color_of(slot);
+        let role = room.session.as_ref().filter(|session| fighter.is_some() && session.after.is_team_fight()).map(|session| role_of(session, slot));
+        let own_color = role.map_or_else(|| stage.color_of(slot), Role::color);
         let (color, interior, strength) = glow_of(fighter, own_color, stage.flash_seconds[slot], time.elapsed_secs());
+        let strength = strength * if matches!(role, Some(Role::You | Role::Target)) { 1.5 } else { 1.0 };
         if let Some(mut body) = bodies.get_mut(&looks.bodies[slot]) {
             body.look = BodyLook {
                 edge_light: own_color * EDGE_LIGHT_STRENGTH,
@@ -514,9 +517,10 @@ fn weapon_length(weapon: Weapon) -> f32 {
     match weapon {
         Weapon::Fists => 0.0,
         Weapon::Nunchaku => 0.17,
+        Weapon::Claws | Weapon::Tonfas => 0.3,
         Weapon::Daggers | Weapon::Axes | Weapon::Sai => 0.42,
-        Weapon::Sword | Weapon::Hammer | Weapon::Mace | Weapon::Sabres => 0.8,
-        Weapon::Staff | Weapon::Scythe | Weapon::Trident | Weapon::Greatsword => 1.1,
+        Weapon::Sword | Weapon::Hammer | Weapon::Mace | Weapon::Sabres | Weapon::Katana => 0.8,
+        Weapon::Staff | Weapon::Scythe | Weapon::Trident | Weapon::Greatsword | Weapon::Glaive => 1.1,
         Weapon::Spear => 1.35,
     }
 }

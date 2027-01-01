@@ -264,7 +264,7 @@ mod tests {
         let (mut blocked_before, mut blocked_now, mut frame_count) = (0, 0, 0);
         let (mut turned, mut fastest) = (0.0, 0.0f32);
         for fight in 0..12 {
-            let choices = (0..4).map(|slot| FighterChoice::new(FighterName::ALL[(fight + slot * 5) % 12], Weapon::ALL[(fight * 3 + slot) % 14])).collect();
+            let choices = (0..4).map(|slot| FighterChoice::new(FighterName::ALL[(fight + slot * 5) % FighterName::ALL.len()], Weapon::ALL[(fight * 3 + slot) % Weapon::ALL.len()])).collect();
             let mut room = FightRoom::default();
             room.start_against_computers(choices, BotLevel::Hard);
             let session = room.session.as_mut().unwrap();
