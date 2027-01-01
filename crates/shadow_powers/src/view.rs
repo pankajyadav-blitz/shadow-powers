@@ -11,6 +11,10 @@ use std::f32::consts::{PI, TAU};
 const CAMERA_RADIUS_MAXIMUM: f32 = 13.6;
 const NEAR_GAP: f32 = 1.2;
 const FAR_GAP: f32 = 4.5;
+/// Radians per second: slow enough to keep one's bearings.
+const DETOUR_SPEED: f32 = 1.4;
+const BODY_CLEARANCE: f32 = 0.9;
+const CAMERA_DETOURS: [f32; 6] = [0.0, 0.35, -0.35, 0.7, -0.7, -1.1];
 const FIGHT_VIEW_DEGREES: f32 = 42.0;
 const MENU_VIEW_DEGREES: f32 = 33.0;
 
@@ -33,6 +37,8 @@ pub struct View {
     fight_heading: Option<f32>,
     /// How many degrees the camera stands beside that line: more when the two are close, so nobody is hidden.
     aside: Option<f32>,
+    /// How far the camera has gone round, in radians, because somebody stood in front of it.
+    detour: f32,
     shake: f32,
 }
 
@@ -49,6 +55,7 @@ pub fn plugin(app: &mut App) {
         target: Vec3::new(0.0, 1.1, 0.0),
         fight_heading: None,
         aside: None,
+        detour: 0.0,
         shake: 0.0,
     })
     .add_systems(Startup, place_camera)
@@ -91,6 +98,18 @@ fn turned_toward(heading: f32, wanted: f32, share: f32) -> f32 {
     heading + ((wanted - heading + PI).rem_euclid(TAU) - PI) * share
 }
 
+/// How much of the sight from the camera to a fighter somebody between them covers.
+fn blocked_share(camera: Vec3, watched: Vec3, other: Vec3) -> f32 {
+    let sight = from_above(watched - camera);
+    let way = from_above(other - camera);
+    let along = way.dot(sight) / sight.length_squared().max(0.01);
+    if along > 0.85 {
+        return 0.0;
+    }
+    let apart = way.distance(sight * along.max(0.0));
+    ((BODY_CLEARANCE - apart) / BODY_CLEARANCE).clamp(0.0, 1.0)
+}
+
 /// Stands behind the own fighter and a little to the right, so both that fighter and the target stay in sight.
 fn watch_fight(view: &mut View, session: &Session, stage: &WarriorStage, seconds: f32) -> (Vec3, Vec3) {
     let fighters = session.after.fighters();
@@ -126,9 +145,25 @@ fn watch_fight(view: &mut View, session: &Session, stage: &WarriorStage, seconds
     let height = if is_team_fight { 2.15 } else { 1.75 } + gap * 0.07;
     let base = from_above(own.lerp(target, 0.22));
     let lifted = (own.y - 0.9).max(0.0) * 0.4;
-    let place = base - toward(heading + aside.to_radians()) * distance + Vec3::Y * (height + lifted);
-    let level = place.with_y(0.0);
-    let place = level.clamp_length_max(CAMERA_RADIUS_MAXIMUM).with_y(place.y + (level.length() - CAMERA_RADIUS_MAXIMUM).max(0.0) * 0.35);
+    let place_at = |detour: f32| {
+        let place = base - toward(heading + aside.to_radians() + detour) * distance + Vec3::Y * (height + lifted);
+        let level = place.with_y(0.0);
+        level.clamp_length_max(CAMERA_RADIUS_MAXIMUM).with_y(place.y + (level.length() - CAMERA_RADIUS_MAXIMUM).max(0.0) * 0.35)
+    };
+    let others: Vec<Vec3> = fighters
+        .iter()
+        .filter(|fighter| fighter.player != own_fighter.player && fighter.player != own_fighter.partner() && !fighter.is_defeated())
+        .map(middle_of)
+        .collect();
+    let trouble = |detour: f32| {
+        let place = place_at(detour);
+        let blocked: f32 = others.iter().map(|other| blocked_share(place, own, *other).max(blocked_share(place, target, *other))).sum();
+        blocked * 3.0 + detour.abs() * 0.5 + (detour - view.detour).abs() * 0.4
+    };
+    let clearest = CAMERA_DETOURS.into_iter().min_by(|one, other| trouble(*one).total_cmp(&trouble(*other))).unwrap_or(0.0);
+    let turn = (clearest - view.detour) * (1.0 - (-4.0 * seconds).exp());
+    view.detour += turn.clamp(-DETOUR_SPEED * seconds, DETOUR_SPEED * seconds);
+    let place = place_at(view.detour);
     let looked_at = from_above(own.lerp(target, 0.55)) + Vec3::Y * (0.95 + (own.y.max(target.y) - 0.9).max(0.0) * 0.35);
     (place, looked_at)
 }
@@ -156,6 +191,7 @@ fn follow_action(
     if !is_fighting {
         view.fight_heading = None;
         view.aside = None;
+        view.detour = 0.0;
     }
     let (place, target) = match (view.framing, room.session.as_ref()) {
         (Framing::Fight, Some(session)) => {
@@ -192,5 +228,74 @@ fn follow_action(
         if (perspective.fov - wanted).abs() > 1e-4 {
             perspective.fov = wanted;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fight_core::{BotLevel, FighterChoice, FighterName, PlayerInput, Weapon};
+
+    #[test]
+    fn only_somebody_between_the_camera_and_the_fighter_blocks_the_sight() {
+        let (camera, watched) = (Vec3::new(0.0, 2.0, 6.0), Vec3::ZERO);
+        assert!(blocked_share(camera, watched, Vec3::new(0.1, 0.9, 3.0)) > 0.8);
+        assert!(blocked_share(camera, watched, Vec3::new(0.3, 0.9, 6.2)) > 0.5);
+        assert_eq!(blocked_share(camera, watched, Vec3::new(2.0, 0.9, 3.0)), 0.0);
+        assert_eq!(blocked_share(camera, watched, Vec3::new(0.0, 0.9, -2.0)), 0.0);
+    }
+
+    fn view_at_rest() -> View {
+        View {
+            framing: Framing::Fight,
+            place: Vec3::ZERO,
+            target: Vec3::ZERO,
+            fight_heading: None,
+            aside: None,
+            detour: 0.0,
+            shake: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_camera_goes_round_fighters_who_block_the_sight() {
+        const FRAME: f32 = 1.0 / 60.0;
+        let stage = WarriorStage::default();
+        let (mut blocked_before, mut blocked_now, mut frame_count) = (0, 0, 0);
+        let (mut turned, mut fastest) = (0.0, 0.0f32);
+        for fight in 0..12 {
+            let choices = (0..4).map(|slot| FighterChoice::new(FighterName::ALL[(fight + slot * 5) % 12], Weapon::ALL[(fight * 3 + slot) % 14])).collect();
+            let mut room = FightRoom::default();
+            room.start_against_computers(choices, BotLevel::Hard);
+            let session = room.session.as_mut().unwrap();
+            session.let_computer_play(Some(BotLevel::Hard), fight as u64);
+            let (mut old, mut new) = (view_at_rest(), view_at_rest());
+            while session.winning_team.is_none() {
+                session.advance_alone(PlayerInput::NONE, &mut Vec::new());
+                old.detour = 0.0;
+                let (old_place, _) = watch_fight(&mut old, session, &stage, FRAME);
+                let detour_before = new.detour;
+                let (new_place, _) = watch_fight(&mut new, session, &stage, FRAME);
+                fastest = fastest.max((new.detour - detour_before).abs() / FRAME);
+                turned += (new.detour - detour_before).abs();
+                let fighters = session.after.fighters();
+                let own = &fighters[session.watched_player()];
+                let middle = |fighter: &Fighter| place_of(fighter.spot, fighter.height_um) + Vec3::Y * 0.9;
+                let covers = |place: Vec3| {
+                    fighters.iter().any(|other| {
+                        other.player != own.player
+                            && other.player != own.partner()
+                            && !other.is_defeated()
+                            && blocked_share(place, middle(own), middle(other)).max(blocked_share(place, middle(&fighters[own.partner()]), middle(other))) > 0.5
+                    })
+                };
+                blocked_before += usize::from(covers(old_place));
+                blocked_now += usize::from(covers(new_place));
+                frame_count += 1;
+            }
+        }
+        let percent = |count: usize| count as f32 * 100.0 / frame_count as f32;
+        println!("blocked {:.1} % before, {:.1} % now, turning {:.2} rad/s on average, {fastest:.2} at most", percent(blocked_before), percent(blocked_now), turned / (frame_count as f32 * FRAME));
+        assert!(blocked_now * 2 < blocked_before);
     }
 }

@@ -84,7 +84,7 @@ impl Session {
             .collect()
     }
 
-    fn advance_alone(&mut self, own_input: PlayerInput, moments: &mut Vec<FightEvent>) {
+    pub fn advance_alone(&mut self, own_input: PlayerInput, moments: &mut Vec<FightEvent>) {
         let inputs = self.inputs(own_input);
         self.before = self.after.clone();
         self.after.advance(&inputs, moments);
@@ -93,7 +93,7 @@ impl Session {
         }
     }
 
-    #[cfg(feature = "rehearsal")]
+    #[cfg(any(test, feature = "rehearsal"))]
     pub fn let_computer_play(&mut self, level: Option<BotLevel>, seed: u64) {
         self.bots[self.local_player] = level.map(|level| Bot::new(self.local_player, level, seed));
     }
