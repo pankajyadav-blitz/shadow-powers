@@ -151,8 +151,11 @@ fn strike(tape: &mut Tape, winner: FighterName) {
             squelch(tape, 0.0, 0.14, 1.2);
         }
         _ => {
-            boom(tape, 0.0, 0.5, 1.0);
-            unleash(tape, Jonah, 0.0, 0.6, 0.5);
+            boom(tape, 0.0, 0.5, 0.8);
+            // Small speakers only hear the knock and the stones.
+            tape.thump(struck(0.8, 0.14), 420.0, 150.0, 0.02);
+            tape.hiss(struck(1.0, 0.09), 1800.0, 420.0, Band::Around(0.8));
+            unleash(tape, Jonah, 0.02, 0.6, 0.8);
         }
     }
 }
