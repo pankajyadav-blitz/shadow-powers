@@ -40,6 +40,8 @@ pub struct Moment<'a> {
     pub state_seconds: f32,
     pub lies_on_front: bool,
     pub guard_seconds: f32,
+    // Grows to 1 as the last of the health goes.
+    pub weariness: f32,
     pub power: PowerKind,
     pub style: &'a WeaponStyle,
     pub personality: &'a Personality,

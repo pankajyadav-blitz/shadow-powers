@@ -148,11 +148,11 @@ pub fn weapon_model(weapon: Weapon) -> Option<&'static str> {
         Weapon::Fans => "fans",
         Weapon::Gada => "gada",
         Weapon::Rapier => "rapier",
-        Weapon::Chain => "chain",
+        Weapon::Chain => "chain_handle",
         Weapon::Sickles => "sickles",
         Weapon::Halberd => "halberd",
         Weapon::Scimitar => "scimitar",
-        Weapon::Whip => "whip",
+        Weapon::Whip => "whip_handle",
         Weapon::Crescent => "crescent",
         Weapon::Gauntlets => "gauntlets",
     })

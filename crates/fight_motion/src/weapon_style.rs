@@ -25,6 +25,8 @@ pub struct WeaponStyle {
     pub pair_guard: Option<PairGuard>,
     // Continues the forearm instead of pointing where the fighter aims.
     pub sits_on_forearm: bool,
+    // Metres from the grip to where a flexible lash or chain begins; the box is then that of the handle.
+    pub lash_from: Option<f32>,
 }
 
 // How a pair of weapons changes the stance of every fighter who holds it. Wrists are seen from the neck.
@@ -80,6 +82,7 @@ const fn style(carry: Carry, edge: [f32; 2], guard_wrist: Option<Vec3>, guard_di
         highest_corner: box_corners[1],
         pair_guard: None,
         sits_on_forearm: false,
+        lash_from: None,
     }
 }
 
@@ -181,10 +184,13 @@ static RAPIER: WeaponStyle = style(
     Carry::OneHanded, [0.2, 1.05], Some(vec3(-0.06, -0.2, 0.44)), vec3(0.1, 0.22, 0.97), TRAILING,
     [vec3(-0.127, -0.168, -0.068), vec3(0.127, 1.05, 0.068)],
 );
-static CHAIN: WeaponStyle = style(
-    Carry::OneHanded, [0.9, 1.72], Some(vec3(-0.18, -0.12, 0.3)), vec3(-0.2, 0.6, 0.78), TUCKED_BACK,
-    [vec3(-0.14, -0.108, -0.031), vec3(0.07, 1.722, 0.031)],
-);
+static CHAIN: WeaponStyle = WeaponStyle {
+    lash_from: Some(0.1),
+    ..style(
+        Carry::OneHanded, [0.9, 1.72], Some(vec3(-0.18, -0.12, 0.3)), vec3(-0.2, 0.6, 0.78), TUCKED_BACK,
+        [vec3(-0.02, -0.108, -0.02), vec3(0.02, 0.1, 0.02)],
+    )
+};
 static SICKLES: WeaponStyle = style(
     Carry::Pair, [0.15, 0.47], None, vec3(0.05, 0.72, 0.69), TUCKED_BACK,
     [vec3(-0.289, -0.118, -0.02), vec3(0.057, 0.435, 0.02)],
@@ -197,10 +203,13 @@ static SCIMITAR: WeaponStyle = style(
     Carry::OneHanded, [0.1, 0.79], Some(vec3(-0.14, -0.2, 0.34)), vec3(-0.12, 0.78, 0.61), TRAILING,
     [vec3(-0.095, -0.134, -0.018), vec3(0.218, 0.794, 0.018)],
 );
-static WHIP: WeaponStyle = style(
-    Carry::OneHanded, [1.0, 1.83], Some(vec3(-0.2, -0.16, 0.28)), vec3(-0.24, 0.66, 0.71), TUCKED_BACK,
-    [vec3(-0.08, -0.135, -0.034), vec3(0.058, 1.835, 0.034)],
-);
+static WHIP: WeaponStyle = WeaponStyle {
+    lash_from: Some(0.15),
+    ..style(
+        Carry::OneHanded, [1.0, 1.83], Some(vec3(-0.2, -0.16, 0.28)), vec3(-0.24, 0.66, 0.71), TUCKED_BACK,
+        [vec3(-0.025, -0.135, -0.025), vec3(0.025, 0.15, 0.025)],
+    )
+};
 static CRESCENT: WeaponStyle = style(
     Carry::OneHanded, [0.1, 0.47], Some(vec3(-0.1, -0.18, 0.4)), vec3(0.05, 0.9, 0.43), TUCKED_BACK,
     [vec3(-0.18, -0.47, -0.018), vec3(0.151, 0.47, 0.018)],
