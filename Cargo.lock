@@ -5114,6 +5114,7 @@ dependencies = [
  "fight_core",
  "fight_motion",
  "fight_net",
+ "libc",
  "serde_json",
  "wgpu-types",
  "winit",

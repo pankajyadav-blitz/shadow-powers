@@ -195,24 +195,28 @@ fn fade_cover(
 ) {
     let Some(cover) = cover.iter().next().filter(|_| is_loaded.0) else { return };
     let seconds = time.delta_secs();
-    let share_left = |faded: f32| 1.0 - (faded / FADING_SECONDS).clamp(0.0, 1.0);
-    let step = share_left(*faded_seconds + seconds) / share_left(*faded_seconds).max(0.001);
+    let step = |share_left: fn(f32) -> f32| {
+        share_left((*faded_seconds + seconds) / FADING_SECONDS) / share_left(*faded_seconds / FADING_SECONDS).max(0.001)
+    };
+    // The icon and the name go first, so they never lie over the title screen.
+    let front_step = step(|faded| (1.0 - faded * 2.0).clamp(0.0, 1.0));
+    let night_step = step(|faded| (2.0 - faded * 2.0).clamp(0.0, 1.0));
     *faded_seconds += seconds;
     if *faded_seconds >= FADING_SECONDS {
         commands.entity(cover).despawn();
         return;
     }
-    let fade = |color: &mut Color| *color = color.with_alpha(color.alpha() * step);
+    let fade = |color: &mut Color, step: f32| *color = color.with_alpha(color.alpha() * step);
     for part in std::iter::once(cover).chain(children.iter_descendants(cover)) {
         if let Ok(mut background) = backgrounds.get_mut(part) {
-            fade(&mut background.0);
+            fade(&mut background.0, if part == cover { night_step } else { front_step });
         }
         if let Ok(mut picture) = pictures.get_mut(part) {
-            fade(&mut picture.color);
+            fade(&mut picture.color, front_step);
         }
         if let Ok((mut color, mut shadow)) = writings.get_mut(part) {
-            fade(&mut color.0);
-            fade(&mut shadow.color);
+            fade(&mut color.0, front_step);
+            fade(&mut shadow.color, front_step);
         }
     }
 }
