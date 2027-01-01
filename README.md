@@ -1,6 +1,6 @@
 # Shadow Powers
 
-A 3D shadow fighting game in round arenas. Play the story, fight the computer, or play with your friends on Wi-Fi: 1 against 1 or 2 against 2, up to four players.
+A 3D fighting game in round arenas, with fighters made of shadow. Play the story, fight the computer, or play with your friends on Wi-Fi: 1 against 1 or 2 against 2, up to four players.
 
 16 fighters, each with an own power, super, thrown weapon and protection. 18 weapons, each with an own skill. 9 arenas. Only the keyboard is needed; your fighter always aims at the opponent.
 
@@ -12,7 +12,7 @@ Take the file for your system from the [latest release](../../releases/latest):
 |---|---|---|
 | Windows | `ShadowPowers-windows.exe` | See "Windows blocks the game" below if it does not open. |
 | Linux (64-bit Intel or AMD) | `ShadowPowers-linux` | `chmod +x ShadowPowers-linux`, then run it. |
-| Mac | `ShadowPowers-mac.zip` | Right-click the app, choose Open. |
+| Mac | `ShadowPowers-mac.zip` | Open it once. If the Mac refuses, go to System Settings, Privacy & Security, and choose Open Anyway. |
 
 ### Install with one command
 
@@ -30,10 +30,19 @@ curl -fsSL https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/mai
 
 ### Windows blocks the game
 
-The game is not signed by a publisher Windows knows.
+The download is not signed by a publisher Windows knows, so Windows cannot tell who made it. That warning is right: only go on if you took the file from this page.
 
 - "Windows protected your PC": choose More info, then Run anyway.
-- "Smart App Control blocked an app": Windows has no exception for a single app. The game only runs with Smart App Control off (Windows Security, App & browser control). That lowers the protection of the whole computer, so decide for yourself, and ask your IT team on a work computer.
+- "Smart App Control blocked an app": Windows allows no exception for a single app. Please do not switch this protection off just for a game. Play on another computer, or wait for a signed version.
+- On a work computer, ask your IT team first.
+
+We want to have the Windows file signed by SignPath Foundation, a free service for open-source programs, see [CODE_SIGNING.md](CODE_SIGNING.md). Until a release says that it is signed, these messages are normal.
+
+### Remove the game
+
+- Windows: delete `ShadowPowers.exe` from your desktop, "Shadow Powers" from the Start menu, and the folder `%APPDATA%\ShadowPowers` with your progress.
+- Linux: `rm -r ~/.local/bin/shadow-powers ~/.local/share/applications/shadow-powers.desktop ~/.local/share/icons/hicolor/256x256/apps/shadow-powers.png ~/.local/share/ShadowPowers`, and delete the icon on your desktop.
+- Mac: delete the app and the folder `~/.local/share/ShadowPowers`.
 
 ### Linux needs
 
@@ -148,6 +157,20 @@ To find each other, the games leave short notes on the free public service ntfy.
 
 `cargo build --release -p shadow_powers` with a current Rust. On Linux install `libasound2-dev` first.
 
+## Code signing policy
+
+See [CODE_SIGNING.md](CODE_SIGNING.md).
+
+## Privacy
+
+No accounts, no tracking. [PRIVACY.md](PRIVACY.md) says what the game stores and sends.
+
 ## Credits
 
-Movement uses recordings from the Carnegie Mellon University motion capture database (mocap.cs.cmu.edu). Bodies start from MPFB/MakeHuman base meshes (CC0). The moon in the icon is from NASA's CGI Moon Kit (NASA's Scientific Visualization Studio). The font is Barlow Condensed (SIL Open Font License, see `crates/shadow_powers/assets/fonts/OFL.txt`).
+- Movement: the data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Converted to BVH by Bruce Hahne.
+- Bodies: made with MPFB and MakeHuman (CC0).
+- Moon in the icon: CGI Moon Kit, NASA's Scientific Visualization Studio, Ernie Wright (USRA).
+- Font: Barlow Condensed by The Barlow Project Authors (SIL Open Font License).
+- Engine: Bevy, with many other free Rust libraries.
+
+All licence texts are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). The game saves them next to your progress when you open Credits. After a change of the libraries, run `python3 packaging/third_party_licenses.py`.

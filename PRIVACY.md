@@ -1,0 +1,37 @@
+# Privacy
+
+Shadow Powers has no accounts, no advertising and no tracking. The makers of the game receive nothing about you.
+
+## What stays on your computer
+
+The game keeps one file, `progress.json`: the story fights you have won, the player name and the team word you typed, and whether you play in full screen. When you open Credits, it also writes `THIRD-PARTY-LICENSES.txt` there.
+
+| System | Folder |
+|---|---|
+| Windows | `%APPDATA%\ShadowPowers` |
+| Linux and Mac | `~/.local/share/ShadowPowers` |
+
+Delete the folder to remove everything.
+
+## What the game sends
+
+**Story and fights against the computer:** nothing.
+
+**Play with friends on the same Wi-Fi:** the computers talk directly to each other. Your friends get your player name, your choice of fighter and weapon, your moves in the fight and the network address of your computer. This is encrypted. While you have a game open, every computer on the same network can see it: your player name and the free places.
+
+**Team word:** only when you have typed a team word and create or search a game, the games also leave short notes at [ntfy.sh](https://ntfy.sh), a public service run by somebody else. This is how friends on another Wi-Fi find each other.
+
+- A note holds the network addresses of your computer. If you created the game, it also holds your player name and the free places.
+- The notes are encrypted with a key made from your team word. ntfy.sh cannot read them. Anybody who guesses the word can, so choose one that strangers would not think of.
+- Like every website, ntfy.sh sees the internet address you connect from, and when. It says that it keeps this in its log files for up to 60 days, see [its privacy policy](https://docs.ntfy.sh/privacy/).
+- The fight itself never goes through ntfy.sh.
+
+To stop this, delete the team word in the menu Play with friends on Wi-Fi.
+
+## Downloads
+
+The game is downloaded from GitHub, and GitHub's own privacy rules apply there.
+
+## Questions
+
+Open an issue on the GitHub page of the game.
