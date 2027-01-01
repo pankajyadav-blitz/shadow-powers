@@ -138,6 +138,7 @@ fn poses_match_the_browser_version() {
                 state,
                 state_seconds: expected.state_seconds,
                 guard_seconds: expected.clock,
+                weariness: 0.0,
                 power: match expected.element.as_str() {
                     "fire" => PowerKind::Fireball,
                     "lightning" => PowerKind::LightningStrike,

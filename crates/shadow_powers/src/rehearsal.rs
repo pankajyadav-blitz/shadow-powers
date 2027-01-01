@@ -15,6 +15,8 @@ use fight_core::{BotLevel, FightEvent, FighterChoice, FighterName, Weapon};
 use std::collections::VecDeque;
 use std::time::Duration;
 
+const APPROACH_TICKS: usize = 24;
+const GAP_BETWEEN_GLIMPSES_SECONDS: f32 = 0.11;
 const MASHED_KEY_COUNT: usize = 15;
 const KEYS: [(&str, KeyCode); 23] = [
     ("A", KeyCode::KeyA),
@@ -251,6 +253,20 @@ fn follow_plan(
                 camera.is_active = detail == "on";
             }
         }
+        "approach" => {
+            let is_wanted = |event: &FightEvent| format!("{event:?}").starts_with(detail);
+            let choices: Vec<FighterChoice> = room.session.as_ref().map_or_else(Vec::new, |session| {
+                let fighters = session.after.fighters();
+                fighters.iter().map(|fighter| FighterChoice::new(fighter.name, fighter.weapon)).collect()
+            });
+            let was_found = (0..60).any(|seed| {
+                room.start_against_computers(choices.clone(), BotLevel::Hard);
+                let_computer_play(&mut room, Some(BotLevel::Hard), seed);
+                room.session.as_mut().expect("just started").skip_until_shortly_before(is_wanted, APPROACH_TICKS)
+            });
+            println!("{} approach {detail}", if was_found { "ok  " } else { "FAIL" });
+            plan.wait_seconds = 0.0;
+        }
         "seek" => {
             let is_wanted = |event: &FightEvent| format!("{event:?}").starts_with(detail);
             let choices: Vec<FighterChoice> = room.session.as_ref().map_or_else(Vec::new, |session| {
@@ -282,6 +298,24 @@ fn follow_plan(
                 plan.steps.push_front(format!("film {name} {}", count - 1));
             }
             plan.wait_seconds = 0.0;
+        }
+        // Like a film with gaps; nothing is drawn in between, which is much quicker.
+        "glimpses" => {
+            let (name, count) = detail.split_once(' ').expect("a name and a count");
+            let count: usize = count.parse().expect("a count");
+            cameras.iter_mut().for_each(|mut camera| camera.is_active = true);
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("{}/{name}{:02}.png", plan.pictures, 99 - count)));
+            if count > 1 {
+                plan.steps.push_front(format!("glimpses {name} {}", count - 1));
+            }
+            plan.steps.push_front("blink".into());
+            plan.wait_seconds = 0.0;
+        }
+        "blink" => {
+            cameras.iter_mut().for_each(|mut camera| camera.is_active = false);
+            plan.wait_seconds = GAP_BETWEEN_GLIMPSES_SECONDS;
         }
         "vanish" => std::process::exit(0),
         "report" => {

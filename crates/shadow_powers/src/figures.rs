@@ -83,6 +83,43 @@ pub fn draw_chain(canvas: &mut Canvas, from: Vec3, to: Vec3, slack: f32, color: 
     }
 }
 
+/// A leather lash that gets thinner toward its tip.
+pub fn draw_whip_lash(canvas: &mut Canvas, points: &[Vec3], color: LinearRgba) {
+    let line = |thick: f32, thin: f32, shade: [f32; 4]| -> Vec<_> {
+        let last = (points.len() - 1) as f32;
+        points.iter().enumerate().map(|(index, point)| (*point, thick + (thin - thick) * index as f32 / last, shade)).collect()
+    };
+    canvas.ribbon(&line(0.034, 0.016, light(color, 0.32)));
+    canvas.ribbon(&line(0.016, 0.005, paint(INK, 1.0)));
+}
+
+/// Iron links along these points, with a pointed weight at the end.
+pub fn draw_chain_links(canvas: &mut Canvas, points: &[Vec3], color: LinearRgba) {
+    const LINKS_PER_PART: usize = 2;
+    let glow: Vec<_> = points.iter().map(|point| (*point, 0.034, light(color, 0.28))).collect();
+    canvas.ribbon(&glow);
+    for (index, pair) in points.windows(2).enumerate() {
+        for link in 0..LINKS_PER_PART {
+            let [start, end] = [link, link + 1].map(|step| pair[0].lerp(pair[1], step as f32 / LINKS_PER_PART as f32));
+            let overlap = (end - start) * 0.15;
+            if (index * LINKS_PER_PART + link) % 2 == 0 {
+                let side = (end - start).cross(canvas.eye - start).normalize_or_zero() * 0.014;
+                let (from, to) = (start - overlap, end + overlap);
+                for [near, far] in [[from, from.midpoint(to) + side], [from.midpoint(to) + side, to], [from, from.midpoint(to) - side], [from.midpoint(to) - side, to]] {
+                    canvas.ribbon(&[(near, 0.006, paint(INK, 1.0)), (far, 0.006, paint(INK, 1.0))]);
+                }
+            } else {
+                canvas.ribbon(&[(start - overlap, 0.008, paint(INK, 1.0)), (end + overlap, 0.008, paint(INK, 1.0))]);
+            }
+        }
+    }
+    if let [.., before, tip] = *points {
+        let along = (tip - before).normalize_or(Vec3::NEG_Y) * 0.05;
+        canvas.ribbon(&[(tip - along, 0.014, light(color, 0.5)), (tip, 0.045, light(color, 0.5)), (tip + along * 1.6, 0.008, light(color, 0.5))]);
+        canvas.ribbon(&[(tip - along, 0.008, paint(INK, 1.0)), (tip, 0.03, paint(INK, 1.0)), (tip + along * 1.6, 0.0, paint(INK, 1.0))]);
+    }
+}
+
 /// A snake that rises from `root` and bends over to its open mouth at `head`.
 pub fn draw_snake(canvas: &mut Canvas, root: Vec3, head: Vec3, wave: f32, color: LinearRgba, strength: f32) {
     let way = head - root;

@@ -4,8 +4,10 @@ use fight_core::Weapon;
 use glam::{Mat3, Quat, Vec3};
 
 use crate::body::Forearm;
+use crate::dropped_weapon::DroppedWeapon;
 use crate::filters::TurnPursuit;
 use crate::joints::Side;
+use crate::lash::{Lash, LashMoment};
 use crate::nunchaku::SwingingStick;
 use crate::weapon_style::{Carry, WeaponStyle, style_of};
 
@@ -67,6 +69,9 @@ pub struct WeaponMoment {
     pub root_turn: Quat,
     pub is_swinging: bool,
     pub strikes_with_left: bool,
+    // 1 at the moment a whip or a chain is cracked out to its full length.
+    pub crack: f32,
+    pub is_let_go: bool,
 }
 
 pub struct HeldWeapon {
@@ -80,6 +85,8 @@ pub struct HeldWeapon {
     pub transforms: [Option<WeaponTransform>; 2],
     loose_stick: Option<SwingingStick>,
     pub chain: Option<[Vec3; 2]>,
+    pub lash: Option<Lash>,
+    dropped: [Option<DroppedWeapon>; 2],
     pub trail: VecDeque<TrailSample>,
 }
 
@@ -96,6 +103,8 @@ impl HeldWeapon {
             transforms: [None; 2],
             loose_stick: (style.carry == Carry::Chained).then(SwingingStick::default),
             chain: None,
+            lash: style.lash_from.map(|handle_end| Lash::new(style.edge[1] - handle_end)),
+            dropped: [None, None],
             trail: VecDeque::with_capacity(MOST_TRAIL_SAMPLES),
         }
     }
@@ -104,7 +113,28 @@ impl HeldWeapon {
         self.direction = self.style.guard_direction.normalize();
         self.turn = TurnPursuit::resting_at(Quat::IDENTITY);
         self.loose_stick = self.loose_stick.is_some().then(SwingingStick::default);
+        if let Some(lash) = &mut self.lash {
+            lash.forget();
+        }
+        self.pick_up();
         self.trail.clear();
+    }
+
+    pub fn is_dropped(&self) -> bool {
+        self.dropped[0].is_some()
+    }
+
+    fn pick_up(&mut self) {
+        self.dropped = [None, None];
+    }
+
+    fn fall_from_hands(&mut self, before: [Option<WeaponTransform>; 2], seconds: f32) {
+        for hand in 0..2 {
+            let Some(held) = self.transforms[hand] else { continue };
+            let before = before[hand].unwrap_or(held);
+            let dropped = self.dropped[hand].get_or_insert_with(|| DroppedWeapon::new(before, (held.translation - before.translation) / seconds.max(1e-3), self.style));
+            self.transforms[hand] = Some(dropped.update(seconds, self.style));
+        }
     }
 
     pub fn turn_toward(&mut self, wanted: Vec3, rate: f32, seconds: f32) {
@@ -183,8 +213,22 @@ impl HeldWeapon {
         let is_pair = self.style.carry == Carry::Pair;
         let striking_side = if moment.strikes_with_left && is_pair { Side::Left } else { Side::Right };
         let (striking_grip, direction) = (moment.grips[striking_side.index()], held_in(striking_side).0);
+        let before = self.transforms;
         self.transforms = [Some(held_in(Side::Right).1), is_pair.then(|| held_in(Side::Left).1)];
-        let mut edge = self.style.edge.map(|distance| striking_grip + direction * distance);
+        let (mut grip, mut direction) = (striking_grip, direction);
+        if moment.is_let_go {
+            self.fall_from_hands(before, seconds);
+            if let Some(lying) = self.transforms[0] {
+                (grip, direction) = (lying.translation, lying.rotation * Vec3::Y);
+            }
+        } else {
+            self.pick_up();
+        }
+        let mut edge = self.style.edge.map(|distance| grip + direction * distance);
+        if let (Some(lash), Some(handle_end)) = (&mut self.lash, self.style.lash_from) {
+            lash.update(&LashMoment { anchor: grip + direction * handle_end, direction, crack: moment.crack }, seconds);
+            edge = [lash.points[lash.points.len() / 2], lash.points[lash.points.len() - 1]];
+        }
         if let Some(stick) = &mut self.loose_stick {
             stick.update(edge[1], seconds);
             let [top, bottom] = stick.ends;
@@ -221,7 +265,7 @@ fn blade_turn(direction: Vec3, sideways: Vec3, root_turn: Quat) -> Quat {
     Quat::from_mat3(&Mat3::from_cols(across, direction, across.cross(direction)))
 }
 
-fn depth_below_ground(style: &WeaponStyle, grip: Vec3, rotation: Quat) -> f32 {
+pub fn depth_below_ground(style: &WeaponStyle, grip: Vec3, rotation: Quat) -> f32 {
     let up = rotation.inverse() * Vec3::Y;
     let lowest = (up * style.lowest_corner).min(up * style.highest_corner).element_sum();
     (LOWEST_WEAPON_POINT * 0.5 - grip.y - lowest).max(0.0)
