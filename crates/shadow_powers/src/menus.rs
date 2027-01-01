@@ -6,7 +6,7 @@ use crate::interface::{ACCENT, DIM, Fonts, IsLoaded, LIGHT, PANEL, SOFT, full_sc
 use crate::particles::Particles;
 use crate::progress::{NAME_LENGTH_MAXIMUM, Progress, TEAM_WORD_LENGTH_MAXIMUM};
 use crate::session::{FightRoom, Wifi, WifiGame, WifiNews, is_team_word_complete, whom_the_start_waits_for};
-use crate::sounds::{Sound, SoundBoard};
+use crate::sounds::{MenuSound, SoundBoard};
 use crate::story::{OPENING, STORY_FIGHTS, story_opponent};
 use crate::view::{Framing, View};
 use crate::warriors::{Presence, WarriorOrder, WarriorStage};
@@ -575,15 +575,18 @@ fn read_keys(
         };
     match press {
         Press::Pick => {
-            around.sounds.play(Sound::MenuPick);
+            around.sounds.play_menu(MenuSound::Pick);
             pick(&mut menu, &mut around, &mut exit);
         }
-        Press::Back => step_back(&mut menu, &mut around),
+        Press::Back => {
+            around.sounds.play_menu(MenuSound::Back);
+            step_back(&mut menu, &mut around);
+        }
         _ if rows > 1 && row != menu.row as isize => {
             menu.row = row.rem_euclid(rows as isize) as usize;
             menu.try_on(is_host);
             menu.is_changed = true;
-            around.sounds.play(Sound::MenuMove);
+            around.sounds.play_menu(MenuSound::Move);
         }
         _ => {}
     }
