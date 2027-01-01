@@ -102,7 +102,7 @@ pub fn draw_chain_links(canvas: &mut Canvas, points: &[Vec3], color: LinearRgba)
         for link in 0..LINKS_PER_PART {
             let [start, end] = [link, link + 1].map(|step| pair[0].lerp(pair[1], step as f32 / LINKS_PER_PART as f32));
             let overlap = (end - start) * 0.15;
-            if (index * LINKS_PER_PART + link) % 2 == 0 {
+            if (index * LINKS_PER_PART + link).is_multiple_of(2) {
                 let side = (end - start).cross(canvas.eye - start).normalize_or_zero() * 0.014;
                 let (from, to) = (start - overlap, end + overlap);
                 for [near, far] in [[from, from.midpoint(to) + side], [from.midpoint(to) + side, to], [from, from.midpoint(to) - side], [from.midpoint(to) - side, to]] {

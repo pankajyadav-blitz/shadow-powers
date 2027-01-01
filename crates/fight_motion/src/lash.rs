@@ -99,7 +99,7 @@ impl Lash {
     fn straighten(&mut self, moment: &LashMoment) {
         for (index, point) in self.points.iter_mut().enumerate() {
             let share = index as f32 / PART_COUNT as f32;
-            let weight = ((moment.crack * (1.0 + CRACK_DELAY) - share * CRACK_DELAY)).clamp(0.0, 1.0);
+            let weight = (moment.crack * (1.0 + CRACK_DELAY) - share * CRACK_DELAY).clamp(0.0, 1.0);
             let straight = moment.anchor + moment.direction * (self.length * share);
             *point = point.lerp(straight, weight * weight * (3.0 - 2.0 * weight));
             point.y = point.y.max(LOWEST_POINT);
