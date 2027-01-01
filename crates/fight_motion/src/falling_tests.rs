@@ -1,3 +1,4 @@
+use fight_core::fighter::ARENA_RADIUS_UM;
 use fight_core::{FighterName, FighterState, HitZone, Weapon};
 use glam::{Quat, Vec3, vec3};
 
@@ -19,6 +20,7 @@ const HIGHEST_LYING_HEAD: f32 = 0.34;
 const HIGHEST_LYING_HAND: f32 = 0.25;
 const MOST_BENT_NECK_DEGREES: f32 = 62.0;
 const LARGEST_QUIET_MOVEMENT: f32 = 0.001;
+const LONGEST_SLIDE: f32 = 1.8;
 const FARTHEST_FROM_THE_FIGHT: f32 = 0.05;
 
 struct Fall {
@@ -34,13 +36,14 @@ struct LastBlow {
     push: f32,
     lift: f32,
     defeat: Option<Defeat>,
+    spot: Vec3,
 }
 
 fn watch_fall(victim: FighterName, weapon: Weapon, blow: &LastBlow, seconds: f32) -> Fall {
     let mut puppet = Puppet::new(load_skeleton(model_of(victim)), victim, weapon, load_moves()).unwrap();
-    let mut view = FighterView { name: victim, ..FighterView::standing() };
-    let opponent = FighterView { spot: Vec3::Z * 1.3, facing: std::f32::consts::PI, ..view };
-    let points = OpponentPoints { head: vec3(0.0, 1.6, 1.3), chest: vec3(0.0, 1.3, 1.3) };
+    let mut view = FighterView { name: victim, spot: blow.spot, ..FighterView::standing() };
+    let opponent = FighterView { spot: blow.spot + Vec3::Z * 1.3, facing: std::f32::consts::PI, ..view };
+    let points = OpponentPoints { head: blow.spot + vec3(0.0, 1.6, 1.3), chest: blow.spot + vec3(0.0, 1.3, 1.3) };
     puppet.reset(&view);
     let update = |puppet: &mut Puppet, view: &FighterView| puppet.update(FRAME_SECONDS, view, &opponent, points);
     for _ in 0..40 {
@@ -60,7 +63,7 @@ fn watch_fall(victim: FighterName, weapon: Weapon, blow: &LastBlow, seconds: f32
         let placed = place_bones(&puppet).positions;
         frames.push(bones.map(|bone| puppet.frame().root_position + turn * placed[bone]));
         view.state_seconds += FRAME_SECONDS;
-        view.spot += view.velocity * FRAME_SECONDS;
+        view.spot = (view.spot + view.velocity * FRAME_SECONDS).clamp_length_max(ARENA_RADIUS_UM as f32 * 1e-6);
         view.velocity *= 1.0 - 4.0 * FRAME_SECONDS;
         view.lift_speed -= GRAVITY * FRAME_SECONDS;
         view.height += view.lift_speed * FRAME_SECONDS;
@@ -72,6 +75,10 @@ fn watch_fall(victim: FighterName, weapon: Weapon, blow: &LastBlow, seconds: f32
 }
 
 impl Fall {
+    fn distance_from_the_fight(&self) -> f32 {
+        (self.frames.last().unwrap()[0] - self.spot).with_y(0.0).length()
+    }
+
     fn problems(&self, quiet_after: f32) -> Vec<String> {
         let mut problems = Vec::new();
         let mut note = |is_wrong: bool, text: String| {
@@ -119,12 +126,26 @@ fn every_finish_ends_lying_still_on_the_floor() {
     for (index, winner) in FighterName::ALL.into_iter().enumerate() {
         for (turn, ends_the_round) in [(0.0, true), (1.6, false), (3.1, true), (-1.6, true)] {
             let (victim, weapon) = victim_of(index);
-            let blow = LastBlow { zone: HitZone::Body, from: turn, push: 1.6, lift: 2.2, defeat: Some(Defeat { winner, ends_the_round }) };
+            let blow = LastBlow { zone: HitZone::Body, from: turn, push: 1.6, lift: 2.2, defeat: Some(Defeat { winner, ends_the_round }), spot: Vec3::ZERO };
             let fall = watch_fall(victim, weapon, &blow, 4.6);
             problems.extend(fall.problems(4.1));
+            if fall.distance_from_the_fight() > LONGEST_SLIDE {
+                problems.push(format!("{}: lies {:.2} m away from the fight's spot", fall.label, fall.distance_from_the_fight()));
+            }
         }
     }
     assert!(problems.is_empty(), "{} problems\n{}", problems.len(), problems.join("\n"));
+}
+
+#[test]
+fn a_body_that_flies_far_stays_in_the_arena() {
+    let radius = ARENA_RADIUS_UM as f32 * 1e-6;
+    for winner in [FighterName::Brutus, FighterName::Otto, FighterName::Morgan, FighterName::Tusk] {
+        let spot = Vec3::NEG_Z * (radius - 0.4);
+        let blow = LastBlow { zone: HitZone::Body, from: 0.0, push: 1.6, lift: 2.2, defeat: Some(Defeat { winner, ends_the_round: true }), spot };
+        let hips = watch_fall(FighterName::Leo, Weapon::Fists, &blow, 3.0).frames.last().unwrap()[0];
+        assert!(hips.with_y(0.0).length() < radius + 0.1, "{winner:?}: the body lies {:.2} m from the middle", hips.with_y(0.0).length());
+    }
 }
 
 #[test]
@@ -134,10 +155,10 @@ fn knocked_down_fighters_lie_well_wherever_the_blow_came_from() {
         for (index, zone) in [HitZone::Head, HitZone::Body, HitZone::Legs].into_iter().enumerate() {
             for lift in [1.6, 3.8] {
                 let (victim, weapon) = victim_of(eighth * 3 + index);
-                let blow = LastBlow { zone, from: eighth as f32 * 0.785, push: 1.6, lift, defeat: None };
+                let blow = LastBlow { zone, from: eighth as f32 * 0.785, push: 1.6, lift, defeat: None, spot: Vec3::ZERO };
                 let fall = watch_fall(victim, weapon, &blow, SECONDS_ON_THE_FLOOR);
                 problems.extend(fall.problems(f32::INFINITY));
-                let away = (fall.frames.last().unwrap()[0] - fall.spot).with_y(0.0).length();
+                let away = fall.distance_from_the_fight();
                 if away > FARTHEST_FROM_THE_FIGHT {
                     problems.push(format!("{}: lies {away:.2} m away from where it gets up", fall.label));
                 }

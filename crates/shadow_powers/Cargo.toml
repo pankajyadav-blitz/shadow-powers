@@ -9,7 +9,10 @@ rehearsal = []
 [dependencies]
 bevy = { version = "0.20", default-features = false, features = [
     "std", "async_executor", "multi_threaded", "default_app", "bevy_winit", "x11", "wayland",
-    "3d_bevy_render", "ui_api", "ui_bevy_render", "scene", "webp", "png", "bevy_audio", "wav",
+    # "3d_bevy_render" without its colour tables, because nobody states a licence for one of them.
+    "common_api", "bevy_light", "bevy_mikktspace", "ktx2", "morph", "morph_animation", "smaa_luts", "zstd_rust",
+    "bevy_render", "bevy_core_pipeline", "bevy_gizmos_render", "bevy_anti_alias", "bevy_gltf", "bevy_pbr", "bevy_post_process", "gltf_animation",
+    "ui_api", "ui_bevy_render", "scene", "webp", "png", "bevy_audio", "wav",
 ] }
 fight_core = { path = "../fight_core" }
 fight_motion = { path = "../fight_motion" }

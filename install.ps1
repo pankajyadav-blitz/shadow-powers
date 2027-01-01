@@ -3,6 +3,7 @@ $game = Join-Path ([Environment]::GetFolderPath('Desktop')) 'ShadowPowers.exe'
 $download = "$game.download"
 
 Write-Host 'Downloading Shadow Powers to your desktop...'
+Write-Host 'What the game stores and sends: https://github.com/pankajyadav-blitz/shadow-powers/blob/main/PRIVACY.md'
 curl.exe -fL --retry 3 -o $download https://github.com/pankajyadav-blitz/shadow-powers/releases/latest/download/ShadowPowers-windows.exe
 if ($LASTEXITCODE -ne 0) {
     Remove-Item $download -ErrorAction SilentlyContinue

@@ -4,7 +4,7 @@ use fight_core::{
 };
 use std::sync::OnceLock;
 
-const PROTOCOL: u16 = 5;
+const PROTOCOL: u16 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GameVersion {

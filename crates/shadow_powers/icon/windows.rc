@@ -1,7 +1,7 @@
 1 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 3,0,0,0
-PRODUCTVERSION 3,0,0,0
+FILEVERSION 4,0,0,0
+PRODUCTVERSION 4,0,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -9,8 +9,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Shadow Powers"
       VALUE "ProductName", "Shadow Powers"
-      VALUE "FileVersion", "3.0.0"
-      VALUE "ProductVersion", "3.0.0"
+      VALUE "FileVersion", "4.0.0"
+      VALUE "ProductVersion", "4.0.0"
       VALUE "OriginalFilename", "ShadowPowers.exe"
     END
   END

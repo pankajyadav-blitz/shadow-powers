@@ -3,43 +3,96 @@ use crate::version::GameVersion;
 use fight_core::{
     BotLevel, Buttons, FighterChoice, FighterName, MatchSetup, PLAYERS_MAXIMUM, PlayerInput, Weapon,
 };
+use std::net::{IpAddr, SocketAddr};
 
 const MAGIC: [u8; 4] = *b"SHDW";
-const SEAL_BYTES: usize = 4;
+const CHECKSUM_BYTES: usize = 4;
 const NAME_BYTES_MAXIMUM: usize = 32;
+/// Questions are padded to this length, so that no answer to a stranger is longer than the question.
+pub const QUESTION_BYTES: usize = 128;
+pub const PACKET_BYTES_MAXIMUM: usize = 1200;
+pub const FINISH_SEALED_BYTES_MAXIMUM: usize = 128;
+pub const MEETING_ADDRESSES_MAXIMUM: usize = 6;
 pub const INPUTS_PER_STREAM_MAXIMUM: usize = 64;
 
+/// Everything that is sent before two computers share a key. Whoever listens can read it.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Message {
+pub enum Greeting {
     Announcement(Announcement),
-    Hello {
-        joiner_key: u64,
-        name: String,
-        choice: FighterChoice,
-    },
-    Welcome {
-        joiner_key: u64,
-        person: u32,
-        lobby: LobbyMessage,
+    Knock,
+    Hello(Hello),
+    Reply(Reply),
+    Finish {
+        connection: u64,
+        sealed: Vec<u8>,
     },
     Refused {
-        joiner_key: u64,
+        attempt: u64,
+        reason: Refusal,
     },
-    Lobby(LobbyMessage),
-    Request(RequestMessage),
-    Start(StartMessage),
-    Play(PlayMessage),
-    Leave,
+    /// Only ever stands in encrypted notices.
+    Meeting(Meeting),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Announcement {
     pub host_key: u64,
     pub host_name: String,
-    pub game_port: u16,
     pub is_open: bool,
     pub people: u8,
     pub seats: u8,
+    pub needs_word: bool,
+    pub cookie: Cookie,
+}
+
+pub type Cookie = [u8; 16];
+pub type Opening = [u8; 48];
+pub type SealedReply = [u8; 96];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hello {
+    pub attempt: u64,
+    pub cookie: Cookie,
+    pub opening: Opening,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    pub attempt: u64,
+    pub connection: u64,
+    pub sealed: SealedReply,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    IsFull,
+    WrongTeamWord,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Meeting {
+    pub sender: u64,
+    pub addresses: Vec<SocketAddr>,
+    pub announcement: Option<Announcement>,
+}
+
+/// What a guest tells about itself once nobody else can read it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Introduction {
+    pub joiner_key: u64,
+    pub name: String,
+    pub choice: FighterChoice,
+}
+
+/// Everything that is sent encrypted between two linked computers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    Welcome { person: u32, lobby: LobbyMessage },
+    Lobby(LobbyMessage),
+    Request(RequestMessage),
+    Start(StartMessage),
+    Play(PlayMessage),
+    Leave,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,16 +154,22 @@ pub struct PingStamp {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum Received {
+pub enum Received<'a> {
     Foreign,
     OtherVersion {
         version: GameVersion,
         is_hello: bool,
     },
-    Packet {
-        connection: u64,
-        message: Message,
-    },
+    Greeting(Greeting),
+    Sealed(SealedPacket<'a>),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct SealedPacket<'a> {
+    pub connection: u64,
+    pub counter: u64,
+    pub header: &'a [u8],
+    pub sealed: &'a [u8],
 }
 
 struct Writer(Vec<u8>);
@@ -146,6 +205,39 @@ impl Writer {
         self.u8(choice.fighter as u8);
         self.u8(choice.weapon as u8);
         self.u16(choice.allowed_health_percent() as u16);
+    }
+
+    fn address(&mut self, address: SocketAddr) {
+        self.bool(address.is_ipv6());
+        match address.ip() {
+            IpAddr::V4(ip) => self.0.extend(ip.octets()),
+            IpAddr::V6(ip) => self.0.extend(ip.octets()),
+        }
+        self.u16(address.port());
+    }
+
+    fn announcement(&mut self, announcement: &Announcement) {
+        self.u64(announcement.host_key);
+        self.name(&announcement.host_name);
+        self.bool(announcement.is_open);
+        self.u8(announcement.people);
+        self.u8(announcement.seats);
+        self.bool(announcement.needs_word);
+        self.0.extend(announcement.cookie);
+    }
+
+    fn meeting(&mut self, meeting: &Meeting) {
+        self.u64(meeting.sender);
+        let addresses = &meeting.addresses;
+        let count = addresses.len().min(MEETING_ADDRESSES_MAXIMUM);
+        self.u8(count as u8);
+        for address in &addresses[..count] {
+            self.address(*address);
+        }
+        self.bool(meeting.announcement.is_some());
+        if let Some(announcement) = &meeting.announcement {
+            self.announcement(announcement);
+        }
     }
 
     fn ping(&mut self, ping: PingStamp) {
@@ -281,7 +373,48 @@ impl<'a> Reader<'a> {
         if length > NAME_BYTES_MAXIMUM {
             return None;
         }
-        String::from_utf8(self.bytes(length)?.to_vec()).ok()
+        let name = str::from_utf8(self.bytes(length)?).ok()?;
+        (!name.contains(char::is_control)).then(|| name.to_owned())
+    }
+
+    fn address(&mut self) -> Option<SocketAddr> {
+        let ip = if self.bool()? {
+            IpAddr::from(self.array::<16>()?)
+        } else {
+            IpAddr::from(self.array::<4>()?)
+        };
+        Some(SocketAddr::new(ip, self.u16()?))
+    }
+
+    fn announcement(&mut self) -> Option<Announcement> {
+        Some(Announcement {
+            host_key: self.u64()?,
+            host_name: self.name()?,
+            is_open: self.bool()?,
+            people: self.u8()?,
+            seats: self.u8()?,
+            needs_word: self.bool()?,
+            cookie: self.array()?,
+        })
+    }
+
+    fn meeting(&mut self) -> Option<Meeting> {
+        let sender = self.u64()?;
+        let addresses = self.several(MEETING_ADDRESSES_MAXIMUM, Reader::address)?;
+        let announcement = if self.bool()? {
+            Some(self.announcement()?)
+        } else {
+            None
+        };
+        Some(Meeting {
+            sender,
+            addresses,
+            announcement,
+        })
+    }
+
+    fn rest(&mut self) -> &'a [u8] {
+        std::mem::take(&mut self.0)
     }
 
     fn choice(&mut self) -> Option<FighterChoice> {
@@ -431,131 +564,235 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Older and newer versions answer this kind with their own version, whatever follows.
 const HELLO_KIND: u8 = 1;
+const SEALED_KIND: u8 = 5;
+const KNOCK: u8 = 0;
+const ASKS_TO_JOIN: u8 = 1;
 
-pub fn encode(connection: u64, message: &Message) -> Vec<u8> {
-    encode_as(GameVersion::current(), connection, message)
+pub fn encode(greeting: &Greeting) -> Vec<u8> {
+    encode_as(GameVersion::current(), greeting)
 }
 
-pub fn encode_as(version: GameVersion, connection: u64, message: &Message) -> Vec<u8> {
+fn header(version: GameVersion, kind: u8) -> Writer {
     let mut writer = Writer(MAGIC.to_vec());
     writer.u16(version.protocol);
     writer.u32(version.rules_fingerprint);
-    writer.u8(match message {
-        Message::Announcement(_) => 0,
-        Message::Hello { .. } => HELLO_KIND,
-        Message::Welcome { .. } => 2,
-        Message::Refused { .. } => 3,
-        Message::Lobby(_) => 4,
-        Message::Start(_) => 5,
-        Message::Play(_) => 6,
-        Message::Leave => 7,
-        Message::Request(_) => 8,
-    });
-    writer.u64(connection);
-    match message {
-        Message::Announcement(announcement) => {
-            writer.u64(announcement.host_key);
-            writer.name(&announcement.host_name);
-            writer.u16(announcement.game_port);
-            writer.bool(announcement.is_open);
-            writer.u8(announcement.people);
-            writer.u8(announcement.seats);
+    writer.u8(kind);
+    writer
+}
+
+fn encode_as(version: GameVersion, greeting: &Greeting) -> Vec<u8> {
+    let kind = match greeting {
+        Greeting::Announcement(_) => 0,
+        Greeting::Knock | Greeting::Hello(_) => HELLO_KIND,
+        Greeting::Reply(_) => 2,
+        Greeting::Refused { .. } => 3,
+        Greeting::Finish { .. } => 4,
+        Greeting::Meeting(_) => 6,
+    };
+    let mut writer = header(version, kind);
+    match greeting {
+        Greeting::Announcement(announcement) => writer.announcement(announcement),
+        Greeting::Knock => writer.u8(KNOCK),
+        Greeting::Hello(hello) => {
+            writer.u8(ASKS_TO_JOIN);
+            writer.u64(hello.attempt);
+            writer.0.extend(hello.cookie);
+            writer.0.extend(hello.opening);
         }
-        Message::Hello {
-            joiner_key,
-            name,
-            choice,
-        } => {
-            writer.u64(*joiner_key);
-            writer.name(name);
-            writer.choice(*choice);
+        Greeting::Reply(reply) => {
+            writer.u64(reply.attempt);
+            writer.u64(reply.connection);
+            writer.0.extend(reply.sealed);
         }
-        Message::Welcome {
-            joiner_key,
-            person,
-            lobby,
-        } => {
-            writer.u64(*joiner_key);
-            writer.u32(*person);
-            writer.lobby(lobby);
+        Greeting::Refused { attempt, reason } => {
+            writer.u64(*attempt);
+            writer.u8(match reason {
+                Refusal::IsFull => 0,
+                Refusal::WrongTeamWord => 1,
+            });
         }
-        Message::Refused { joiner_key } => writer.u64(*joiner_key),
-        Message::Lobby(lobby) => writer.lobby(lobby),
-        Message::Request(request) => writer.request(request),
-        Message::Start(start) => writer.start(start),
-        Message::Play(play) => writer.play(play),
-        Message::Leave => {}
+        Greeting::Finish { connection, sealed } => {
+            writer.u64(*connection);
+            writer.0.extend(sealed);
+        }
+        Greeting::Meeting(meeting) => writer.meeting(meeting),
     }
-    let seal = seal_of(&writer.0);
-    writer.u32(seal);
+    if kind == HELLO_KIND {
+        writer.0.resize(QUESTION_BYTES - CHECKSUM_BYTES, 0);
+    }
+    let checksum = checksum_of(&writer.0);
+    writer.u32(checksum);
     writer.0
 }
 
-pub fn decode(bytes: &[u8]) -> Received {
-    read_packet(bytes).unwrap_or(Received::Foreign)
+pub fn sealed_header(connection: u64, counter: u64) -> Vec<u8> {
+    let mut writer = header(GameVersion::current(), SEALED_KIND);
+    writer.u64(connection);
+    writer.u64(counter);
+    writer.0
 }
 
-fn read_packet(bytes: &[u8]) -> Option<Received> {
-    let (sealed, seal) = bytes.split_at_checked(bytes.len().checked_sub(SEAL_BYTES)?)?;
-    let mut reader = Reader(sealed);
-    if reader.array()? != MAGIC || Reader(seal).u32()? != seal_of(sealed) {
+pub fn encode_introduction(introduction: &Introduction) -> Vec<u8> {
+    let mut writer = Writer(Vec::new());
+    writer.u64(introduction.joiner_key);
+    writer.name(&introduction.name);
+    writer.choice(introduction.choice);
+    writer.0
+}
+
+pub fn decode_introduction(bytes: &[u8]) -> Option<Introduction> {
+    let mut reader = Reader(bytes);
+    let introduction = Introduction {
+        joiner_key: reader.u64()?,
+        name: reader.name()?,
+        choice: reader.choice()?,
+    };
+    reader.0.is_empty().then_some(introduction)
+}
+
+pub fn encode_message(message: &Message) -> Vec<u8> {
+    let mut writer = Writer(Vec::new());
+    match message {
+        Message::Welcome { person, lobby } => {
+            writer.u8(0);
+            writer.u32(*person);
+            writer.lobby(lobby);
+        }
+        Message::Lobby(lobby) => {
+            writer.u8(1);
+            writer.lobby(lobby);
+        }
+        Message::Request(request) => {
+            writer.u8(2);
+            writer.request(request);
+        }
+        Message::Start(start) => {
+            writer.u8(3);
+            writer.start(start);
+        }
+        Message::Play(play) => {
+            writer.u8(4);
+            writer.play(play);
+        }
+        Message::Leave => writer.u8(5),
+    }
+    writer.0
+}
+
+pub fn decode_message(bytes: &[u8]) -> Option<Message> {
+    let mut reader = Reader(bytes);
+    let message = match reader.u8()? {
+        0 => Message::Welcome {
+            person: reader.u32()?,
+            lobby: reader.lobby()?,
+        },
+        1 => Message::Lobby(reader.lobby()?),
+        2 => Message::Request(reader.request()?),
+        3 => Message::Start(reader.start()?),
+        4 => Message::Play(reader.play()?),
+        5 => Message::Leave,
+        _ => return None,
+    };
+    reader.0.is_empty().then_some(message)
+}
+
+pub fn decode(bytes: &[u8]) -> Received<'_> {
+    if bytes.len() > PACKET_BYTES_MAXIMUM {
+        return Received::Foreign;
+    }
+    read_sealed(bytes)
+        .or_else(|| read_greeting(bytes))
+        .unwrap_or(Received::Foreign)
+}
+
+fn read_header(reader: &mut Reader) -> Option<(GameVersion, u8)> {
+    if reader.array()? != MAGIC {
         return None;
     }
     let version = GameVersion {
         protocol: reader.u16()?,
         rules_fingerprint: reader.u32()?,
     };
-    let kind = reader.u8()?;
+    Some((version, reader.u8()?))
+}
+
+fn read_sealed(bytes: &[u8]) -> Option<Received<'_>> {
+    let mut reader = Reader(bytes);
+    if read_header(&mut reader)? != (GameVersion::current(), SEALED_KIND) {
+        return None;
+    }
+    let connection = reader.u64()?;
+    let counter = reader.u64()?;
+    let sealed = reader.rest();
+    Some(Received::Sealed(SealedPacket {
+        connection,
+        counter,
+        header: &bytes[..bytes.len() - sealed.len()],
+        sealed,
+    }))
+}
+
+fn read_greeting(bytes: &[u8]) -> Option<Received<'_>> {
+    let (checked, checksum) = bytes.split_last_chunk::<CHECKSUM_BYTES>()?;
+    if u32::from_le_bytes(*checksum) != checksum_of(checked) {
+        return None;
+    }
+    let mut reader = Reader(checked);
+    let (version, kind) = read_header(&mut reader)?;
     if version != GameVersion::current() {
         return Some(Received::OtherVersion {
             version,
             is_hello: kind == HELLO_KIND,
         });
     }
-    let connection = reader.u64()?;
-    let message = read_message(kind, &mut reader)?;
-    reader.0.is_empty().then_some(Received::Packet {
-        connection,
-        message,
-    })
-}
-
-fn read_message(kind: u8, reader: &mut Reader) -> Option<Message> {
-    Some(match kind {
-        0 => Message::Announcement(Announcement {
-            host_key: reader.u64()?,
-            host_name: reader.name()?,
-            game_port: reader.u16()?,
-            is_open: reader.bool()?,
-            people: reader.u8()?,
-            seats: reader.u8()?,
+    if kind == HELLO_KIND && bytes.len() != QUESTION_BYTES {
+        return None;
+    }
+    let greeting = match kind {
+        0 => Greeting::Announcement(reader.announcement()?),
+        HELLO_KIND => {
+            let question = match reader.u8()? {
+                KNOCK => Greeting::Knock,
+                ASKS_TO_JOIN => Greeting::Hello(Hello {
+                    attempt: reader.u64()?,
+                    cookie: reader.array()?,
+                    opening: reader.array()?,
+                }),
+                _ => return None,
+            };
+            reader.rest();
+            question
+        }
+        2 => Greeting::Reply(Reply {
+            attempt: reader.u64()?,
+            connection: reader.u64()?,
+            sealed: reader.array()?,
         }),
-        HELLO_KIND => Message::Hello {
-            joiner_key: reader.u64()?,
-            name: reader.name()?,
-            choice: reader.choice()?,
+        3 => Greeting::Refused {
+            attempt: reader.u64()?,
+            reason: match reader.u8()? {
+                0 => Refusal::IsFull,
+                1 => Refusal::WrongTeamWord,
+                _ => return None,
+            },
         },
-        2 => Message::Welcome {
-            joiner_key: reader.u64()?,
-            person: reader.u32()?,
-            lobby: reader.lobby()?,
+        4 => Greeting::Finish {
+            connection: reader.u64()?,
+            sealed: Some(reader.rest())
+                .filter(|sealed| sealed.len() <= FINISH_SEALED_BYTES_MAXIMUM)?
+                .to_vec(),
         },
-        3 => Message::Refused {
-            joiner_key: reader.u64()?,
-        },
-        4 => Message::Lobby(reader.lobby()?),
-        5 => Message::Start(reader.start()?),
-        6 => Message::Play(reader.play()?),
-        7 => Message::Leave,
-        8 => Message::Request(reader.request()?),
+        6 => Greeting::Meeting(reader.meeting()?),
         _ => return None,
-    })
+    };
+    reader.0.is_empty().then_some(Received::Greeting(greeting))
 }
 
-fn seal_of(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(0x811C_9DC5, |seal: u32, byte| {
-        (seal ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+fn checksum_of(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811C_9DC5, |checksum: u32, byte| {
+        (checksum ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
     })
 }
 
@@ -564,12 +801,63 @@ mod tests {
     use super::*;
     use fight_core::random::SeededRandom;
 
-    fn samples() -> Vec<Message> {
-        let choice = FighterChoice {
+    fn strong_choice() -> FighterChoice {
+        FighterChoice {
             fighter: FighterName::Kaal,
             weapon: Weapon::Greatsword,
             health_percent: 140,
+        }
+    }
+
+    fn greetings() -> Vec<Greeting> {
+        let announcement = Announcement {
+            host_key: 5,
+            host_name: "Pankaj".into(),
+            is_open: true,
+            people: 1,
+            seats: 4,
+            needs_word: true,
+            cookie: [7; 16],
         };
+        let meeting = Meeting {
+            sender: 8,
+            addresses: vec![
+                SocketAddr::from(([192, 168, 1, 4], 27_800)),
+                SocketAddr::from(([0x2001, 1, 0, 0, 0, 0, 0, 9], 27_801)),
+            ],
+            announcement: Some(announcement.clone()),
+        };
+        vec![
+            Greeting::Announcement(announcement),
+            Greeting::Knock,
+            Greeting::Hello(Hello {
+                attempt: 3,
+                cookie: [1; 16],
+                opening: [2; 48],
+            }),
+            Greeting::Reply(Reply {
+                attempt: 3,
+                connection: 9,
+                sealed: [4; 96],
+            }),
+            Greeting::Finish {
+                connection: 9,
+                sealed: vec![5; 80],
+            },
+            Greeting::Refused {
+                attempt: 3,
+                reason: Refusal::WrongTeamWord,
+            },
+            Greeting::Meeting(meeting.clone()),
+            Greeting::Meeting(Meeting {
+                announcement: None,
+                ..meeting
+            }),
+        ]
+    }
+
+    fn messages() -> Vec<Message> {
+        let choice = strong_choice();
         let ping = PingStamp {
             sent_at_ms: 9,
             echoed_ms: Some(4),
@@ -598,25 +886,10 @@ mod tests {
             ping,
         };
         vec![
-            Message::Announcement(Announcement {
-                host_key: 5,
-                host_name: "Pankaj".into(),
-                game_port: 27800,
-                is_open: true,
-                people: 1,
-                seats: 4,
-            }),
-            Message::Hello {
-                joiner_key: 3,
-                name: "दोस्त".into(),
-                choice,
-            },
             Message::Welcome {
-                joiner_key: 3,
                 person: 7,
                 lobby: lobby_message.clone(),
             },
-            Message::Refused { joiner_key: 3 },
             Message::Lobby(lobby_message),
             Message::Request(RequestMessage {
                 revision: 6,
@@ -661,7 +934,7 @@ mod tests {
     #[test]
     fn the_largest_packets_fit_into_one_network_frame() {
         let name = "x".repeat(NAME_BYTES_MAXIMUM);
-        let mut messages = samples();
+        let mut messages = messages();
         for message in &mut messages {
             match message {
                 Message::Play(play) => {
@@ -691,7 +964,8 @@ mod tests {
                 }
                 _ => {}
             }
-            assert!(encode(1, message).len() < 1200);
+            let sealed = encode_message(message).len() + 16 + sealed_header(1, 1).len();
+            assert!(sealed <= PACKET_BYTES_MAXIMUM, "{sealed}");
         }
     }
 
@@ -709,67 +983,130 @@ mod tests {
                 local_player,
                 names: vec![String::new(); player_count],
             });
-            assert_eq!(decode(&encode(1, &start)), Received::Foreign);
+            assert_eq!(decode_message(&encode_message(&start)), None);
         }
     }
 
     #[test]
-    fn every_message_survives_the_wire() {
-        for message in samples() {
-            assert_eq!(
-                decode(&encode(7, &message)),
-                Received::Packet {
-                    connection: 7,
-                    message
+    fn everything_survives_the_wire() {
+        for message in messages() {
+            assert_eq!(decode_message(&encode_message(&message)), Some(message));
+        }
+        for greeting in greetings() {
+            assert_eq!(decode(&encode(&greeting)), Received::Greeting(greeting));
+        }
+    }
+
+    #[test]
+    fn no_answer_to_a_stranger_is_longer_than_the_question() {
+        let long_name = "x".repeat(99);
+        for mut greeting in greetings() {
+            match &mut greeting {
+                Greeting::Announcement(announcement) => {
+                    announcement.host_name.clone_from(&long_name);
                 }
-            );
+                Greeting::Meeting(_) => continue,
+                _ => {}
+            }
+            let length = encode(&greeting).len();
+            assert!(length <= QUESTION_BYTES, "{length}");
         }
+        assert_eq!(encode(&Greeting::Knock).len(), QUESTION_BYTES);
     }
 
     #[test]
-    fn long_names_are_cut_at_a_character() {
-        let Received::Packet {
-            message: Message::Hello { name, .. },
-            ..
-        } = decode(&encode(
-            0,
-            &Message::Hello {
+    fn long_names_are_cut_at_a_character_and_odd_ones_refused() {
+        let introduce = |name: &str| {
+            decode_introduction(&encode_introduction(&Introduction {
                 joiner_key: 1,
-                name: "दो".repeat(20),
+                name: name.into(),
                 choice: FighterChoice::new(FighterName::Leo, Weapon::Fists),
-            },
-        ))
-        else {
-            panic!()
+            }))
         };
+        let name = introduce(&"दो".repeat(20)).unwrap().name;
         assert!(name.len() <= NAME_BYTES_MAXIMUM && !name.is_empty());
+        assert_eq!(introduce("two\nlines"), None);
     }
 
     #[test]
-    fn damaged_and_random_packets_are_ignored() {
+    fn damaged_and_cut_greetings_are_ignored() {
         let mut random = SeededRandom::new(8);
-        for message in samples() {
-            let bytes = encode(7, &message);
+        for greeting in greetings() {
+            let bytes = encode(&greeting);
             for length in 0..bytes.len() {
                 assert_eq!(decode(&bytes[..length]), Received::Foreign);
             }
             for index in 0..bytes.len() {
                 let mut damaged = bytes.clone();
                 damaged[index] ^= 1 << random.between(0, 7);
-                assert_eq!(decode(&damaged), Received::Foreign);
+                assert!(!matches!(decode(&damaged), Received::Greeting(_)));
             }
         }
-        for _ in 0..200_000 {
+    }
+
+    fn mutate(bytes: &mut Vec<u8>, random: &mut SeededRandom) {
+        for _ in 0..random.between(1, 6) {
+            let index = random.between(0, bytes.len() as i32) as usize;
+            match random.between(0, 4) {
+                0 => bytes.truncate(index),
+                1 => bytes.insert(index, random.next_u64() as u8),
+                2 => bytes.extend_from_within(index..),
+                3 if index < bytes.len() => {
+                    bytes[index] = [0, 1, 127, 255][random.between(0, 3) as usize];
+                }
+                _ if index < bytes.len() => bytes[index] ^= 1 << random.between(0, 7),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn no_parser_falls_over_any_bytes() {
+        let mut random = SeededRandom::new(77);
+        let introduction = encode_introduction(&Introduction {
+            joiner_key: 1,
+            name: "Pankaj".into(),
+            choice: strong_choice(),
+        });
+        let sealed = [sealed_header(7, 9), vec![3; 60]].concat();
+        let mut understood = 0;
+        for _ in 0..300_000 {
             let mut noise: Vec<u8> = (0..random.between(0, 90))
                 .map(|_| random.next_u64() as u8)
                 .collect();
             assert_eq!(decode(&noise), Received::Foreign);
-            noise.splice(0..0, encode(7, &Message::Leave)[..19].iter().copied());
-            noise[10] = random.between(0, 10) as u8;
-            let seal = seal_of(&noise);
-            noise.extend(seal.to_le_bytes());
-            decode(&noise);
+            noise.insert(0, random.between(0, 5) as u8);
+            decode_message(&noise);
+            decode_introduction(&noise);
         }
+        for _ in 0..40_000 {
+            for message in messages() {
+                let mut bytes = encode_message(&message);
+                mutate(&mut bytes, &mut random);
+                if let Some(message) = decode_message(&bytes) {
+                    understood += 1;
+                    assert!(encode_message(&message).len() <= PACKET_BYTES_MAXIMUM);
+                }
+            }
+            for greeting in greetings() {
+                let mut bytes = encode(&greeting);
+                bytes.truncate(bytes.len() - CHECKSUM_BYTES);
+                mutate(&mut bytes, &mut random);
+                let checksum = checksum_of(&bytes);
+                bytes.extend(checksum.to_le_bytes());
+                understood += i32::from(matches!(decode(&bytes), Received::Greeting(_)));
+            }
+            for known in [&introduction, &sealed] {
+                let mut bytes = known.clone();
+                mutate(&mut bytes, &mut random);
+                decode_introduction(&bytes);
+                decode(&bytes);
+            }
+        }
+        assert!(
+            understood > 1000,
+            "the changes have to reach deep into the parsers"
+        );
     }
 
     #[test]
@@ -778,20 +1115,12 @@ mod tests {
             protocol: 99,
             rules_fingerprint: 1,
         };
-        assert_eq!(
-            decode(&encode_as(
-                version,
-                0,
-                &Message::Hello {
-                    joiner_key: 1,
-                    name: "A".into(),
-                    choice: FighterChoice::new(FighterName::Leo, Weapon::Fists),
-                }
-            )),
-            Received::OtherVersion {
-                version,
-                is_hello: true
-            }
-        );
+        for greeting in greetings() {
+            let is_hello = matches!(greeting, Greeting::Hello(_) | Greeting::Knock);
+            assert_eq!(
+                decode(&encode_as(version, &greeting)),
+                Received::OtherVersion { version, is_hello }
+            );
+        }
     }
 }

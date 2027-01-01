@@ -3,6 +3,7 @@ use crate::story::STORY_FIGHTS;
 use bevy::prelude::*;
 use fight_core::{FighterName, Weapon};
 use serde_json::{Value, json};
+use std::io;
 use std::path::PathBuf;
 
 /// Short enough to stand over a fighter's head.
@@ -28,6 +29,13 @@ fn save_file() -> Option<PathBuf> {
         .or_else(|| home("XDG_DATA_HOME"))
         .or_else(|| home("HOME").map(|home| home.join(".local/share")))?;
     Some(folder.join("ShadowPowers").join("progress.json"))
+}
+
+pub fn save_beside_progress(name: &str, text: &str) -> io::Result<PathBuf> {
+    let file = save_file().ok_or(io::ErrorKind::NotFound)?.with_file_name(name);
+    file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    std::fs::write(&file, text)?;
+    Ok(file)
 }
 
 impl Progress {
