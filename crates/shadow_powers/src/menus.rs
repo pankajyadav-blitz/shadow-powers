@@ -1250,7 +1250,7 @@ fn draw_menu(
                                         border: UiRect::left(px(4)),
                                         ..default()
                                     },
-                                    BackgroundColor(if is_chosen { ACCENT.with_alpha(0.3) } else { PANEL.with_alpha(0.34) }),
+                                    BackgroundColor(if is_chosen { ACCENT.with_alpha(0.3) } else { PANEL.with_alpha(0.6) }),
                                     BorderColor::all(if is_chosen { ACCENT } else { Color::NONE }),
                                 ))
                                 .with_child(fonts.words(rows[index].clone(), size, color));
