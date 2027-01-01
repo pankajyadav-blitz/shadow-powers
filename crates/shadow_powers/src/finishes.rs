@@ -35,10 +35,6 @@ impl Finish {
         Defeat { winner: self.style, ends_the_round: self.ends_the_round }
     }
 
-    pub fn has_just_started(&self) -> bool {
-        self.seconds_before < 0.0
-    }
-
     /// True in the one frame in which the finish passes this moment.
     pub fn is_passing(&self, moment: f32) -> bool {
         self.seconds_before < moment && self.seconds >= moment
