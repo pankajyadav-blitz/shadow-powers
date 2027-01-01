@@ -807,7 +807,8 @@ fn step_back(menu: &mut Menu, around: &mut Surroundings) {
         }
         | Screen::WifiSearch
         | Screen::WifiAddress
-        | Screen::Lobby => {
+        | Screen::Lobby
+        | Screen::Notice(_) => {
             around.wifi.leave(now);
             around.end_fight();
             menu.go(Screen::WifiMenu);
