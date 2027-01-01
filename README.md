@@ -2,7 +2,7 @@
 
 A 3D fighting game in round arenas, with fighters made of shadow. Play the story, fight the computer, or play with your friends on Wi-Fi: 1 against 1 or 2 against 2, up to four players.
 
-16 fighters, each with an own power, super, thrown weapon and protection. 18 weapons, each with an own skill. 9 arenas. Only the keyboard is needed; your fighter always aims at the opponent.
+26 fighters, each with an own power, super, thrown weapon, protection, voice and finishing move. 28 weapons, each with an own skill. 12 arenas. A story of 28 fights. Only the keyboard is needed; your fighter always aims at the opponent.
 
 ## Download
 
@@ -112,25 +112,41 @@ Any fighter can carry any weapon. Choose the one that fits your plan.
 | Claws | Open wounds | the opponent goes on bleeding after a hit |
 | Katana | First cut | the first hit of every attack does 30 % more damage |
 | Tonfas | Wall | blocking costs almost no health and fills your power |
+| War fans | Feather step | quick dodges, and a block that costs little health |
+| Gada | Ringing blow | the opponent's head rings: they stay stunned for longer |
+| Rapier | Duellist | more damage from the tip and right after a parry or a perfect dodge |
+| Chain | Short leash | hits hardly push the opponent away and slow them down |
+| Sickles | Harvest | cuts bleed, and a weak opponent takes more damage |
+| Halberd | Gate crusher | a third of every blow goes through a block, from far away |
+| Scimitar | Sand dance | every hit of a combo is stronger than the one before |
+| Whip | Whip crack | the last part of its long reach hurts most |
+| Crescent blade | Moonlight | fills your power faster and gives back a little health |
+| Gauntlets | Stone breaker | breaks through protections and through a block |
 
 Reach has a price:
 
-- **Long** (staff, spear, trident, glaive, scythe, greatsword): they keep opponents away, but small pokes hardly stop anybody, blows up close are weaker, and a miss leaves you open for longer.
-- **Light** (daggers, nunchaku, sai, claws, tonfas): your feet are quicker, so you can get inside the reach of a long weapon.
+- **Long** (staff, spear, trident, glaive, scythe, greatsword, halberd, chain, whip, rapier): they keep opponents away, but small pokes hardly stop anybody, blows up close are weaker, and a miss leaves you open for longer.
+- **Light** (daggers, nunchaku, sai, claws, tonfas, war fans, gauntlets): your feet are quicker, so you can get inside the reach of a long weapon.
 - **Heavy** (hammer, mace): strong blows, slower feet.
 
 Against a long weapon: block the first blow or dodge it, then walk in and attack. In 2 against 2 stay out of the way of blows meant for your friend: whoever stands in the path of a weapon, a tool or a power is hurt too. Friends never hurt each other.
 
-## The four newest fighters
+## Ten new fighters in version 4
 
 | Fighter | Power and super | Throws | Protection |
 |---|---|---|---|
-| Zara, desert raider | Sand blast, Sandstorm | Sand knives that slow | Sand veil: softer hits, faster steps |
-| Bagha, tiger spirit | Tiger pounce, Tiger hunt | Boomerang that comes back | Tiger roar: stuns everybody close |
-| Nyra, crimson duelist | Blood drain, Crimson bloom | Needles that give health back | Blood pact: hits heal instead of hurt |
-| Otto, bomb maker | Time bomb, Bomb rain | Bombs with a fuse | Blast vest: blows up at the attacker |
+| Hana, fan dancer | Blossom ring, Petal storm | Hairpins | Petal veil: fast steps, washes off poison and fire |
+| Vikram, war drummer | War drum (three beats), Thunder drums | Bronze disc | War cry: he and his friend stand like rocks |
+| Dhruv, star watcher | Falling star, Meteor shower | Star shards | Star ward: sends powers back and fills his energy |
+| Rook, jailer | Shackle, Iron cage | Manacles that hold | Iron cell: takes most of a hit and stops the attacker |
+| Raven, crow thief | Crow flock, Crow storm | Feathers | Feather cloak: gone for a moment |
+| Tusk, giant | Stampede, Earthquake | Javelin | Thick hide: nothing knocks him back |
+| Djinn, lamp spirit | Flame wave, Wishing fire | Oil lamp | Smoke form: burns whoever hits him |
+| Naga, serpent queen | Venom spit, Snake pit | Fang darts | Scale skin: poisons whoever hits her |
+| Luna, moon hunter | Moon arc (hits going and coming), Moon fall | Moon blade | Moon veil: powers turn into energy and a little health |
+| Tenzin, mountain monk | Spirit palm, Thousand palms | Prayer beads | Inner peace: gives back health and washes everything off |
 
-A dodge shakes off Otto's time bomb. Keep out of Nyra's reach and the drain stops.
+Step aside when a ring appears under you: that is where Dhruv's star will fall. A dodge shakes off Otto's time bomb. Keep out of Nyra's reach and the drain stops.
 
 ## Play with friends on the same Wi-Fi
 
