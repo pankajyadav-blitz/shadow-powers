@@ -1,15 +1,19 @@
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
+use fight_core::fighter::ARENA_RADIUS_UM;
 use fight_core::{FighterName, FighterState, HitZone, StrikeKind, Weapon};
 use glam::{Quat, Vec3, vec3};
 
 use crate::body::{FighterBody, Forearm, PoseOptions, Region, Suddenness};
+use crate::casts::pose_keyed_cast;
 use crate::choreography::{Airborne, Moment, compose_pose, join_hands};
 use crate::cloth::{ClothMotion, ClothStrip, strips_worn_by};
 use crate::error::MotionError;
 use crate::evasion::{Evasion, trunk_turn};
+use crate::falling::{FallGuide, FallPlan, STAYS_LYING, knockdown_plan};
 use crate::filters::{Pursuit, SoftPose, TakeoverSmoother, shortest_angle, smooth, spring_steps};
+use crate::finishing::finish_of;
 use crate::flinch::Flinch;
 use crate::footwork::{Footing, Footwork};
 use crate::gait::{Gait, Movement};
@@ -18,7 +22,7 @@ use crate::held_weapon::{HeldWeapon, TrailSample, WeaponMoment, WeaponTransform}
 use crate::joints::{JOINT_COUNT, Joint, Pose, Side};
 use crate::liveliness::enliven;
 use crate::moves::{Clip, MoveLibrary, StrikingLimb};
-use crate::ragdoll::{Ragdoll, push_from_hit};
+use crate::ragdoll::{Blow, Ragdoll, push_from_hit};
 use crate::settling::{MotionLimits, Settling};
 use crate::skeleton::Skeleton;
 use crate::strike_motion::{FIST_RADIUS, FOOT_THICKNESS, StrikeMoment, is_mirrored_for, shown_clip_seconds};
@@ -75,9 +79,14 @@ const NEW_ACTION_SECONDS: f32 = 0.055;
 const FIST_FROM_BODY: f32 = 0.08;
 const THROWN_FROM_TOP_SECONDS: f32 = 0.42;
 const THROWN_FROM_TOP_GAP: f32 = 0.15;
-const LONGEST_FALL_SECONDS: f32 = 0.6;
-const HIPS_PULL_IN_AIR: f32 = 7.0;
-const HIPS_PULL_ON_GROUND: f32 = 22.0;
+const WEARY_BELOW_HEALTH: f32 = 45.0;
+// Hips below this lie already, such as after a throw.
+const LYING_HIPS: f32 = 0.5;
+// While friends of the beaten fighter still stand, the finish hurries.
+const LETS_GO_BELOW: f32 = 0.42;
+const EARLIEST_LETTING_GO: f32 = 0.45;
+const LATEST_LETTING_GO: f32 = 1.6;
+const HURRIED_FINISH: f32 = 1.3;
 const LARGEST_HAND_CORRECTION: f32 = 0.08;
 const HIGHEST_RAISE: f32 = 0.4;
 const LARGEST_LOOSE_GRIP: f32 = 0.018;
@@ -130,6 +139,8 @@ pub struct PuppetFrame {
     pub pelvis_translation: Vec3,
     pub weapons: [Option<WeaponTransform>; 2],
     pub chain: Option<[Vec3; 2]>,
+    // A whip or a chain from the end of its handle to its tip.
+    pub lash: Vec<Vec3>,
     pub trail: Vec<TrailSample>,
     pub cloth: Vec<ClothStrip>,
     pub points: BodyPoints,
@@ -188,6 +199,19 @@ struct Timing {
     fight_seconds: f32,
 }
 
+// Who struck the last blow. The last defeat of a round has all the time it needs.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Defeat {
+    pub winner: FighterName,
+    pub ends_the_round: bool,
+}
+
+impl Defeat {
+    pub fn playback_speed(self) -> f32 {
+        if self.ends_the_round { 1.0 } else { HURRIED_FINISH }
+    }
+}
+
 pub struct Puppet {
     fighter: FighterName,
     pub(crate) body: FighterBody,
@@ -208,6 +232,11 @@ pub struct Puppet {
     health_after_blow: f32,
     since_blow_seconds: f32,
     ragdoll: Option<Ragdoll>,
+    last_zone: HitZone,
+    defeat: Option<Defeat>,
+    follows_finish: bool,
+    closes_the_round: bool,
+    closing_seconds: f32,
     footwork: Footwork,
     gait: Gait,
     rush_phase: f32,
@@ -215,6 +244,7 @@ pub struct Puppet {
     parry: Pursuit<f32>,
     duck: Pursuit<f32>,
     victory: Pursuit<f32>,
+    weariness: Pursuit<f32>,
     grounded: Pursuit<f32>,
     planted: Pursuit<f32>,
     looking: Pursuit<f32>,
@@ -275,6 +305,11 @@ impl Puppet {
             health_after_blow: 0.0,
             since_blow_seconds: 0.0,
             ragdoll: None,
+            last_zone: HitZone::Body,
+            defeat: None,
+            follows_finish: false,
+            closes_the_round: false,
+            closing_seconds: 0.0,
             footwork: Footwork::default(),
             gait: Gait::default(),
             rush_phase: 0.0,
@@ -282,6 +317,7 @@ impl Puppet {
             parry: Pursuit::default(),
             duck: Pursuit::default(),
             victory: Pursuit::default(),
+            weariness: Pursuit::default(),
             grounded: Pursuit::default(),
             planted: Pursuit::default(),
             looking: Pursuit::default(),
@@ -352,6 +388,10 @@ impl Puppet {
         self.flinch = Flinch::default();
         self.health_after_blow = f32::INFINITY;
         self.ragdoll = None;
+        self.defeat = None;
+        self.follows_finish = false;
+        self.closes_the_round = false;
+        self.closing_seconds = 0.0;
         self.footwork.release();
         self.body.forget_turning();
         self.gait = Gait::default();
@@ -412,6 +452,20 @@ impl Puppet {
         self.flinch.expect(zone, direction);
     }
 
+    pub fn remember_struck_part(&mut self, zone: HitZone) {
+        self.last_zone = zone;
+    }
+
+    // May come a little after the fall has begun, when friends play over the network.
+    pub fn learn_defeat(&mut self, defeat: Defeat) {
+        self.defeat = Some(defeat);
+    }
+
+    // The one who won the round shows its own closing move as soon as it is free.
+    pub fn close_the_round(&mut self) {
+        self.closes_the_round = true;
+    }
+
     pub fn update(&mut self, seconds: f32, view: &FighterView, opponent: &FighterView, opponent_points: OpponentPoints) {
         let Some(before) = self.view_before else {
             return self.reset(view);
@@ -463,7 +517,9 @@ impl Puppet {
         }
         if is_ragdoll && !was_ragdoll {
             self.start_ragdoll(before, view);
-        } else if !is_ragdoll {
+        } else if is_ragdoll {
+            self.take_up_finish(view);
+        } else {
             self.ragdoll = None;
         }
         let moved = if is_snapping { Vec3::ZERO } else { self.root - root_before };
@@ -542,14 +598,46 @@ impl Puppet {
 
     fn start_ragdoll(&mut self, before: &FighterView, view: &FighterView) {
         let scale = self.body.pose_scale;
-        let sideways = (self.random_share() - 0.5) * 0.7;
-        let fall = Quat::from_rotation_y(-self.heading.position) * view.velocity + vec3(sideways, view.lift_speed, 0.0);
-        let hit_height = view.path.from.y.max(0.0) + 1.3;
+        let sideways = (self.random_share() - 0.5) * 0.3;
+        let fall = Quat::from_rotation_y(-self.heading.position) * view.velocity;
+        let blow = Quat::from_rotation_y(sideways) * fall;
         let push = match before.state {
             FighterState::Held => [Vec3::ZERO; JOINT_COUNT],
-            _ => push_from_hit(&self.pose, fall / scale, hit_height),
+            _ => push_from_hit(&self.pose, (fall + Vec3::Y * view.lift_speed) / scale, self.last_zone),
         };
-        self.ragdoll = Some(Ragdoll::new(&self.pose, &self.joint_velocities, push));
+        self.follows_finish = false;
+        let pose = self.pose;
+        let guide = self.guide_down(&pose, blow, view, 0.0);
+        let chance = self.random_share();
+        self.ragdoll = Some(Ragdoll::new(&pose, Blow { velocities: self.joint_velocities, push, chance }, guide, scale));
+    }
+
+    fn guide_down(&mut self, pose: &Pose, blow: Vec3, view: &FighterView, started_after: f32) -> FallGuide {
+        let finish = self.defeat.filter(|_| view.health <= 0.0);
+        self.follows_finish = finish.is_some();
+        let front = (pose[Joint::LeftHip] - pose[Joint::RightHip]).cross(Vec3::Y).normalize_or(Vec3::Z);
+        let plan: &'static FallPlan = match finish {
+            _ if pose[Joint::Hips].y < LYING_HIPS && started_after <= 0.0 => &STAYS_LYING,
+            Some(defeat) => &finish_of(defeat.winner).fall,
+            None => knockdown_plan(self.last_zone, front.dot(blow.normalize_or_zero()), view.lift_speed),
+        };
+        let playback_speed = finish.map_or(1.0, Defeat::playback_speed);
+        FallGuide::new(plan, pose, blow, playback_speed, started_after, room_behind(view))
+    }
+
+    // News of who won can be late; the body then goes over to the winner's finish from where it is.
+    fn take_up_finish(&mut self, view: &FighterView) {
+        if self.follows_finish || self.defeat.is_none() || view.health > 0.0 {
+            return;
+        }
+        let Some((pose, seconds)) = self.ragdoll.as_ref().map(|ragdoll| (*ragdoll.joints(), ragdoll.seconds())) else {
+            return;
+        };
+        let blow = Quat::from_rotation_y(-self.heading.position) * view.velocity;
+        let guide = self.guide_down(&pose, blow, view, seconds);
+        if let Some(ragdoll) = &mut self.ragdoll {
+            ragdoll.follow_guide(guide);
+        }
     }
 
     // The dodge keeps its way while the fight slows it down.
@@ -600,6 +688,7 @@ impl Puppet {
         self.since_blow_seconds = 0.0;
         let (zone, direction) = self.flinch.take_felt().unwrap_or((HitZone::Body, view.spot - opponent.spot));
         let away = Quat::from_rotation_y(-self.heading.position) * direction.normalize_or(-view.forward());
+        self.last_zone = zone;
         if view.is_blocking {
             return self.flinch.strike(zone, away, BLOCKED_PUSH);
         }
@@ -649,9 +738,7 @@ impl Puppet {
         self.tipped = self.held_place.map_or(flip_turn, |place| Quat::from_rotation_x(place.pitch));
         let evasion = (view.state == FighterState::Dodging).then(|| self.follow_evasion(view));
         let mut pose = if let Some(ragdoll) = &mut self.ragdoll {
-            let full_pull = if ragdoll.has_landed || ragdoll.seconds > LONGEST_FALL_SECONDS { HIPS_PULL_ON_GROUND } else { HIPS_PULL_IN_AIR };
-            let pull = full_pull * smooth(ragdoll.seconds / 0.25);
-            let pose = ragdoll.update(timing.fight_seconds, pull);
+            let pose = ragdoll.update(timing.fight_seconds, view.height);
             self.takeover.observe(&pose, timing.fight_seconds);
             pose
         } else {
@@ -661,6 +748,7 @@ impl Puppet {
                 state: view.state,
                 state_seconds: view.state_seconds,
                 guard_seconds: self.guard_seconds,
+                weariness: self.weariness.position,
                 power: view.power,
                 style: self.weapon.style,
                 personality: self.moves.personality(self.fighter),
@@ -687,6 +775,10 @@ impl Puppet {
             } else {
                 let mut pose = compose_pose(&self.moves, &moment);
                 enliven(&mut pose, &self.moves, &moment);
+                if self.is_closing(view) {
+                    let keys = finish_of(self.fighter).closing;
+                    pose_keyed_cast(&mut pose, keys, self.closing_seconds, keys[keys.len() - 1].0);
+                }
                 pose
             };
             self.takeover.apply(&mut pose, timing.fight_seconds);
@@ -783,14 +875,24 @@ impl Puppet {
         let parry = if self.parry_flourish_seconds > 0.0 { 1.0 } else { 0.55 * weight(view.is_parrying) };
         self.parry.follow(parry, if parry > self.parry.position { PARRY_RATE } else { 22.0 }, seconds);
         self.duck.follow(weight(view.is_ducking), DUCK_RATE, seconds);
-        self.victory.follow(weight(view.state == FighterState::Victory), 10.0, seconds);
+        let is_closing = self.is_closing(view);
+        if is_closing {
+            self.closing_seconds += timing.fight_seconds;
+        }
+        self.weariness.follow(1.0 - smooth(view.health / WEARY_BELOW_HEALTH), 3.0, seconds);
+        self.victory.follow(weight(view.state == FighterState::Victory && !is_closing), 10.0, seconds);
         let grounding_rate = if view.state == FighterState::GettingUp { 6.0 } else { 18.0 };
         self.grounded.follow(weight(!action.is_loose() && view.state != FighterState::Dodging), grounding_rate, seconds);
         self.planted.follow(weight(stands_on_feet(view)), 18.0, seconds);
         let sees = !is_down && !action.is_loose() && tip_angle(self.tipped) < HIDDEN_TIP;
         self.looking.follow(weight(sees), if tip_angle(self.tipped) < 0.001 { 12.0 } else { 40.0 }, seconds);
-        let holds_with_both = !self.is_presenting && matches!(view.state, FighterState::Stand | FighterState::Stunned | FighterState::Strike);
+        let holds_with_both = !self.is_presenting && !is_closing && matches!(view.state, FighterState::Stand | FighterState::Stunned | FighterState::Strike);
         self.both_hands.follow(weight(holds_with_both) * (1.0 - smooth(self.gait.arms_run_share() * 2.5)), 32.0, seconds);
+    }
+
+    fn is_closing(&self, view: &FighterView) -> bool {
+        let keys = finish_of(self.fighter).closing;
+        self.closes_the_round && view.is_grounded && matches!(view.state, FighterState::Stand | FighterState::Victory) && self.closing_seconds < keys[keys.len() - 1].0
     }
 
     fn strike_moment(&self, view: &FighterView, strike: &crate::view::StrikeView, encounter: Option<&Encounter>) -> StrikeMoment {
@@ -1137,8 +1239,18 @@ impl Puppet {
             root_turn,
             is_swinging,
             strikes_with_left: strike.is_some_and(|strike| strike.limb() == StrikingLimb::Hand(Side::Left)),
+            crack: strike.filter(|strike| strike.spec.uses_weapon).map_or(0.0, |strike| crack_weight(strike.seconds - self.moves.impact_seconds(strike.clip))),
+            is_let_go: self.lets_weapon_go(),
         };
         self.weapon.update(seconds, &moment);
+    }
+
+    fn lets_weapon_go(&self) -> bool {
+        let Some(ragdoll) = self.ragdoll.as_ref().filter(|_| self.follows_finish && !self.weapon.style.sits_on_forearm) else {
+            return false;
+        };
+        let hand_is_low = self.root.y + self.body.grip_position(Side::Right).y < LETS_GO_BELOW;
+        self.weapon.is_dropped() || (ragdoll.seconds() > EARLIEST_LETTING_GO && hand_is_low) || ragdoll.seconds() > LATEST_LETTING_GO
     }
 
     // The left hand slides along the handle when its arm is too short; if that is not enough both hands move toward it.
@@ -1183,6 +1295,8 @@ impl Puppet {
         self.frame.pelvis_translation = self.body.pelvis_translation();
         self.frame.weapons = self.weapon.transforms;
         self.frame.chain = self.weapon.chain;
+        self.frame.lash.clear();
+        self.frame.lash.extend(self.weapon.lash.iter().flat_map(|lash| lash.points));
         self.frame.trail.clear();
         self.frame.trail.extend(&self.weapon.trail);
         let head = self.body.head_position() + self.body.region(Region::Head) * vec3(0.0, 0.06, 0.02);
@@ -1194,6 +1308,18 @@ impl Puppet {
             feet: Side::BOTH.map(|side| to_world(self.body.toe_position(side))),
         };
     }
+}
+
+// Metres from a beaten fighter to the edge of the arena, the way the last blow went.
+fn room_behind(view: &FighterView) -> f32 {
+    let way = view.velocity.with_y(0.0).normalize_or(-view.forward());
+    let (across, radius) = (view.spot.dot(way), ARENA_RADIUS_UM as f32 * 1e-6);
+    (radius * radius - view.spot.length_squared() + across * across).max(0.0).sqrt() - across
+}
+
+fn crack_weight(since_impact: f32) -> f32 {
+    let (from, full, until, hanging) = (-0.14, -0.015, 0.06, 0.2);
+    smooth((since_impact - from) / (full - from)).min(1.0 - smooth((since_impact - until) / (hanging - until)))
 }
 
 fn usable_seconds(seconds: f32) -> f32 {

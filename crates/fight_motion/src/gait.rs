@@ -6,7 +6,7 @@ use crate::filters::{Pursuit, approach_share, smooth};
 use crate::joints::{FIRST_LEG_JOINT, Joint, Pose, Side};
 use crate::limb_reach::{lean_body, lower_body, move_ankle, shift_ankle, twist_upper_body};
 use crate::moves::{CLIP_FRAMES_PER_SECOND, Clip, MoveLibrary, RunCycle};
-use crate::personality::Walk;
+use crate::personality::{Walk, shift_above_feet};
 
 const WALK_PLANTED_SHARE: f32 = 0.55;
 const SIDE_STEP_STRIDE_SHARE: f32 = 0.82;
@@ -35,6 +35,8 @@ const LIMP_DIP: f32 = 0.075;
 const LIMP_TILT: f32 = 0.13;
 const EXHAUSTION_RATE: f32 = 7.0;
 const DRAGGED_FEET: f32 = 0.5;
+const WEIGHT_OVER_FOOT: f32 = 0.028;
+const CHEST_AGAINST_HIPS: f32 = 0.035;
 const HEAVY_STEP_BOB: f32 = 0.014;
 
 // How the fighter is walking or running, whichever way that is seen from the front of the body.
@@ -157,6 +159,11 @@ pub fn pose_steps(pose: &mut Pose, moves: &MoveLibrary, gait: &Gait) {
     let dip = LIMP_DIP * limping_leg + 0.02 + reach * 0.12 + (angle * 2.0 + 0.5).cos() * walk.bob;
     lower_body(pose, dip * weight, 0.0);
     lean_body(pose, (Vec3::Z * walk.lean + direction * 0.05 + Vec3::X * (LIMP_TILT * limping_leg)) * weight);
+    // The hips pass over the foot that carries the weight, and the chest leans against them.
+    let over_left = ((gait.cycle(Side::Left) / gait.planted_share).min(1.0) * PI).sin() - ((gait.cycle(Side::Right) / gait.planted_share).min(1.0) * PI).sin();
+    let carried = over_left * (1.0 - gait.run_share() * 0.6) * weight;
+    shift_above_feet(pose, Vec3::X * (WEIGHT_OVER_FOOT * carried));
+    lean_body(pose, Vec3::NEG_X * (CHEST_AGAINST_HIPS * carried));
     for side in Side::BOTH {
         let cycle = gait.cycle(side);
         let swung = ((cycle - gait.planted_share) / (1.0 - gait.planted_share)).max(0.0);
