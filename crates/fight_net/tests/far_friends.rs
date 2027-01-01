@@ -2,14 +2,15 @@
 #[allow(dead_code)]
 mod common;
 
-use common::{Machine, NetworkConditions, SimulatedNetwork, SimulatedSocket, random_profile};
+use common::{Machine, NetworkConditions, SimulatedNetwork, SocketBehindFirewall, random_profile};
 use fight_core::random::SeededRandom;
 use fight_net::{
-    BattleMode, FoundHost, MeetingPoint, NetEvent, NetGame, NetStage, NoticeBoard, PacketSocket,
+    BattleMode, FoundHost, HostFinder, MeetingPoint, Neighbourhood, NetEvent, NetGame, NetStage,
+    NoticeBoard, TeamSecret,
 };
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,57 +26,26 @@ const INTERNET: NetworkConditions = NetworkConditions {
     straggler_ms: (0, 0),
 };
 
-struct SocketBehindRouter {
-    socket: SimulatedSocket,
-    written_to: HashSet<SocketAddr>,
-    is_ipv6_fit: bool,
-}
-
-impl PacketSocket for SocketBehindRouter {
-    fn send(&mut self, to: SocketAddr, bytes: &[u8]) {
-        self.is_ipv6_fit &= bytes.len() <= 1232;
-        assert!(
-            self.is_ipv6_fit,
-            "{} bytes would be split on the way",
-            bytes.len()
-        );
-        self.written_to.insert(to);
-        self.socket.send(to, bytes);
-    }
-
-    fn receive(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
-        loop {
-            let (from, bytes) = self.socket.receive()?;
-            if self.written_to.contains(&from) {
-                return Some((from, bytes));
-            }
-        }
-    }
-}
-
 fn home(number: u16) -> SocketAddr {
     SocketAddr::from(([0x2402, number, 0, 0, 0, 0, 0, 1], 27_800))
 }
 
 struct Party {
     network: SimulatedNetwork,
-    machines: Vec<Machine<SocketBehindRouter>>,
+    machines: Vec<Machine<SocketBehindFirewall>>,
 }
 
 impl Party {
     fn new(mode: BattleMode, guests: u16, seed: u64) -> Self {
         let network = SimulatedNetwork::new(INTERNET, seed);
         let mut random = SeededRandom::new(seed);
-        let behind_router = |number| SocketBehindRouter {
-            socket: network.socket(home(number)),
-            written_to: HashSet::new(),
-            is_ipv6_fit: true,
-        };
+        let behind_router = |number| SocketBehindFirewall::new(network.socket(home(number)));
         let host = NetGame::host(
             behind_router(0),
             random_profile("Host", &mut random),
             0,
             mode,
+            None,
             seed,
         );
         let mut machines = vec![Machine::new(host, seed)];
@@ -83,8 +53,9 @@ impl Party {
             let profile = random_profile("Friend", &mut random);
             let guest = NetGame::join(
                 behind_router(number),
-                home(0),
+                home(0).into(),
                 profile,
+                None,
                 seed + u64::from(number),
             );
             machines.push(Machine::new(guest, seed + u64::from(number)));
@@ -138,7 +109,7 @@ fn invited_friends_join_and_play_whole_matches() {
         let mut party = Party::new(mode, guests, seed);
         party.run_until(Duration::from_secs(20), |_| false);
         for number in 1..=guests {
-            party.machines[0].net_game.invite_from_afar(home(number));
+            party.machines[0].net_game.invite(&[home(number)]);
         }
         assert!(party.run_until(Duration::from_secs(5), |party| {
             party.is_everybody(NetStage::Lobby)
@@ -150,7 +121,7 @@ fn invited_friends_join_and_play_whole_matches() {
             party.is_everybody(NetStage::Playing)
         }));
         let has_finished =
-            |machine: &Machine<SocketBehindRouter>| machine.net_game.confirmed_winner().is_some();
+            |machine: &Machine<SocketBehindFirewall>| machine.net_game.confirmed_winner().is_some();
         assert!(party.run_until(Duration::from_secs(700), |party| {
             party.machines.iter().all(has_finished)
         }));
@@ -182,17 +153,20 @@ struct TownSquare {
 
 impl TownSquare {
     fn meet(word: &str, seat: u16, notices: &Notices) -> MeetingPoint<TownSquare> {
-        let IpAddr::V6(own_address) = home(seat).ip() else {
-            unreachable!()
-        };
-        Self::meet_from(word, own_address, notices)
+        Self::meet_from(word, vec![home(seat)], notices)
     }
 
-    fn meet_from(word: &str, own_address: Ipv6Addr, notices: &Notices) -> MeetingPoint<TownSquare> {
-        MeetingPoint::on_board(word, own_address, |topic| TownSquare {
-            topic: topic.into(),
-            read_count: notices.borrow().get(topic).map_or(0, Vec::len),
-            notices: notices.clone(),
+    fn meet_from(
+        word: &str,
+        own_addresses: Vec<SocketAddr>,
+        notices: &Notices,
+    ) -> MeetingPoint<TownSquare> {
+        MeetingPoint::on_board(&TeamSecret::from_word(word), own_addresses, |topic| {
+            TownSquare {
+                topic: topic.into(),
+                read_count: notices.borrow().get(topic).map_or(0, Vec::len),
+                notices: notices.clone(),
+            }
         })
     }
 }
@@ -234,24 +208,27 @@ fn friends_with_the_same_word_find_each_other() {
         }
         let mut guest = TownSquare::meet("blitz-team", 1, &notices);
         let mut stranger = TownSquare::meet("other-team", 2, &notices);
-        assert!(guest.search(seconds(5)).is_empty());
+        assert!(guest.search(seconds(5)).next().is_none());
         host.host(seconds(6), &mut party.machines[0].net_game);
-        let found: Vec<FoundHost> = guest.search(seconds(7)).to_vec();
+        let found: Vec<FoundHost> = guest.search(seconds(7)).cloned().collect();
         assert_eq!(found.len(), 1);
         assert!(found[0].is_open && found[0].is_same_version && found[0].is_on_another_wifi());
         assert_eq!(
             (found[0].address, found[0].name.as_str()),
             (home(0), "Host")
         );
-        assert!(stranger.search(seconds(7)).is_empty());
+        assert!(stranger.search(seconds(7)).next().is_none());
         assert!(party.run_until(seconds(5), |party| party.is_everybody(NetStage::Lobby)));
         host.host(seconds(20), &mut party.machines[0].net_game);
         assert!(
-            !guest.search(seconds(21))[0].is_open,
+            !guest.search(seconds(21)).next().unwrap().is_open,
             "the last place is taken"
         );
         drop(host);
-        assert!(guest.search(seconds(22)).is_empty(), "the host has left");
+        assert!(
+            guest.search(seconds(22)).next().is_none(),
+            "the host has left"
+        );
     }
 }
 
@@ -264,11 +241,64 @@ fn a_silent_host_is_forgotten_and_few_notices_are_posted() {
     for tick in 0..60 * 600 {
         let now = FRAME * tick;
         host.host(now, &mut party.machines[0].net_game);
-        guest.search(now);
+        guest.search(now).for_each(drop);
     }
     let posted: usize = notices.borrow().values().map(Vec::len).sum();
     assert!(posted <= 24, "{posted} notices in ten minutes");
     let now = Duration::from_secs(600);
-    assert_eq!(guest.search(now).len(), 1);
-    assert!(guest.search(now + Duration::from_secs(131)).is_empty());
+    assert_eq!(guest.search(now).count(), 1);
+    assert!(
+        guest
+            .search(now + Duration::from_secs(611))
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn the_word_is_enough_in_a_large_building_without_ipv6() {
+    let notices = Notices::default();
+    let network = SimulatedNetwork::new(INTERNET, 3);
+    let mut random = SeededRandom::new(3);
+    let socket_at = |address| SocketBehindFirewall::new(network.socket(address));
+    let key = TeamSecret::from_word("blitz-team").join_key();
+    let (upstairs, downstairs) = (
+        SocketAddr::from(([10, 20, 3, 4], 27_800)),
+        SocketAddr::from(([10, 20, 90, 7], 27_800)),
+    );
+    let mut host = NetGame::host(
+        socket_at(upstairs),
+        random_profile("Host", &mut random),
+        0,
+        BattleMode::Duel,
+        Some(key.clone()),
+        3,
+    );
+    let nobody_near = Neighbourhood::of_addresses(Vec::new(), Vec::new());
+    let mut finder = HostFinder::with(socket_at(downstairs), nobody_near);
+    let mut host_meeting = TownSquare::meet_from("blitz-team", vec![upstairs], &notices);
+    let mut guest_meeting = TownSquare::meet_from("blitz-team", vec![downstairs], &notices);
+    let found = loop {
+        let now = network.now();
+        assert!(now < Duration::from_secs(4));
+        host_meeting.host(now, &mut host);
+        host.poll(now);
+        for noticed in guest_meeting.search(now) {
+            finder.also_ask(noticed);
+        }
+        if let [found] = finder.poll(now) {
+            break found.clone();
+        }
+        network.pass_time(FRAME);
+    };
+    println!("found after {:.2?}", network.now());
+    assert!(found.address == upstairs && !found.is_on_another_wifi());
+    let profile = random_profile("Friend", &mut random);
+    let mut guest = NetGame::join(finder.into_socket(), found.route(), profile, Some(key), 4);
+    for _ in 0..120 {
+        host.poll(network.now());
+        guest.poll(network.now());
+        network.pass_time(FRAME);
+    }
+    assert_eq!(guest.stage(), NetStage::Lobby);
 }

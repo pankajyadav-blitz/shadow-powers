@@ -129,20 +129,24 @@ A dodge shakes off Otto's time bomb. Keep out of Nyra's reach and the drain stop
 2. One player chooses Play with friends on Wi-Fi, then Create a game, and picks 1 against 1 or 2 against 2.
 3. The others choose Join a game and pick it from the list. If the list stays empty, choose Type the address myself and enter the address shown in the lobby.
 4. In the lobby everybody can go to the other team. Computers take the free places in 2 against 2. Everybody else presses Ready, then the one who created the game picks Start the fight.
-5. If Windows asks about the network, allow the game. If a friend still cannot join, open PowerShell as administrator on the computer that created the game and run `New-NetFirewallRule -DisplayName "Shadow Powers" -Direction Inbound -Protocol UDP -LocalPort 27800,27801 -RemoteAddress LocalSubnet -Action Allow -Profile Any`.
+5. If Windows or macOS asks about the network, allow the game. Nothing has to be changed in the firewall: both games write to each other first, and firewalls let the answers through.
 
-Office and guest Wi-Fi often stops computers from seeing each other. In that case use a phone hotspot, or the team word below.
+Office and guest Wi-Fis often keep computers apart, and no game can change that. In that case use a phone hotspot for everybody.
+
+**Team word:** everybody can type the same Team word, 6 letters or more, before creating or joining a game. Then only friends who know it can join, and nobody in between can read or change anything. The game remembers it. Use one when you do not trust the Wi-Fi, and choose a word that strangers would not guess. It also helps in large networks where the list stays empty.
 
 ## Play with a friend on another Wi-Fi
 
 The games find each other here too, without addresses or codes.
 
-1. Everybody opens Play with friends on Wi-Fi and types the same Team word, 6 letters or more. The game remembers it, so this is needed only once.
+1. Everybody opens Play with friends on Wi-Fi and types the same Team word.
 2. One creates a game. The others pick Join a game and see it in the list, marked "another Wi-Fi".
 
 This works when both Wi-Fis have IPv6, which many providers give. The game says so when it cannot work. Some company networks block such connections; then use a phone hotspot for everybody.
 
-To find each other, the games leave short notes on the free public service ntfy.sh. The notes are encrypted with your team word, so choose one that strangers would not guess. Without a team word nothing is sent there. The fight itself goes directly between your computers.
+To find each other, the games leave short notes on the free public service ntfy.sh. The notes are encrypted with your team word. Without a team word nothing is sent there. The fight itself goes directly between your computers and is always encrypted.
+
+How it works, and what it protects against, is in [docs/PROTOCOL.md](docs/PROTOCOL.md). The game uses UDP port 27800, and 27801 to 27803 for further copies on one computer.
 
 ## Build it yourself
 

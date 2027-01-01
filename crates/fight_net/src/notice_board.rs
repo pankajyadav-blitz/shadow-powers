@@ -1,8 +1,8 @@
 use serde_json::Value;
-use std::io::{BufRead, BufReader};
-use std::sync::{Arc, Mutex};
+use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use ureq::tls::TlsConfig;
@@ -13,6 +13,9 @@ const ANSWERED_WITHIN: Duration = Duration::from_secs(10);
 const LISTENED_AT_ONCE: Duration = Duration::from_secs(600);
 const PAUSE_AFTER_TROUBLE: Duration = Duration::from_secs(3);
 const NOTICE_BYTES_MAXIMUM: usize = 4096;
+/// A notice and what the service writes around it.
+const LINE_BYTES_MAXIMUM: u64 = 16_384;
+const UNREAD_NOTICES_MAXIMUM: usize = 256;
 
 /// A place on the internet where everybody who knows its name can leave and read short notices.
 pub trait NoticeBoard {
@@ -36,7 +39,7 @@ impl InternetBoard {
 
     pub fn open_at(service: &str, topic: &str) -> Self {
         let (outbox, to_post) = channel();
-        let (heard, inbox) = channel();
+        let (heard, inbox) = sync_channel(UNREAD_NOTICES_MAXIMUM);
         let is_reachable = Arc::new(AtomicBool::new(false));
         let is_left = Arc::new(AtomicBool::new(false));
         let address = format!("{service}/{topic}");
@@ -110,24 +113,27 @@ fn post_notices(address: &str, to_post: &Receiver<String>) {
 
 fn listen(
     address: &str,
-    heard: &Sender<String>,
+    heard: &SyncSender<String>,
     is_reachable: &AtomicBool,
     is_left: &AtomicBool,
 ) -> Option<()> {
     let response = agent().get(format!("{address}/json")).call().ok()?;
-    let lines = BufReader::new(response.into_body().into_reader()).lines();
-    for line in lines {
-        let line = line.ok()?;
-        if is_left.load(Ordering::Relaxed) {
+    let mut stream = BufReader::new(response.into_body().into_reader());
+    let mut line = Vec::new();
+    while !is_left.load(Ordering::Relaxed) {
+        line.clear();
+        let mut bounded = stream.by_ref().take(LINE_BYTES_MAXIMUM);
+        if bounded.read_until(b'\n', &mut line).ok()? == 0 {
             break;
         }
-        let event: Value = serde_json::from_str(&line).unwrap_or_default();
+        let event: Value = serde_json::from_slice(&line).ok()?;
         is_reachable.store(true, Ordering::Relaxed);
         if let Some(notice) = event["message"]
             .as_str()
             .filter(|notice| notice.len() <= NOTICE_BYTES_MAXIMUM)
+            && let Err(TrySendError::Disconnected(_)) = heard.try_send(notice.to_owned())
         {
-            heard.send(notice.to_owned()).ok()?;
+            break;
         }
     }
     Some(())
