@@ -1,8 +1,8 @@
-//! What the 26 fighters fight with besides weapons: every element charges, flies, strikes and ends a fight in its own way.
+//! What the 26 fighters fight with besides weapons: every element charges, flies and strikes in its own way.
 
 use super::damage::{bubbles, crackle, shatter};
 use super::tape::{BELL, Band, GLASS, Grains, PLATE, RATE, SKIN, STEEL, Tape, WOOD, along, samples_in, struck, swell};
-use super::weapons::{crunch, rattle_links, squelch, whip_crack, whoosh};
+use super::weapons::{crunch, rattle_links, squelch, whoosh};
 use fight_core::{FighterName, PowerKind, ProtectionKind, ToolKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,7 +20,7 @@ pub fn owner_of(power: PowerKind) -> FighterName {
 }
 
 /// A big low push of air and earth; most strong things end with one.
-fn boom(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
+pub fn boom(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     tape.thump(struck(volume, seconds).at(start), 105.0, 34.0, 0.06);
     tape.hiss(struck(volume * 0.9, seconds * 0.7).at(start), 900.0, 70.0, Band::Low);
 }
@@ -51,6 +51,11 @@ fn thunder(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     }
 }
 
+pub fn shock(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
+    spark(tape, start, seconds, volume);
+    boom(tape, start, seconds, volume * 0.8);
+}
+
 fn stones(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     for (lowest_hertz, highest_hertz, length_seconds) in [(140.0, 420.0, 0.05), (500.0, 1700.0, 0.02)] {
         tape.scatter_shaped(
@@ -69,7 +74,7 @@ fn stones(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     }
 }
 
-fn gust(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
+pub fn gust(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     whoosh(tape, start, seconds, (280.0, 1250.0), 3.0, volume);
     whoosh(tape, start + seconds * 0.1, seconds * 0.8, (620.0, 2500.0), 5.0, volume * 0.5);
     whoosh(tape, start, seconds, (120.0, 480.0), 1.0, volume * 0.9);
@@ -169,14 +174,14 @@ fn snake_hiss(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     tape.moving_hiss(swell(volume, seconds * 0.2, seconds).at(start), &[(0.0, 4200.0), (0.25, 6600.0), (1.0, 4800.0)], Band::Around(1.7));
 }
 
-fn rattlesnake(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
+pub fn rattlesnake(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     for beat in 0..(seconds * 52.0) as usize {
         let at = start + beat as f32 / 52.0;
         tape.hiss(struck(volume, 0.012).at(at), 5800.0, 4300.0, Band::Around(2.2));
     }
 }
 
-fn beast(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
+pub fn beast(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     let mut roar = Tape::new(606);
     let pitches = [(0.0, 92.0), (0.25, 148.0), (1.0, 64.0)];
     let mut turn = 0.0f32;
@@ -195,7 +200,7 @@ fn beast(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
 }
 
 /// Comes down from far up: the tone falls and grows louder.
-fn falling_whistle(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
+pub fn falling_whistle(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     for (ratio, share) in [(1.0, 1.0), (1.51, 0.4)] {
         tape.tone(swell(volume * 0.45 * share, seconds * 0.9, seconds).at(start), 2300.0 * ratio, 620.0 * ratio);
     }
@@ -211,14 +216,14 @@ fn heavy_steps(tape: &mut Tape, start: f32, count: usize, gap: f32, volume: f32)
     }
 }
 
-fn palm_strike(tape: &mut Tape, start: f32, volume: f32) {
+pub fn palm_strike(tape: &mut Tape, start: f32, volume: f32) {
     tape.thump(struck(volume, 0.34).at(start), 170.0, 58.0, 0.03);
     tape.hiss(struck(volume * 0.8, 0.07).at(start), 1300.0, 420.0, Band::Around(0.9));
     whoosh(tape, start, 0.4, (160.0, 620.0), 1.0, volume * 0.7);
     tape.ring(BELL, 196.0, 1.5, volume * 0.4, start);
 }
 
-fn blast(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
+pub fn blast(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     tape.hiss(struck(volume, 0.05).at(start), 5200.0, 1500.0, Band::High);
     tape.hiss(struck(volume * 1.6, seconds).at(start), 2800.0, 90.0, Band::Low);
     tape.thump(struck(volume * 1.4, seconds * 0.9).at(start), 120.0, 30.0, 0.07);
@@ -253,7 +258,7 @@ fn sand(tape: &mut Tape, start: f32, seconds: f32, volume: f32) {
     whoosh(tape, start, seconds, (180.0, 620.0), 1.1, volume);
 }
 
-fn bars(tape: &mut Tape, start: f32, volume: f32) {
+pub fn bars(tape: &mut Tape, start: f32, volume: f32) {
     for (gap, hertz) in [(0.0, 310.0), (0.055, 390.0), (0.11, 262.0), (0.17, 335.0)] {
         tape.ring(PLATE, hertz, 0.8, volume * 0.7, start + gap);
         tape.hiss(struck(volume * 0.5, 0.03).at(start + gap), 2600.0, 900.0, Band::Around(0.9));
@@ -262,7 +267,7 @@ fn bars(tape: &mut Tape, start: f32, volume: f32) {
 }
 
 /// Everything an element does, from a small spell to the end of a fight.
-fn unleash(tape: &mut Tape, owner: FighterName, start: f32, seconds: f32, volume: f32) {
+pub fn unleash(tape: &mut Tape, owner: FighterName, start: f32, seconds: f32, volume: f32) {
     match owner {
         FighterName::Leo => flames(tape, start, seconds, volume),
         FighterName::Kai => thunder(tape, start, seconds, volume),
@@ -655,53 +660,6 @@ pub fn protection_sound(protection: ProtectionKind) -> Tape {
             tape.tone(swell(0.25, 0.25, 0.8), 196.0, 294.0);
             tape.hiss(swell(0.45, 0.3, 0.7), 500.0, 2400.0, Band::Around(1.8));
         }
-    }
-    tape
-}
-
-/// The last blow of a won fight, fitting the animation that ends it: it gathers, it strikes, it fades.
-pub fn finish_sound(winner: FighterName) -> Tape {
-    let mut tape = Tape::new(37_000 + winner as u64);
-    const STRIKE_AT: f32 = 0.42;
-    let gathering = swell(0.45, STRIKE_AT * 0.95, STRIKE_AT);
-    tape.hiss(gathering, 260.0, 2600.0, Band::Around(1.8));
-    match winner {
-        FighterName::Axel => {
-            for (gap, hertz) in [(0.0, 2100.0), (0.13, 2700.0), (0.23, 3300.0), (0.31, 3900.0)] {
-                tape.ring(GLASS, hertz, 0.2, 0.3, gap);
-                tape.hiss(struck(0.4, 0.02).at(gap), 4800.0, 2800.0, Band::Around(2.0));
-            }
-        }
-        FighterName::Dhruv => falling_whistle(&mut tape, 0.0, STRIKE_AT, 0.9),
-        FighterName::Tusk => heavy_steps(&mut tape, 0.0, 2, 0.2, 0.7),
-        FighterName::Vikram => {
-            big_drum(&mut tape, 0.0, 70.0, 0.6);
-            big_drum(&mut tape, 0.2, 64.0, 0.8);
-        }
-        FighterName::Bagha => beast(&mut tape, 0.0, 0.5, 0.6),
-        FighterName::Rook => rattle_links(&mut tape, 0.0, 0.4, 0.9),
-        FighterName::Naga => rattlesnake(&mut tape, 0.0, 0.4, 0.5),
-        FighterName::Otto => tape.hiss(swell(0.5, 0.3, 0.42), 5000.0, 7200.0, Band::Around(1.4)),
-        _ => {}
-    }
-    unleash(&mut tape, winner, STRIKE_AT, 1.35, 1.0);
-    boom(&mut tape, STRIKE_AT, 0.9, 0.75);
-    match winner {
-        FighterName::Kenji => tape.ring(STEEL, 1320.0, 1.6, 0.4, STRIKE_AT),
-        FighterName::Kaal => tape.ring(BELL, 82.0, 2.4, 0.7, STRIKE_AT),
-        FighterName::Nyra => tape.hiss(struck(0.9, 0.3).at(STRIKE_AT).rising(0.004), 7600.0, 2100.0, Band::Around(1.5)),
-        FighterName::Morgan => tape.hiss(swell(0.5, 0.2, 1.4).at(STRIKE_AT + 0.5), 900.0, 2600.0, Band::Around(0.8)),
-        FighterName::Naga => whip_crack(&mut tape, STRIKE_AT, 1.2),
-        FighterName::Hana => tape.ring(GLASS, 1046.0, 1.2, 0.3, STRIKE_AT + 0.1),
-        FighterName::Rook => bars(&mut tape, STRIKE_AT + 0.25, 1.0),
-        FighterName::Vikram => {
-            big_drum(&mut tape, STRIKE_AT + 0.24, 58.0, 0.8);
-            big_drum(&mut tape, STRIKE_AT + 0.48, 52.0, 1.0);
-        }
-        FighterName::Zara => tape.hiss(struck(0.8, 0.25).at(STRIKE_AT).rising(0.004), 6200.0, 1900.0, Band::Around(1.5)),
-        FighterName::Tenzin => tape.ring(BELL, 131.0, 2.6, 0.6, STRIKE_AT),
-        FighterName::Mira => tape.hiss(swell(0.5, 0.3, 1.3).at(STRIKE_AT + 0.3), 1600.0, 420.0, Band::Around(3.5)),
-        _ => {}
     }
     tape
 }

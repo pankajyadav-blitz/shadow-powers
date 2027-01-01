@@ -1,8 +1,9 @@
 //! Every sound of the game by name, how loud it is, and how many of its kind may be heard at once.
 
 use super::damage::{Ailment, Pain, ailment_sound, body_sound, guard_break_sound, kick_swing, parry_sound, reflect_sound};
-use super::elements::{Act, explosion_sound, finish_sound, power_sound, protection_sound, tool_hit_sound, toss_sound};
+use super::elements::{Act, explosion_sound, power_sound, protection_sound, tool_hit_sound, toss_sound};
 use super::endings::{MenuSound, Phrase, body_fall_sound, final_blow_sound, heartbeat_sound, menu_sound, phrase_sound, weapon_drop_sound};
+use super::finales::{FinishPart, finish_sound, parts_of};
 use super::life::{Ambience, Floor, LOOP_OVERLAP_SECONDS, ambience_sound, cloth_sound, dodge_sound, footstep_sound, grab_sound, jump_sound};
 use super::music::{Music, music_sound};
 use super::tape::Clip;
@@ -28,7 +29,7 @@ pub enum Cue {
     ToolHit(ToolKind),
     Explosion,
     Protection(ProtectionKind),
-    Finish(FighterName),
+    Finish(FighterName, FinishPart),
     FinalBlow,
     Heartbeat,
     BodyFall(Floor),
@@ -83,7 +84,7 @@ impl Cue {
             Self::Voice(..) => Kind::Voice,
             Self::Power(..) | Self::Explosion | Self::Protection(_) => Kind::Power,
             Self::Toss(_) | Self::ToolHit(_) => Kind::Tool,
-            Self::Finish(_) | Self::FinalBlow | Self::Heartbeat | Self::BodyFall(_) | Self::WeaponDrop(..) | Self::Phrase(_) => Kind::Ending,
+            Self::Finish(..) | Self::FinalBlow | Self::Heartbeat | Self::BodyFall(_) | Self::WeaponDrop(..) | Self::Phrase(_) => Kind::Ending,
             Self::Menu(_) => Kind::Menu,
             Self::Footstep(_) | Self::Cloth | Self::Jump | Self::Dodge | Self::Grab => Kind::Life,
             Self::Ambience(_) | Self::Music(_) => Kind::Bed,
@@ -120,7 +121,9 @@ impl Cue {
             Self::Toss(_) => -6.0,
             Self::ToolHit(_) => -2.0,
             Self::Protection(_) => -4.0,
-            Self::Finish(_) => 0.0,
+            Self::Finish(_, FinishPart::Opening) => -3.0,
+            Self::Finish(_, FinishPart::Blow) => 0.0,
+            Self::Finish(_, FinishPart::Last) => 2.0,
             Self::FinalBlow => 5.0,
             Self::Heartbeat => -3.0,
             Self::BodyFall(_) => -1.0,
@@ -157,7 +160,7 @@ impl Cue {
             Self::Power(_, Act::Impact) => 0.07,
             Self::Footstep(_) | Self::Cloth => 0.11,
             Self::Ailment(_) => 0.3,
-            Self::Finish(_) | Self::FinalBlow | Self::Phrase(_) => 1.0,
+            Self::FinalBlow | Self::Phrase(_) => 1.0,
             _ => 0.03,
         }
     }
@@ -165,7 +168,7 @@ impl Cue {
     /// How far music and ambience step back for it.
     pub fn duck(self) -> f32 {
         match self {
-            Self::FinalBlow | Self::Finish(_) => 0.85,
+            Self::FinalBlow | Self::Finish(..) => 0.85,
             Self::Phrase(Phrase::RoundBegins | Phrase::FightBegins) => 0.3,
             Self::Phrase(_) => 0.75,
             Self::Power(power, Act::Release) if power.is_super() => 0.6,
@@ -203,7 +206,7 @@ impl Cue {
             Self::ToolHit(tool) => tool_hit_sound(tool).into_clip(),
             Self::Explosion => explosion_sound(variant).into_clip(),
             Self::Protection(protection) => protection_sound(protection).into_clip(),
-            Self::Finish(fighter) => finish_sound(fighter).into_clip(),
+            Self::Finish(fighter, part) => finish_sound(fighter, part).into_clip(),
             Self::FinalBlow => final_blow_sound().into_small_clip(),
             Self::Heartbeat => heartbeat_sound().into_small_clip(),
             Self::BodyFall(floor) => body_fall_sound(floor, variant).into_clip(),
@@ -246,7 +249,8 @@ impl Cue {
             cues.extend([Act::Charge, Act::Release, Act::Impact].map(|act| Self::Power(power, act)));
         }
         cues.extend([Self::Toss(fighter.tool()), Self::ToolHit(fighter.tool()), Self::Protection(fighter.protection())]);
-        cues.extend([Self::Finish(fighter), Self::WeaponDrop(weapon, floor)]);
+        cues.extend(parts_of(fighter).map(|part| Self::Finish(fighter, part)));
+        cues.push(Self::WeaponDrop(weapon, floor));
         cues
     }
 

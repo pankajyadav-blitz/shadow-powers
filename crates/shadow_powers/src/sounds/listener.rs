@@ -1,14 +1,15 @@
 //! Turns what happens in a fight into sounds: who shouts, what lands, who falls, and how dangerous it gets.
 
+use super::board::{Play, SoundBoard};
 use super::cue::Cue;
 use super::damage::{Ailment, Pain};
 use super::elements::Act;
 use super::endings::Phrase;
+use super::finales::{Stage, stages_of};
 use super::life::{Ambience, Floor};
 use super::music::Music;
 use super::voices::Utterance;
 use super::weapons::{Force, swing_peak_seconds};
-use super::board::{Play, SoundBoard};
 use crate::effects::{metres, place_of};
 use bevy::math::Vec3;
 use fight_core::fight::WINS_NEEDED;
@@ -24,9 +25,19 @@ const TICKS_PER_SECOND: f32 = 60.0;
 const DANGER_STARTS_AT: f32 = 0.65;
 const DANGER_FULL_AT: f32 = 0.2;
 
+/// A beaten fighter on the way down, at this second of the winner's finish.
+#[derive(Clone, Copy)]
+pub struct Downfall {
+    pub winner: FighterName,
+    pub victim: usize,
+    pub ends_the_round: bool,
+    pub seconds: f32,
+}
+
 pub struct Scene<'a> {
     pub fight: &'a Match,
     pub moments: &'a [FightEvent],
+    pub downfalls: &'a [Downfall],
     pub local_player: usize,
     pub ambience: Ambience,
     pub seconds: f32,
@@ -50,7 +61,7 @@ struct Memory {
     had_ailments: [bool; 4],
     ailment_waits_seconds: f32,
     feet: [Foot; 2],
-    last_attacker: Option<usize>,
+    finish_heard_until: Option<f32>,
 }
 
 #[derive(Default)]
@@ -111,6 +122,7 @@ impl FightListener {
         for moment in scene.moments {
             self.hear_moment(scene, *moment, board);
         }
+        self.follow_downfalls(scene, board);
         for fighter in scene.fight.fighters() {
             self.hear_ailments(fighter, board);
             self.hear_steps(scene, fighter, board);
@@ -211,6 +223,7 @@ impl FightListener {
             FightEvent::Defeated { player } => self.hear_defeat(scene, player, board),
             FightEvent::Thawed { player } => board.play(Play::new(Cue::Ailment(Ailment::Thawed)).at(chest_of(&fighters[player])).louder(7.0)),
             FightEvent::KnockedDown { player } => board.play(Play::new(Cue::Cloth).at(chest_of(&fighters[player])).louder(8.0)),
+            FightEvent::HitTheGround { player } if scene.downfalls.iter().any(|downfall| downfall.victim == player) => {}
             FightEvent::HitTheGround { player } => self.hear_fall(&fighters[player], floor, board),
             FightEvent::GotUp { player } => board.play(Play::new(Cue::Cloth).at(feet_of(&fighters[player])).louder(4.0).pace(0.85)),
             FightEvent::ShadowStepped { .. } => {}
@@ -269,7 +282,6 @@ impl FightListener {
             }
             return;
         }
-        self.memories[victim].last_attacker = Some(attacker);
         let pain = pain_of(damage);
         let force = if pain == Pain::Big { Force::Heavy } else { Force::Light };
         // Between the steps of pain the loudness follows the damage.
@@ -312,12 +324,36 @@ impl FightListener {
         for (beat, fainter) in [(0.95, 0.0), (1.75, -3.0), (2.65, -7.0)] {
             board.play(Play::new(Cue::Heartbeat).close().after(beat).louder(fainter));
         }
-        let winner = self.memories[loser]
-            .last_attacker
-            .map(|attacker| &fighters[attacker])
-            .or_else(|| fighters.iter().find(|fighter| team_of(fighter.player) != team_of(loser) && !fighter.is_defeated()));
-        if let Some(winner) = winner {
-            board.play_finish(winner.name, place);
+    }
+
+    /// The finish runs slowly while the fight does, so every part waits for its own moment.
+    fn follow_downfalls(&mut self, scene: &Scene, board: &mut SoundBoard) {
+        for (player, memory) in self.memories.iter_mut().enumerate() {
+            let Some(downfall) = scene.downfalls.iter().find(|downfall| downfall.victim == player) else {
+                memory.finish_heard_until = None;
+                continue;
+            };
+            let heard_until = memory.finish_heard_until.replace(downfall.seconds);
+            let fallen = &scene.fight.fighters()[player];
+            let weight = weight_of(fallen.name);
+            let floor = scene.ambience.floor();
+            let fainter = if downfall.ends_the_round { 0.0 } else { -6.0 };
+            let stages = stages_of(downfall.winner);
+            for (number, (moment, stage)) in stages.iter().enumerate() {
+                if *moment > downfall.seconds || heard_until.is_some_and(|heard| *moment <= heard) {
+                    continue;
+                }
+                match stage {
+                    Stage::Plays(part) => board.play(Play::new(Cue::Finish(downfall.winner, *part)).at(chest_of(fallen)).close().louder(fainter)),
+                    Stage::Lands(strength) => {
+                        let louder = fainter + strength * 7.0 - 4.0 + (weight - 1.0) * 4.0;
+                        board.play(Play::new(Cue::BodyFall(floor)).at(feet_of(fallen)).close().pace(1.12 - weight * 0.14).louder(louder));
+                        if number + 1 == stages.len() {
+                            board.play(Play::new(Cue::WeaponDrop(fallen.weapon, floor)).at(feet_of(fallen)).close().after(0.2).louder(fainter));
+                        }
+                    }
+                }
+            }
         }
     }
 

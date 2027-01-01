@@ -169,11 +169,6 @@ impl SoundBoard {
         self.play(Play::new(Cue::Menu(sound)).close());
     }
 
-    /// The special end that the winner gives the loser; it strikes 0.42 seconds after it begins.
-    pub fn play_finish(&mut self, winner: FighterName, place: Vec3) {
-        self.play(Play::new(Cue::Finish(winner)).at(place).close());
-    }
-
     pub fn hush(&self, hold_seconds: f32, release_seconds: f32) {
         locked(&self.desk).hush(Hush {
             hold_seconds,

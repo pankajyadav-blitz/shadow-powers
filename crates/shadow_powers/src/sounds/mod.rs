@@ -5,6 +5,7 @@ mod cue;
 mod damage;
 mod elements;
 mod endings;
+mod finales;
 mod library;
 mod life;
 mod listener;
@@ -21,17 +22,18 @@ pub use board::SoundBoard;
 pub use endings::MenuSound;
 
 use crate::arena::{ARENAS, ArenaStage};
+use crate::finishes::Finishes;
 use crate::interface::IsLoaded;
 use crate::progress::Progress;
 use crate::session::{FightRoom, SessionSystems};
-use crate::warriors::WarriorStage;
+use crate::warriors::{WarriorStage, WarriorSystems};
 use bevy::audio::{AddAudioSource, AudioPlayer, ChannelCount, Decodable, PlaybackSettings, SampleRate, Source};
 use bevy::prelude::*;
 use board::{Ear, Preparation};
 use cue::Cue;
 use library::{Library, locked};
 use life::Ambience;
-use listener::{FightListener, Scene};
+use listener::{Downfall, FightListener, Scene};
 use mixer::{Desk, MixedStream};
 use music::Music;
 use std::sync::{Arc, Mutex};
@@ -88,7 +90,7 @@ pub fn plugin(app: &mut App) {
             let speaker = speakers.add(Loudspeaker { desk: desk.clone() });
             commands.spawn((AudioPlayer(speaker), PlaybackSettings::ONCE));
         })
-        .add_systems(Update, (prepare_sounds, listen_to_fight).chain().after(SessionSystems));
+        .add_systems(Update, (prepare_sounds, listen_to_fight).chain().after(SessionSystems).after(WarriorSystems));
 }
 
 fn prepare_sounds(board: Res<SoundBoard>, mut listening: ResMut<Listening>, room: Res<FightRoom>, stage: Res<WarriorStage>, arena: Res<ArenaStage>) {
@@ -112,6 +114,7 @@ fn listen_to_fight(
     mut board: ResMut<SoundBoard>,
     mut listening: ResMut<Listening>,
     room: Res<FightRoom>,
+    finishes: Res<Finishes>,
     stage: Res<WarriorStage>,
     arena: Res<ArenaStage>,
     progress: Res<Progress>,
@@ -138,9 +141,20 @@ fn listen_to_fight(
         }
         return;
     };
+    let downfalls: Vec<_> = finishes
+        .running
+        .iter()
+        .map(|finish| Downfall {
+            winner: finish.style,
+            victim: finish.victim,
+            ends_the_round: finish.ends_the_round,
+            seconds: finish.seconds,
+        })
+        .collect();
     let scene = Scene {
         fight: &session.after,
         moments: &room.moments,
+        downfalls: &downfalls,
         local_player: session.local_player,
         ambience,
         seconds: if session.is_paused { 0.0 } else { time.delta_secs() },

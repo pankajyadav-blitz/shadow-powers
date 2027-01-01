@@ -5,15 +5,16 @@ use super::cue::Cue;
 use super::damage::{Ailment, Pain};
 use super::elements::{Act, owner_of};
 use super::library::{Library, locked};
+use super::finales::{FinishPart, Stage, stages_of};
 use super::life::{Ambience, Floor};
-use super::listener::{FightListener, Scene};
+use super::listener::{Downfall, FightListener, Scene};
 use super::mixer::{BLOCK_FRAMES, Frame, Mixer, Start};
 use super::music::Music;
 use super::tape::{Clip, RATE, SAMPLES_PER_SECOND, decibels};
 use super::weapons::Force;
 use crate::effects::place_of;
 use bevy::math::Vec3;
-use fight_core::{Bot, BotLevel, FightEvent, FighterChoice, FighterName, HitZone, Match, MatchPhase, MatchSetup, PowerKind, Weapon};
+use fight_core::{Bot, BotLevel, FightEvent, FighterChoice, FighterName, FighterState, HitZone, Match, MatchPhase, MatchSetup, PowerKind, Weapon};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -147,6 +148,16 @@ fn record_match(choices: Vec<FighterChoice>, arena_name: &str, seed: u64) -> Vec
         for fighter in fighters {
             walked[fighter.player] += fighter.velocity.length_um() as f32 / 1e6 / 60.0;
         }
+        let downfalls: Vec<_> = fighters
+            .iter()
+            .filter(|fighter| fighter.is_defeated() && fighter.state == FighterState::Fallen)
+            .map(|fighter| Downfall {
+                winner: fighters[1 - fighter.player].name,
+                victim: fighter.player,
+                ends_the_round: true,
+                seconds: fighter.state_centiticks as f32 / 6000.0,
+            })
+            .collect();
         let own = place_of(fighters[0].spot, 0);
         let way = (place_of(fighters[1].spot, 0) - own).normalize_or(Vec3::X);
         let aside = Vec3::new(-way.z, 0.0, way.x);
@@ -158,6 +169,7 @@ fn record_match(choices: Vec<FighterChoice>, arena_name: &str, seed: u64) -> Vec
         let scene = Scene {
             fight: &fight,
             moments: &moments,
+            downfalls: &downfalls,
             local_player: 0,
             ambience,
             seconds: 1.0 / 60.0,
@@ -299,6 +311,16 @@ fn every_arena_has_air_of_its_own() {
     assert_eq!(arenas.len(), crate::arena::ARENAS.len());
     for (name, ambience) in [("Varanasi ghats", Ambience::River), ("Bamboo forest", Ambience::Bamboo), ("Crystal cave", Ambience::Cave)] {
         assert_eq!(Ambience::of_arena(name), ambience);
+    }
+}
+
+#[test]
+fn every_finish_has_a_sound_and_ends_on_the_floor() {
+    for winner in FighterName::ALL {
+        let stages = stages_of(winner);
+        assert!(stages.is_sorted_by(|one, next| one.0 <= next.0), "{winner:?}");
+        assert!(stages.iter().any(|(_, stage)| matches!(stage, Stage::Plays(_))) && matches!(stages[stages.len() - 1].1, Stage::Lands(_)), "{winner:?}");
+        assert!(stages.iter().skip(1).all(|(_, stage)| !matches!(stage, Stage::Plays(FinishPart::Opening))), "{winner:?}");
     }
 }
 
