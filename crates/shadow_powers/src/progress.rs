@@ -1,4 +1,5 @@
 use crate::cast::describe_fighter;
+use crate::quality::{QualityLevel, QualityMemory};
 use crate::story::STORY_FIGHTS;
 use bevy::prelude::*;
 use fight_core::{FighterName, Weapon};
@@ -16,6 +17,7 @@ pub struct Progress {
     /// Friends with the same word find each other from any Wi-Fi.
     pub team_word: String,
     pub is_full_screen: bool,
+    pub quality: QualityMemory,
 }
 
 fn save_file() -> Option<PathBuf> {
@@ -32,16 +34,23 @@ impl Progress {
             .and_then(|file| std::fs::read(file).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        let level = |field: &str| saved[field].as_str().and_then(QualityLevel::from_word);
         Self {
             fights_won: (saved["fights_won"].as_u64().unwrap_or(0) as usize).min(STORY_FIGHTS.len()),
             player_name: saved["player_name"].as_str().unwrap_or("Player").chars().take(NAME_LENGTH_MAXIMUM).collect(),
             team_word: saved["team_word"].as_str().unwrap_or_default().chars().take(TEAM_WORD_LENGTH_MAXIMUM).collect(),
             is_full_screen: saved["is_full_screen"].as_bool().unwrap_or(true),
+            quality: QualityMemory {
+                chosen_by_player: level("picture_quality"),
+                found_by_speed: level("picture_quality_by_speed"),
+                too_slow: level("picture_quality_too_slow"),
+            },
         }
     }
 
     pub fn save(&self) {
         let Some(file) = save_file() else { return };
+        let word = |level: Option<QualityLevel>| level.map(QualityLevel::word);
         let unfinished_file = file.with_extension("unfinished");
         let written = file
             .parent()
@@ -54,6 +63,9 @@ impl Progress {
                         "player_name": self.player_name,
                         "team_word": self.team_word,
                         "is_full_screen": self.is_full_screen,
+                        "picture_quality": word(self.quality.chosen_by_player),
+                        "picture_quality_by_speed": word(self.quality.found_by_speed),
+                        "picture_quality_too_slow": word(self.quality.too_slow),
                     })
                     .to_string(),
                 )
@@ -91,6 +103,7 @@ mod tests {
             player_name: String::new(),
             team_word: String::new(),
             is_full_screen: true,
+            quality: QualityMemory::default(),
         };
         assert!(progress.has_fighter(FighterName::Leo) && progress.has_weapon(Weapon::Fists));
         assert!(!progress.has_fighter(FighterName::Kenji) && !progress.has_weapon(Weapon::Nunchaku));

@@ -9,6 +9,9 @@ pub const LIMBS_PER_WARRIOR: usize = 16;
 pub const LIMB_COUNT_MAXIMUM: usize = WARRIOR_COUNT_MAXIMUM * LIMBS_PER_WARRIOR;
 pub const FLOOR_LIGHT_COUNT_MAXIMUM: usize = 8;
 
+/// Keep in step with `shared.wesl`.
+pub const PICTURE_RANGE: f32 = 2.0;
+
 pub fn plugin(app: &mut App) {
     app.add_plugins((
         MaterialPlugin::<ArenaLayerMaterial>::default(),
@@ -18,14 +21,24 @@ pub fn plugin(app: &mut App) {
         MaterialPlugin::<MistMaterial>::default(),
         MaterialPlugin::<CanvasMaterial>::default(),
     ));
+    // The other shaders import it by name, so nothing else keeps it loaded.
+    std::mem::forget(app.world().resource::<AssetServer>().load::<Shader>("embedded://shaders/shared.wesl"));
 }
 
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct LayerLook {
+    pub haze_color: Vec3,
+    pub haze: f32,
     pub light: f32,
     pub highlight_boost: f32,
-    pub unused_a: f32,
-    pub unused_b: f32,
+    /// The part of the packed picture that holds the painting.
+    pub height_share: f32,
+    /// How much of the sun this layer keeps back: none for the open sky.
+    pub cover: f32,
+    pub haze_start: f32,
+    pub haze_depth: f32,
+    pub haze_height: f32,
+    pub liquid: f32,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -35,6 +48,9 @@ pub struct ArenaLayerMaterial {
     #[texture(1)]
     #[sampler(2)]
     pub picture: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub grain: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -63,8 +79,12 @@ impl Material for ArenaLayerMaterial {
 pub struct FloorLook {
     pub sun: Vec3,
     pub brightness: f32,
+    pub sun_color: Vec3,
     pub shadow_strength: f32,
     pub light_count: u32,
+    pub wetness: f32,
+    pub ripples: f32,
+    pub sky_height_share: f32,
     pub warriors: [Vec4; WARRIOR_COUNT_MAXIMUM],
     pub limb_starts: [Vec4; LIMB_COUNT_MAXIMUM],
     pub limb_ends: [Vec4; LIMB_COUNT_MAXIMUM],
@@ -79,6 +99,12 @@ pub struct FloorMaterial {
     #[texture(1)]
     #[sampler(2)]
     pub picture: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub grain: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub sky: Handle<Image>,
 }
 
 impl Material for FloorMaterial {
@@ -91,6 +117,11 @@ impl Material for FloorMaterial {
 pub struct BodyLook {
     pub edge_light: LinearRgba,
     pub interior: LinearRgba,
+    pub sun: Vec3,
+    pub sheen: f32,
+    pub sun_color: Vec3,
+    pub flash_place: Vec3,
+    pub flash_color: LinearRgba,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
@@ -167,6 +198,9 @@ pub struct MistLook {
 pub struct MistMaterial {
     #[uniform(0)]
     pub look: MistLook,
+    #[texture(1)]
+    #[sampler(2)]
+    pub grain: Handle<Image>,
 }
 
 impl Material for MistMaterial {
@@ -190,7 +224,11 @@ impl Material for MistMaterial {
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
-pub struct CanvasMaterial {}
+pub struct CanvasMaterial {
+    #[texture(1)]
+    #[sampler(2)]
+    pub sprites: Handle<Image>,
+}
 
 impl Material for CanvasMaterial {
     fn fragment_shader() -> ShaderRef {

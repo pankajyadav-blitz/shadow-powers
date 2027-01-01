@@ -3,6 +3,7 @@
 use crate::arena::ArenaStage;
 use crate::menus::{Menu, Screen};
 use crate::progress::Progress;
+use crate::quality::PictureQuality;
 use crate::session::{FightRoom, Wifi, WifiGame};
 use fight_net::{InternetBoard, Occupant};
 use crate::story::STORY_FIGHTS;
@@ -16,7 +17,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 const MASHED_KEY_COUNT: usize = 15;
-const KEYS: [(&str, KeyCode); 23] = [
+const KEYS: [(&str, KeyCode); 24] = [
     ("A", KeyCode::KeyA),
     ("D", KeyCode::KeyD),
     ("E", KeyCode::KeyE),
@@ -32,6 +33,7 @@ const KEYS: [(&str, KeyCode); 23] = [
     ("Space", KeyCode::Space),
     ("O", KeyCode::KeyO),
     ("Tab", KeyCode::Tab),
+    ("F10", KeyCode::F10),
     ("F11", KeyCode::F11),
     ("Enter", KeyCode::Enter),
     ("Escape", KeyCode::Escape),
@@ -75,7 +77,7 @@ pub fn plugin(app: &mut App) {
         frames: 0,
         started: std::time::Instant::now(),
     })
-    .add_systems(Startup, choose_size)
+    .add_systems(Startup, (choose_size, hold_quality))
     .add_systems(First, follow_plan);
 }
 
@@ -85,6 +87,11 @@ fn choose_size(mut window: Single<&mut Window>) {
         let (width, height) = size.split_once('x').expect("a size like 640x360");
         window.resolution.set(width.parse().expect("width"), height.parse().expect("height"));
     }
+}
+
+/// A hidden test is slow for other reasons, so the level stays as the test wants it.
+fn hold_quality(mut quality: ResMut<PictureQuality>) {
+    quality.hold(&std::env::var("REHEARSAL_QUALITY").unwrap_or_else(|_| "Medium".into()));
 }
 
 fn people_in(game: &WifiGame) -> usize {

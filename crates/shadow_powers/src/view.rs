@@ -1,8 +1,7 @@
 use crate::effects::place_of;
+use crate::picture::world_camera;
 use crate::session::{FightRoom, Session};
 use crate::warriors::WarriorStage;
-use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use fight_core::fighter::SUPER_CHARGE_CENTITICKS;
 use fight_core::{Fighter, FighterState};
@@ -15,6 +14,8 @@ const FAR_GAP: f32 = 4.5;
 const DETOUR_SPEED: f32 = 1.4;
 const BODY_CLEARANCE: f32 = 0.9;
 const CAMERA_DETOURS: [f32; 6] = [0.0, 0.35, -0.35, 0.7, -0.7, -1.1];
+const HEAVY_BLOW: f32 = 0.42;
+const PUNCH_DEGREES: f32 = 2.6;
 const FIGHT_VIEW_DEGREES: f32 = 42.0;
 const MENU_VIEW_DEGREES: f32 = 33.0;
 
@@ -40,11 +41,21 @@ pub struct View {
     /// How far the camera has gone round, in radians, because somebody stood in front of it.
     detour: f32,
     shake: f32,
+    /// A heavy blow pulls the picture closer for a moment.
+    punch: f32,
+    opening_degrees: f32,
 }
 
 impl View {
     pub fn shake(&mut self, strength: f32) {
         self.shake = self.shake.max(strength);
+        if strength > HEAVY_BLOW {
+            self.punch = self.punch.max(strength.min(1.0));
+        }
+    }
+
+    pub fn punch(&self) -> f32 {
+        self.punch
     }
 }
 
@@ -57,6 +68,8 @@ pub fn plugin(app: &mut App) {
         aside: None,
         detour: 0.0,
         shake: 0.0,
+        punch: 0.0,
+        opening_degrees: MENU_VIEW_DEGREES,
     })
     .add_systems(Startup, place_camera)
     .add_systems(Update, follow_action.after(crate::session::SessionSystems));
@@ -70,18 +83,7 @@ fn place_camera(mut commands: Commands) {
             far: 400.0,
             ..default()
         }),
-        Tonemapping::None,
-        Msaa::Sample4,
-        Bloom {
-            intensity: 0.12,
-            prefilter: BloomPrefilter {
-                threshold: 1.0,
-                threshold_softness: 0.3,
-            },
-            composite_mode: BloomCompositeMode::Additive,
-            max_mip_dimension: 256,
-            ..Bloom::OLD_SCHOOL
-        },
+        world_camera(),
         Transform::from_xyz(0.0, 1.3, 7.0).looking_at(Vec3::new(0.0, 1.1, 0.0), Vec3::Y),
     ));
 }
@@ -218,13 +220,15 @@ fn follow_action(
     view.place = view.place.lerp(place, blend);
     view.target = view.target.lerp(target, blend);
     view.shake *= (-6.0 * seconds).exp();
+    view.punch *= (-7.0 * seconds).exp();
     let jolt = Vec3::new((clock * 91.0).sin(), (clock * 117.0 + 2.0).sin(), (clock * 73.0 + 4.0).sin()) * view.shake * 0.028;
     let (mut transform, mut projection) = camera.into_inner();
     *transform = Transform::from_translation(view.place + jolt).looking_at(view.target, Vec3::Y);
     if let Projection::Perspective(perspective) = &mut *projection {
         let is_narrow = window.width() / window.height().max(1.0) < 1.4;
         let degrees = if is_fighting { FIGHT_VIEW_DEGREES } else { MENU_VIEW_DEGREES } + if is_narrow { 13.0 } else { 0.0 };
-        let wanted = perspective.fov + (degrees.to_radians() - perspective.fov) * blend;
+        view.opening_degrees += (degrees - view.opening_degrees) * blend;
+        let wanted = (view.opening_degrees - view.punch * PUNCH_DEGREES).to_radians();
         if (perspective.fov - wanted).abs() > 1e-4 {
             perspective.fov = wanted;
         }
@@ -254,6 +258,8 @@ mod tests {
             aside: None,
             detour: 0.0,
             shake: 0.0,
+            punch: 0.0,
+            opening_degrees: FIGHT_VIEW_DEGREES,
         }
     }
 

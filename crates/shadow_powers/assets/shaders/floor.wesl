@@ -1,20 +1,29 @@
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{globals, view};
 import bevy_pbr::render::forward_io::VertexOutput;
+import shaders::shared::{speckle, stored};
 
 const LIMBS_PER_WARRIOR: i32 = 16;
 const WARRIOR_REACH: f32 = 2.1;
-const GRAIN_LAYERS: i32 = 5;
-const GRAIN_WIDTHS: array<f32, 5> = array(0.55, 0.19, 0.07, 0.028, 0.011);
-const GRAIN_SHARES: array<f32, 5> = array(0.3, 0.24, 0.26, 0.26, 0.22);
-const GRAIN_DARKNESS: f32 = 0.42;
-const GRAIN_RELIEF: f32 = 0.3;
-const SHINE: f32 = 0.55;
+const GRAIN_TILE: f32 = 1.7;
+const PUDDLE_TILE: f32 = 9.0;
+const GRAIN_DARKNESS: f32 = 0.75;
+const GRAIN_RELIEF: f32 = 0.5;
+const SHINE: f32 = 0.5;
+const CONTACT_DARKNESS: f32 = 0.5;
+const CONTACT_REACH: f32 = 0.3;
+const SKY_BLUR: f32 = 3.0;
+const LOWEST_SKY_DEGREES: f32 = 14.0;
+const SKY_DEGREES: f32 = 104.0;
 
 struct FloorLook {
     sun: vec3<f32>,
     brightness: f32,
+    sun_color: vec3<f32>,
     shadow_strength: f32,
     light_count: u32,
+    wetness: f32,
+    ripples: f32,
+    sky_height_share: f32,
     warriors: array<vec4<f32>, 4>,
     limb_starts: array<vec4<f32>, 64>,
     limb_ends: array<vec4<f32>, 64>,
@@ -25,103 +34,116 @@ struct FloorLook {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> look: FloorLook;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var picture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var picture_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var grain_picture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var grain_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var sky: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var sky_sampler: sampler;
 
-// How much of the sun one limb hides from this floor point: closest distance between the sun ray and the limb.
-fn hidden_by_limb(place: vec3<f32>, start: vec4<f32>, end: vec4<f32>) -> f32 {
+// How much of a ray one limb hides from this floor point: closest distance between the ray and the limb.
+fn hidden_by_limb(place: vec3<f32>, ray: vec3<f32>, start: vec4<f32>, end: vec4<f32>) -> f32 {
     let along = end.xyz - start.xyz;
     let from_start = place - start.xyz;
-    let ray_along = dot(look.sun, along);
+    let ray_along = dot(ray, along);
     let length_squared = max(dot(along, along), 1e-5);
-    let ray_from = dot(look.sun, from_start);
+    let ray_from = dot(ray, from_start);
     let limb_from = dot(along, from_start);
     let spread = max(length_squared - ray_along * ray_along, 1e-5);
     let share = clamp((limb_from - ray_along * ray_from) / spread, 0.0, 1.0);
     let ray_distance = max(ray_along * share - ray_from, 0.0);
-    let nearest = from_start + look.sun * ray_distance - along * share;
+    let nearest = from_start + ray * ray_distance - along * share;
     let softness = 0.025 + ray_distance * 0.05;
     return 1.0 - smoothstep(start.w - softness, start.w + softness, length(nearest));
 }
 
-fn sunlight_at(place: vec3<f32>) -> f32 {
-    var sunlight = 1.0;
+fn is_out_of_reach(place: vec3<f32>, ray: vec3<f32>, warrior: i32) -> bool {
+    let from_warrior = place - look.warriors[warrior].xyz;
+    let ray_distance = max(-dot(ray, from_warrior), 0.0);
+    return look.warriors[warrior].w < 1.0 || length(from_warrior + ray * ray_distance) > WARRIOR_REACH;
+}
+
+fn light_along(place: vec3<f32>, ray: vec3<f32>) -> f32 {
+    var light = 1.0;
     for (var warrior = 0; warrior < 4; warrior++) {
-        let from_warrior = place - look.warriors[warrior].xyz;
-        let ray_distance = max(-dot(look.sun, from_warrior), 0.0);
-        let limb_count = i32(look.warriors[warrior].w);
-        if limb_count == 0 || length(from_warrior + look.sun * ray_distance) > WARRIOR_REACH {
+        if is_out_of_reach(place, ray, warrior) {
             continue;
         }
         let first = warrior * LIMBS_PER_WARRIOR;
-        for (var limb = first; limb < first + limb_count; limb++) {
-            sunlight *= 1.0 - hidden_by_limb(place, look.limb_starts[limb], look.limb_ends[limb]);
+        for (var limb = first; limb < first + i32(look.warriors[warrior].w); limb++) {
+            light *= 1.0 - hidden_by_limb(place, ray, look.limb_starts[limb], look.limb_ends[limb]);
         }
-        let contact = length(vec2(from_warrior.x, from_warrior.z));
-        sunlight *= 1.0 - 0.35 * (1.0 - smoothstep(0.1, 0.75, contact));
     }
-    return sunlight;
+    return light;
 }
 
-fn chance_at(corner: vec2<i32>) -> f32 {
-    var mixed = (bitcast<u32>(corner.x) * 1597334677u) ^ (bitcast<u32>(corner.y) * 3812015801u);
-    mixed = (mixed ^ (mixed >> 15u)) * 2246822519u;
-    return f32((mixed ^ (mixed >> 13u)) >> 8u) / 16777215.0;
-}
-
-// Height of rough stone and how it rises along x and z.
-fn stone_grain(place: vec2<f32>) -> vec3<f32> {
-    let corner = vec2<i32>(floor(place));
-    let inside = fract(place);
-    let blend = inside * inside * (3.0 - 2.0 * inside);
-    let rise = 6.0 * inside * (1.0 - inside);
-    let a = chance_at(corner);
-    let b = chance_at(corner + vec2(1, 0));
-    let c = chance_at(corner + vec2(0, 1));
-    let d = chance_at(corner + vec2(1, 1));
-    let twist = a - b - c + d;
-    return vec3(
-        a + (b - a) * blend.x + (c - a) * blend.y + twist * blend.x * blend.y,
-        rise.x * (b - a + twist * blend.y),
-        rise.y * (c - a + twist * blend.x),
-    );
-}
-
-// The picture has one point every 6 mm. Close to the camera the grain adds what is finer, and it fades before it could shimmer.
-fn grain_at(place: vec2<f32>, pixel_size: f32) -> vec3<f32> {
-    var grain = vec3(0.0);
-    var turned = place;
-    for (var layer = 0; layer < GRAIN_LAYERS; layer++) {
-        let width = GRAIN_WIDTHS[layer];
-        let share = GRAIN_SHARES[layer] * (1.0 - smoothstep(0.2, 0.6, pixel_size / width));
-        if share > 0.0 {
-            let layer_grain = stone_grain(turned / width) - vec3(0.5, 0.0, 0.0);
-            grain += layer_grain * share;
+// The closer a foot or a lying body is to the floor, the less of the sky reaches the stone below.
+fn open_sky_at(place: vec3<f32>) -> f32 {
+    var open = 1.0;
+    for (var warrior = 0; warrior < 4; warrior++) {
+        let from_warrior = place - look.warriors[warrior].xyz;
+        if look.warriors[warrior].w < 1.0 || length(from_warrior.xz) > WARRIOR_REACH {
+            continue;
         }
-        turned = vec2(turned.x * 0.8 - turned.y * 0.6, turned.x * 0.6 + turned.y * 0.8);
+        let first = warrior * LIMBS_PER_WARRIOR;
+        for (var limb = first; limb < first + i32(look.warriors[warrior].w); limb++) {
+            let start = look.limb_starts[limb];
+            let along = look.limb_ends[limb].xyz - start.xyz;
+            let share = clamp(dot(place - start.xyz, along) / max(dot(along, along), 1e-5), 0.0, 1.0);
+            let gap = length(place - start.xyz - along * share) - start.w;
+            let nearness = 1.0 - smoothstep(0.0, CONTACT_REACH, gap);
+            open *= 1.0 - CONTACT_DARKNESS * nearness * nearness;
+        }
+        open *= 1.0 - 0.22 * (1.0 - smoothstep(0.1, 0.9, length(from_warrior.xz)));
     }
-    return grain;
+    return open;
+}
+
+fn sky_toward(way: vec3<f32>) -> vec3<f32> {
+    let around = 1.0 - atan2(way.x, way.z) / 6.2831853;
+    let down = 1.0 - (degrees(asin(clamp(way.y, 0.0, 1.0))) + LOWEST_SKY_DEGREES) / SKY_DEGREES;
+    return textureSampleLevel(sky, sky_sampler, vec2(fract(around), down * look.sky_height_share), SKY_BLUR).rgb;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let place = in.world_position.xyz;
-    let painted = textureSample(picture, picture_sampler, in.uv);
-    let pixel_size = max(length(dpdx(place.xz)), length(dpdy(place.xz)));
-    let grain = grain_at(place.xz, pixel_size);
-    let sunlight = 1.0 - look.shadow_strength * (1.0 - sunlight_at(place));
+    let painted = textureSample(picture, picture_sampler, in.uv).rgb;
+    let coarse = textureSample(grain_picture, grain_sampler, place.xz / GRAIN_TILE);
+    let fine = textureSample(grain_picture, grain_sampler, vec2(place.x * 0.8 - place.z * 0.6, place.x * 0.6 + place.z * 0.8) / (GRAIN_TILE * 0.23));
+    let pools = textureSample(grain_picture, grain_sampler, place.xz / PUDDLE_TILE).a;
+    let height = (coarse.b - 0.5) + (fine.b - 0.5) * 0.7;
+    let slope = (coarse.rg - 0.5) * 2.0 + (fine.rg - 0.5) * 1.4;
+    let to_eye = normalize(view.world_position - place);
+    let sunlight = light_along(place, look.sun);
+    let open_sky = open_sky_at(place);
+    let lit = (1.0 - look.shadow_strength * (1.0 - sunlight)) * open_sky;
     let sunward = normalize(look.sun.xz + vec2(1e-4));
-    let relief = 1.0 + grain.x * GRAIN_DARKNESS - dot(grain.yz, sunward) * GRAIN_RELIEF;
-    var brightness = vec3(look.brightness * sunlight * relief);
+    let wet = look.wetness * mix(0.3, 1.0, smoothstep(0.5, 0.62, pools - height * 0.12));
+    let dryness = 1.0 - 0.75 * wet;
+    let relief = 1.0 + (height * GRAIN_DARKNESS - dot(slope, sunward) * GRAIN_RELIEF) * dryness;
+    var brightness = vec3(look.brightness * lit * relief * (0.93 + 0.14 * pools) * (1.0 - 0.3 * wet));
+    let ripple = look.ripples * vec2(sin(place.x * 31.0 + globals.time * 9.0 + pools * 20.0), sin(place.z * 29.0 - globals.time * 8.0 + pools * 17.0));
+    let roughness = mix(0.1, 0.022, wet);
+    let normal = normalize(vec3(-slope.x * roughness + ripple.x * 0.012, 1.0, -slope.y * roughness + ripple.y * 0.012));
+    let mirrored = reflect(-to_eye, normal);
+    let shallow = pow(1.0 - clamp(to_eye.y, 0.0, 1.0), 3.0);
+    var glints = vec3(0.0);
     for (var index = 0u; index < look.light_count; index++) {
         let light = look.light_places[index];
+        let color = look.light_colors[index].rgb * light.w;
         let gap = light.xyz - place;
-        let relief_to_light = 1.0 + grain.x * GRAIN_DARKNESS - dot(grain.yz, gap.xz) / (0.3 + length(gap)) * GRAIN_RELIEF;
-        brightness += look.light_colors[index].rgb * light.w * relief_to_light / (0.6 + dot(gap, gap));
+        let gap_squared = dot(gap, gap);
+        let relief_to_light = 1.0 + (height * GRAIN_DARKNESS - dot(slope, gap.xz) / (0.3 + sqrt(gap_squared)) * GRAIN_RELIEF) * dryness;
+        brightness += color * relief_to_light * open_sky / (0.6 + gap_squared);
+        glints += color * pow(max(dot(mirrored, gap) / sqrt(gap_squared + 1e-4), 0.0), 50.0) / (3.0 + gap_squared);
     }
     // Worn stone mirrors a little of the sun or moon, most of all when one looks along the floor.
-    let to_eye = normalize(view.world_position - place);
-    let normal = normalize(vec3(-grain.y * 0.11, 1.0, -grain.z * 0.11));
     let halfway = normalize(to_eye + look.sun);
-    let shallow = pow(1.0 - clamp(to_eye.y, 0.0, 1.0), 3.0);
-    let shine = pow(max(dot(normal, halfway), 0.0), 42.0) * (0.25 + shallow) * SHINE * sunlight;
-    return vec4(painted.rgb * brightness + sqrt(painted.rgb) * shine * look.brightness, 1.0);
+    let shine = pow(max(dot(normal, halfway), 0.0), mix(42.0, 160.0, wet)) * (0.25 + shallow) * SHINE * (1.0 + 2.5 * wet) * sunlight;
+    var color = painted * brightness + sqrt(painted) * look.sun_color * shine * look.brightness;
+    if wet > 0.02 {
+        let way = vec3(mirrored.x, max(mirrored.y, 0.02), mirrored.z);
+        let reflected = sky_toward(way) * light_along(place, normalize(way)) * look.brightness + glints;
+        color = mix(color, reflected, wet * (0.1 + 0.7 * shallow));
+    }
+    return vec4(stored(color) + speckle(in.position.xy) * 0.003, 1.0);
 }

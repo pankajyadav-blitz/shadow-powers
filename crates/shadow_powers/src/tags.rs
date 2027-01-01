@@ -1,6 +1,7 @@
 use crate::cast::describe_fighter;
 use crate::interface::{Fonts, LIGHT, PANEL, SOFT, full_screen};
 use crate::menus::{Menu, Screen};
+use crate::picture::WorldCamera;
 use crate::progress::NAME_LENGTH_MAXIMUM;
 use crate::session::{FightRoom, Session};
 use crate::sides::{Role, TARGET_MARK, role_of};
@@ -135,7 +136,7 @@ fn place_tags(
     room: Res<FightRoom>,
     stage: Res<WarriorStage>,
     window: Single<&Window>,
-    camera: Single<(&Camera, &Transform)>,
+    camera: Single<(&Camera, &Transform), With<WorldCamera>>,
     mut tags: Query<(&Tag, &mut Node, &mut Visibility)>,
 ) {
     let Some(session) = &room.session else { return };
@@ -323,7 +324,7 @@ fn float_numbers(
     time: Res<Time>,
     room: Res<FightRoom>,
     window: Single<&Window>,
-    camera: Single<(&Camera, &Transform)>,
+    camera: Single<(&Camera, &Transform), With<WorldCamera>>,
     mut numbers: Query<(Entity, &mut FloatingNumber, &mut Node, &mut Visibility, &Children)>,
     mut writings: Query<(&mut TextColor, &mut TextShadow, &mut UiTransform)>,
 ) {

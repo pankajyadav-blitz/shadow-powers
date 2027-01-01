@@ -4877,6 +4877,7 @@ dependencies = [
  "fight_motion",
  "fight_net",
  "serde_json",
+ "wgpu-types",
  "winit",
 ]
 

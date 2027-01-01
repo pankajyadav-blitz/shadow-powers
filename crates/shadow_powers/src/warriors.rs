@@ -22,6 +22,9 @@ const TRAIL_STEPS: usize = 6;
 const BODY_GLOW_WIDTH: f32 = 0.028;
 const WEAPON_GLOW_WIDTH: f32 = 0.014;
 const EDGE_LIGHT_STRENGTH: f32 = 0.12;
+/// How much of the sun smooth cloth and steel send back.
+const SHEEN: f32 = 0.05;
+const FLASH_ON_BODY: f32 = 0.1;
 const FLASH_SECONDS: f32 = 0.1;
 const FROZEN: LinearRgba = LinearRgba::rgb(0.51, 0.87, 1.0);
 const POISONED: LinearRgba = LinearRgba::rgb(0.2, 0.9, 0.05);
@@ -399,9 +402,11 @@ fn color_warriors(
     room: Res<FightRoom>,
     looks: Res<SlotLooks>,
     mut stage: ResMut<WarriorStage>,
+    arena: Res<ArenaStage>,
     mut bodies: ResMut<Assets<ShadowBodyMaterial>>,
     mut shells: ResMut<Assets<GlowShellMaterial>>,
 ) {
+    let flash_light = arena.flash_light();
     for slot in 0..WARRIOR_COUNT_MAXIMUM {
         stage.flash_seconds[slot] = (stage.flash_seconds[slot] - time.delta_secs()).max(0.0);
         let Some(order) = stage.orders[slot] else { continue };
@@ -418,6 +423,11 @@ fn color_warriors(
             body.look = BodyLook {
                 edge_light: own_color * EDGE_LIGHT_STRENGTH,
                 interior,
+                sun: arena.sun(),
+                sheen: SHEEN,
+                sun_color: arena.arena().sun_color * arena.brightness(),
+                flash_place: flash_light.0,
+                flash_color: flash_light.1 * FLASH_ON_BODY,
             };
         }
         for shell in [&looks.body_shells[slot], &looks.weapon_shells[slot]] {

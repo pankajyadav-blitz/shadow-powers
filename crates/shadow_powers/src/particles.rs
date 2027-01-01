@@ -1,4 +1,6 @@
 use crate::canvas::{Canvas, light, paint};
+use crate::painted_textures::Sprite;
+use crate::quality::{PictureQuality, QualityLevel};
 use bevy::prelude::*;
 use fight_core::random::SeededRandom;
 
@@ -21,11 +23,14 @@ struct Particle {
     age_seconds: f32,
     lifetime_seconds: f32,
     gravity: f32,
+    /// Chooses the sprite and how it turns, so no two puffs look alike.
+    variety: f32,
 }
 
 #[derive(Resource)]
 pub struct Particles {
     active: Vec<Particle>,
+    count_share: f32,
     random: SeededRandom,
 }
 
@@ -56,8 +61,20 @@ impl Default for Burst {
 pub fn plugin(app: &mut App) {
     app.insert_resource(Particles {
         active: Vec::new(),
+        count_share: 1.0,
         random: SeededRandom::new(7),
-    });
+    })
+    .add_systems(Update, limit_count);
+}
+
+fn limit_count(quality: Res<PictureQuality>, mut particles: ResMut<Particles>) {
+    if quality.is_changed() {
+        particles.count_share = match quality.level {
+            QualityLevel::Low => 0.5,
+            QualityLevel::Medium => 1.0,
+            QualityLevel::High => 1.3,
+        };
+    }
 }
 
 impl Particles {
@@ -93,7 +110,7 @@ impl Particles {
     }
 
     fn scatter(&mut self, kind: ParticleKind, place: Vec3, color: LinearRgba, burst: Burst) {
-        for _ in 0..burst.count {
+        for _ in 0..(burst.count as f32 * self.count_share).ceil() as usize {
             let velocity = self.direction() * burst.speed * (0.3 + self.chance() * 0.7) + Vec3::Y * burst.upward + burst.push * self.chance();
             let particle = Particle {
                 kind,
@@ -104,6 +121,7 @@ impl Particles {
                 age_seconds: 0.0,
                 lifetime_seconds: burst.lifetime_seconds * (0.5 + self.chance() * 0.6),
                 gravity: burst.gravity,
+                variety: self.chance(),
             };
             self.add(particle);
         }
@@ -121,6 +139,7 @@ impl Particles {
                 age_seconds: 0.0,
                 lifetime_seconds: 0.35 + self.chance() * 0.35,
                 gravity: -1.0,
+                variety: self.chance(),
             };
             self.add(particle);
         }
@@ -137,6 +156,7 @@ impl Particles {
                 age_seconds: 0.0,
                 lifetime_seconds: 0.7 + self.chance() * 0.7,
                 gravity: -0.2,
+                variety: self.chance(),
             };
             self.add(particle);
         }
@@ -162,9 +182,11 @@ impl Particles {
             let age = particle.age_seconds / particle.lifetime_seconds;
             match particle.kind {
                 ParticleKind::Spark => {
-                    let tail = particle.place - particle.velocity * 0.018;
-                    canvas.streak(tail, particle.place, particle.radius * (1.0 - age * 0.6), light(particle.color, 1.5 * (1.0 - age)));
-                    canvas.disc(particle.place, particle.radius * 1.3 * (1.0 - age * 0.6), light(particle.color, 1.2 * (1.0 - age)));
+                    let (fade, radius) = (1.0 - age, particle.radius * (1.0 - age * 0.6));
+                    let tail = particle.place - particle.velocity * 0.03;
+                    let hot = particle.color + LinearRgba::rgb(0.5, 0.45, 0.4) * fade;
+                    canvas.ribbon(&[(tail, 0.0, light(particle.color, 0.0)), (particle.place, radius * 0.75, light(hot, 2.2 * fade))]);
+                    canvas.sprite(Sprite::Ember, particle.place, radius * 2.4, 0.0, light(particle.color, 1.1 * fade));
                 }
                 ParticleKind::Drop => {
                     let tail = particle.place - particle.velocity * 0.03;
@@ -175,11 +197,16 @@ impl Particles {
                 ParticleKind::Flame => {
                     let heat = (1.0 - age) * (age * 8.0).min(1.0);
                     let core = LinearRgba::rgb(particle.color.red + 0.25 * heat, particle.color.green + 0.2 * heat, particle.color.blue + 0.05 * heat);
-                    canvas.disc(particle.place, particle.radius * (1.0 - age * 0.55), light(core, 0.55 * heat));
+                    let sprite = Sprite::Flame((particle.variety * 2.0) as usize);
+                    let lean = (particle.variety - 0.5) * 0.9;
+                    canvas.sprite(sprite, particle.place, particle.radius * (1.75 - age * 0.75), lean, light(core, 0.95 * heat));
+                    canvas.disc(particle.place, particle.radius * (1.0 - age * 0.55), light(core, 0.14 * heat));
                 }
                 ParticleKind::Smoke => {
                     let opacity = 0.3 * (1.0 - age) * (age * 6.0).min(1.0);
-                    canvas.disc(particle.place, particle.radius * (0.6 + age), paint(particle.color, opacity));
+                    let sprite = Sprite::Smoke((particle.variety * 2.0) as usize);
+                    let turn = particle.variety * 40.0 + age * (particle.variety - 0.5) * 2.5;
+                    canvas.sprite(sprite, particle.place, particle.radius * (0.95 + age * 1.3), turn, paint(particle.color, opacity * 1.9));
                 }
             }
         }

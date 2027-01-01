@@ -5,6 +5,7 @@ mod arena;
 mod bundled_assets;
 mod canvas;
 mod cast;
+mod compact_pictures;
 mod effects;
 mod figures;
 mod full_screen;
@@ -12,8 +13,11 @@ mod hud;
 mod interface;
 mod looks;
 mod menus;
+mod painted_textures;
 mod particles;
+mod picture;
 mod progress;
+mod quality;
 #[cfg(feature = "rehearsal")]
 mod rehearsal;
 mod session;
@@ -75,7 +79,8 @@ fn main() {
             menus::plugin,
             hud::plugin,
             tags::plugin,
-        ));
+        ))
+        .add_plugins((painted_textures::plugin, picture::plugin, quality::plugin));
     #[cfg(feature = "rehearsal")]
     app.add_plugins(rehearsal::plugin);
     app.run();

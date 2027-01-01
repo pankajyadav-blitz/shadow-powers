@@ -3,21 +3,31 @@ use crate::canvas::{Canvas, light, paint};
 use crate::looks::{
     ArenaLayerMaterial, FLOOR_LIGHT_COUNT_MAXIMUM, FloorLook, FloorMaterial, LIMB_COUNT_MAXIMUM, LIMBS_PER_WARRIOR, LayerLook, MistLook, MistMaterial, WARRIOR_COUNT_MAXIMUM,
 };
+use crate::compact_pictures::{PackedPicture, PicturePacking, packed_picture};
+use crate::painted_textures::{PaintedTextures, Sprite};
 use crate::particles::Particles;
+use crate::quality::{PictureQuality, QualityLevel};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::gltf::GltfAssetLabel;
-use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::gltf::{GltfAssetLabel, GltfLoaderSettings};
+use bevy::mesh::MeshCompressionArgs;
 use bevy::prelude::*;
+use bevy::render::render_resource::WgpuFeatures;
+use bevy::render::renderer::RenderDevice;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 use serde_json::Value;
 
 const FLOOR_BRIGHTNESS: f32 = 0.95;
+/// The share of a flash that is left in the next frame.
+const FLASH_FADING: f32 = 0.8;
 const DARKENING_PER_SECOND: f32 = 7.0;
 const FIRE: LinearRgba = LinearRgba::rgb(1.0, 0.2, 0.02);
 const PICTURES: [&str; 4] = ["floor", "near", "far", "sky"];
 const WEATHER_ROOM: Vec3 = Vec3::new(20.0, 6.5, 20.0);
+const PICTURES_ON_THEIR_WAY_MAXIMUM: usize = 2;
+/// Sprites keep a clear border around their picture.
+const SPRITE_GROWTH: f32 = 1.9;
 const WEATHER_AHEAD: f32 = 7.0;
 /// Radius, height and thickness of the mist rings around the platform.
 const MIST_RINGS: [(f32, f32, f32); 2] = [(13.0, 1.5, 0.6), (21.0, 3.2, 1.0)];
@@ -28,7 +38,51 @@ struct Weather {
     count: u32,
     drift: Vec3,
     sway: f32,
+    sprite: Sprite,
     glows: bool,
+}
+
+/// How the finished picture of an arena is coloured. Start from `Grading::PLAIN` and change what the place needs.
+#[derive(Clone, Copy)]
+pub struct Grading {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub shadow_tint: Vec3,
+    pub light_tint: Vec3,
+    pub glow_tint: Vec3,
+    pub glow_strength: f32,
+    /// Only what is brighter than this glows.
+    pub glow_threshold: f32,
+    /// Light shafts from the sun or moon when it is in the picture.
+    pub ray_strength: f32,
+    pub vignette: f32,
+    /// Hot air that trembles in the distance.
+    pub shimmer: f32,
+}
+
+impl Grading {
+    pub const PLAIN: Self = Self {
+        exposure: 1.06,
+        contrast: 0.3,
+        saturation: 1.05,
+        shadow_tint: Vec3::new(0.94, 0.97, 1.06),
+        light_tint: Vec3::new(1.03, 1.0, 0.96),
+        glow_tint: Vec3::ONE,
+        glow_strength: 0.3,
+        glow_threshold: 1.0,
+        ray_strength: 0.6,
+        vignette: 0.42,
+        shimmer: 0.0,
+    };
+}
+
+/// What lies in the air between the camera and the scenery.
+#[derive(Clone, Copy)]
+struct Haze {
+    color: Vec3,
+    near: f32,
+    far: f32,
 }
 
 pub struct ArenaDescription {
@@ -38,15 +92,46 @@ pub struct ArenaDescription {
     mist: LinearRgba,
     shadow_strength: f32,
     highlight_boost: f32,
+    /// Colour and strength of the light that catches the edges of the fighters.
+    pub sun_color: Vec3,
+    haze: Haze,
+    /// From dry stone at 0 to a floor full of water at 1.
+    wetness: f32,
+    has_rain: bool,
+    /// How much flat ground in the distance moves like water or lava.
+    liquid: f32,
+    pub grading: Grading,
 }
 
-const fn weather(red: f32, green: f32, blue: f32, size: f32, count: u32, drift: Vec3, sway: f32, glows: bool) -> Weather {
+impl ArenaDescription {
+    const PLAIN: Self = Self {
+        name: "",
+        folder: "",
+        weather: weather(1.0, 1.0, 1.0, 0.015, 200, Vec3::new(-0.3, -0.3, 0.0), 0.3, Sprite::Dust, false),
+        mist: LinearRgba::new(0.5, 0.5, 0.5, 0.3),
+        shadow_strength: 0.6,
+        highlight_boost: 0.0,
+        sun_color: Vec3::new(1.0, 0.85, 0.7),
+        haze: Haze {
+            color: Vec3::new(0.5, 0.5, 0.5),
+            near: 0.25,
+            far: 0.35,
+        },
+        wetness: 0.0,
+        has_rain: false,
+        liquid: 0.0,
+        grading: Grading::PLAIN,
+    };
+}
+
+const fn weather(red: f32, green: f32, blue: f32, size: f32, count: u32, drift: Vec3, sway: f32, sprite: Sprite, glows: bool) -> Weather {
     Weather {
         color: LinearRgba::rgb(red, green, blue),
         size,
         count,
         drift,
         sway,
+        sprite,
         glows,
     }
 }
@@ -55,74 +140,120 @@ pub static ARENAS: [ArenaDescription; 9] = [
     ArenaDescription {
         name: "Blood moon temple",
         folder: "blood_moon_temple",
-        weather: weather(0.68, 0.018, 0.004, 0.028, 170, Vec3::new(-0.5, -0.42, 0.1), 0.35, false),
+        weather: weather(0.68, 0.018, 0.004, 0.028, 170, Vec3::new(-0.5, -0.42, 0.1), 0.35, Sprite::Leaf, false),
         mist: LinearRgba::new(0.74, 0.1, 0.023, 0.3),
         shadow_strength: 0.62,
         highlight_boost: 0.6,
+        sun_color: Vec3::new(1.5, 0.34, 0.12),
+        haze: Haze { color: Vec3::new(0.5, 0.07, 0.018), near: 0.3, far: 0.3 },
+        wetness: 0.16,
+        grading: Grading { contrast: 0.42, saturation: 1.0, shadow_tint: Vec3::new(0.95, 0.9, 1.15), light_tint: Vec3::new(1.05, 1.0, 0.92), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Volcano fortress",
         folder: "volcano_fortress",
-        weather: weather(2.6, 0.5, 0.05, 0.015, 240, Vec3::new(0.35, 0.8, 0.0), 0.25, true),
+        weather: weather(2.6, 0.5, 0.05, 0.015, 240, Vec3::new(0.35, 0.8, 0.0), 0.25, Sprite::Ember, true),
         mist: LinearRgba::new(0.67, 0.07, 0.007, 0.26),
         shadow_strength: 0.6,
         highlight_boost: 0.6,
+        sun_color: Vec3::new(1.7, 0.5, 0.1),
+        haze: Haze { color: Vec3::new(0.5, 0.085, 0.012), near: 0.26, far: 0.32 },
+        wetness: 0.22,
+        liquid: 0.9,
+        grading: Grading { contrast: 0.45, shadow_tint: Vec3::new(1.0, 0.88, 0.95), light_tint: Vec3::new(1.06, 1.0, 0.86), glow_strength: 0.4, shimmer: 0.0011, ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Moonlit snow temple",
         folder: "moonlit_snow_temple",
-        weather: weather(0.71, 0.84, 1.0, 0.019, 380, Vec3::new(-0.4, -0.75, 0.0), 0.3, false),
+        weather: weather(0.71, 0.84, 1.0, 0.019, 380, Vec3::new(-0.4, -0.75, 0.0), 0.3, Sprite::Snowflake, false),
         mist: LinearRgba::new(0.21, 0.43, 0.79, 0.34),
         shadow_strength: 0.62,
         highlight_boost: 0.15,
+        sun_color: Vec3::new(0.65, 0.95, 1.5),
+        haze: Haze { color: Vec3::new(0.12, 0.27, 0.5), near: 0.32, far: 0.4 },
+        wetness: 0.3,
+        grading: Grading { contrast: 0.38, shadow_tint: Vec3::new(0.86, 0.95, 1.12), light_tint: Vec3::new(0.98, 1.0, 1.03), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Himalaya sunrise",
         folder: "himalaya_sunrise",
-        weather: weather(1.0, 0.79, 0.67, 0.017, 220, Vec3::new(-0.6, -0.5, 0.0), 0.35, false),
+        weather: weather(1.0, 0.79, 0.67, 0.017, 220, Vec3::new(-0.6, -0.5, 0.0), 0.35, Sprite::Snowflake, false),
         mist: LinearRgba::new(0.87, 0.46, 0.33, 0.34),
         shadow_strength: 0.5,
         highlight_boost: -0.14,
+        sun_color: Vec3::new(1.7, 1.0, 0.62),
+        haze: Haze { color: Vec3::new(0.78, 0.42, 0.33), near: 0.22, far: 0.3 },
+        wetness: 0.12,
+        grading: Grading { contrast: 0.4, saturation: 1.14, shadow_tint: Vec3::new(0.9, 0.92, 1.14), light_tint: Vec3::new(1.08, 1.0, 0.92), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Mountain sea coast",
         folder: "mountain_sea_coast",
-        weather: weather(0.74, 0.89, 0.82, 0.013, 240, Vec3::new(0.7, 0.12, 0.2), 0.4, false),
+        weather: weather(0.74, 0.89, 0.82, 0.013, 240, Vec3::new(0.7, 0.12, 0.2), 0.4, Sprite::Dust, false),
         mist: LinearRgba::new(0.33, 0.58, 0.5, 0.3),
         shadow_strength: 0.55,
         highlight_boost: -0.14,
+        sun_color: Vec3::new(1.0, 1.35, 1.2),
+        haze: Haze { color: Vec3::new(0.34, 0.56, 0.5), near: 0.2, far: 0.3 },
+        wetness: 0.4,
+        liquid: 0.5,
+        grading: Grading { contrast: 0.4, saturation: 1.12, shadow_tint: Vec3::new(0.86, 1.0, 1.08), light_tint: Vec3::new(1.05, 1.01, 0.94), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Haryana battlefield",
         folder: "haryana_battlefield",
-        weather: weather(1.4, 0.8, 0.18, 0.014, 200, Vec3::new(0.45, 0.06, 0.0), 0.3, true),
+        weather: weather(1.4, 0.8, 0.18, 0.014, 200, Vec3::new(0.45, 0.06, 0.0), 0.3, Sprite::Ember, true),
         mist: LinearRgba::new(0.89, 0.36, 0.045, 0.24),
         shadow_strength: 0.6,
         highlight_boost: -0.1,
+        sun_color: Vec3::new(1.8, 0.95, 0.35),
+        haze: Haze { color: Vec3::new(0.8, 0.36, 0.07), near: 0.26, far: 0.34 },
+        grading: Grading { contrast: 0.42, shadow_tint: Vec3::new(0.98, 0.9, 1.0), light_tint: Vec3::new(1.06, 1.0, 0.9), shimmer: 0.0006, ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Rajasthan desert fort",
         folder: "rajasthan_desert_fort",
-        weather: weather(1.0, 0.62, 0.3, 0.012, 260, Vec3::new(0.95, 0.03, 0.15), 0.3, false),
+        weather: weather(1.0, 0.62, 0.3, 0.012, 260, Vec3::new(0.95, 0.03, 0.15), 0.3, Sprite::Dust, false),
         mist: LinearRgba::new(0.86, 0.44, 0.22, 0.2),
         shadow_strength: 0.58,
         highlight_boost: -0.1,
+        sun_color: Vec3::new(1.7, 1.0, 0.5),
+        haze: Haze { color: Vec3::new(0.8, 0.44, 0.24), near: 0.2, far: 0.3 },
+        grading: Grading { contrast: 0.42, saturation: 1.1, shadow_tint: Vec3::new(0.94, 0.9, 1.12), light_tint: Vec3::new(1.05, 1.0, 0.93), shimmer: 0.0008, ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Jungle temple",
         folder: "jungle_temple",
-        weather: weather(1.1, 1.7, 0.25, 0.016, 130, Vec3::new(0.12, 0.05, 0.08), 0.6, true),
+        weather: weather(1.1, 1.7, 0.25, 0.016, 130, Vec3::new(0.12, 0.05, 0.08), 0.6, Sprite::Ember, true),
         mist: LinearRgba::new(0.15, 0.33, 0.215, 0.3),
         shadow_strength: 0.6,
         highlight_boost: 0.1,
+        sun_color: Vec3::new(0.85, 1.4, 0.75),
+        haze: Haze { color: Vec3::new(0.11, 0.24, 0.15), near: 0.34, far: 0.42 },
+        wetness: 0.3,
+        grading: Grading { contrast: 0.4, saturation: 1.1, shadow_tint: Vec3::new(0.85, 1.0, 1.05), light_tint: Vec3::new(1.06, 1.02, 0.88), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Storm monastery",
         folder: "storm_monastery",
-        weather: weather(0.5, 0.52, 0.85, 0.009, 420, Vec3::new(-0.9, -5.5, 0.2), 0.04, false),
+        weather: weather(0.5, 0.52, 0.85, 0.009, 420, Vec3::new(-0.9, -5.5, 0.2), 0.04, Sprite::Dust, false),
         mist: LinearRgba::new(0.15, 0.125, 0.4, 0.34),
         shadow_strength: 0.62,
         highlight_boost: 0.3,
+        sun_color: Vec3::new(0.75, 0.75, 1.6),
+        haze: Haze { color: Vec3::new(0.12, 0.105, 0.3), near: 0.3, far: 0.4 },
+        wetness: 0.75,
+        has_rain: true,
+        grading: Grading { contrast: 0.38, shadow_tint: Vec3::new(0.9, 0.92, 1.14), light_tint: Vec3::new(1.0, 0.99, 1.04), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
 ];
 
@@ -144,10 +275,22 @@ struct Shine {
 /// An arena on its way from the program file to the graphics card.
 struct Delivery {
     arena: usize,
+    packing: PicturePacking,
     ground: Handle<WorldAsset>,
-    pictures: [Handle<Image>; 4],
-    shrinking: [Option<Task<Image>>; 4],
-    finished: [Option<Handle<Image>>; 4],
+    pictures: [PictureOnItsWay; 4],
+}
+
+/// Unpacked pictures are large, so only a few are on their way at the same time.
+#[derive(Default)]
+enum PictureOnItsWay {
+    #[default]
+    Waiting,
+    Unpacking(Handle<Image>),
+    Packing(Task<PackedPicture>),
+    Here {
+        picture: Handle<Image>,
+        height_share: f32,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -158,6 +301,10 @@ pub struct ArenaStage {
     shines: Vec<Shine>,
     darkness: f32,
     built: Option<usize>,
+    packing: Option<PicturePacking>,
+    sun: Vec3,
+    flash: Vec3,
+    strongest_shine: Option<Shine>,
     delivery: Option<Delivery>,
     flames: Vec<(Vec3, f32)>,
     clock_seconds: f32,
@@ -167,6 +314,29 @@ pub struct ArenaStage {
 impl ArenaStage {
     pub fn shine(&mut self, place: Vec3, color: LinearRgba, strength: f32) {
         self.shines.push(Shine { place, color, strength });
+    }
+
+    pub fn arena(&self) -> &'static ArenaDescription {
+        &ARENAS[self.built.unwrap_or(self.chosen)]
+    }
+
+    /// The direction toward the sun or moon.
+    pub fn sun(&self) -> Vec3 {
+        self.sun.normalize_or(Vec3::Y)
+    }
+
+    pub fn brightness(&self) -> f32 {
+        1.0 - self.darkness
+    }
+
+    /// Colour and strength of the brightest power at the moment.
+    pub fn flash(&self) -> Vec3 {
+        self.flash
+    }
+
+    /// Where the brightest light stands and how strong it is, for the edges of the fighters.
+    pub fn flash_light(&self) -> (Vec3, LinearRgba) {
+        self.strongest_shine.map_or((Vec3::Y, LinearRgba::BLACK), |shine| (shine.place, shine.color * shine.strength))
     }
 
     pub fn is_ready(&self) -> bool {
@@ -197,7 +367,7 @@ fn arena_file(arena: usize, file: &str) -> String {
     format!("battlegrounds/{}/{file}", ARENAS[arena].folder)
 }
 
-fn hang_mist(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<MistMaterial>>) {
+fn hang_mist(mut commands: Commands, textures: Res<PaintedTextures>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<MistMaterial>>) {
     for (index, (radius, height, share)) in MIST_RINGS.into_iter().enumerate() {
         commands.spawn((
             MistRing { share },
@@ -208,62 +378,47 @@ fn hang_mist(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mater
                     offset: index as f32 * 7.0,
                     ..default()
                 },
+                grain: textures.grain.clone(),
             })),
             Transform::from_xyz(0.0, height * 0.32 - 0.5, 0.0),
         ));
     }
 }
 
-fn order_arena(mut stage: ResMut<ArenaStage>, assets: Res<AssetServer>) {
-    let is_coming = stage.delivery.as_ref().is_some_and(|delivery| delivery.arena == stage.chosen);
-    if stage.built == Some(stage.chosen) {
-        stage.delivery = None;
-    } else if !is_coming {
-        let arena = stage.chosen;
-        stage.delivery = Some(Delivery {
-            arena,
-            ground: assets.load(GltfAssetLabel::Scene(0).from_asset(bundled_path(&arena_file(arena, "ground.glb")))),
-            pictures: PICTURES.map(|picture| assets.load(bundled_path(&arena_file(arena, &format!("{picture}.webp"))))),
-            shrinking: default(),
-            finished: default(),
-        });
+fn packing_for(level: QualityLevel, device: Option<&RenderDevice>) -> PicturePacking {
+    let is_compact = device.is_some_and(|device| device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC));
+    PicturePacking {
+        is_compact,
+        is_half_size: level.is_simple() || !is_compact,
+        sharpness_on_slopes: match level {
+            QualityLevel::Low => 2,
+            QualityLevel::Medium => 4,
+            QualityLevel::High => 8,
+        },
     }
 }
 
-/// Adds the smaller copies of a picture that keep distant ground from flickering.
-fn with_smaller_copies(picture: &Image) -> Image {
-    let (mut width, mut height) = (picture.width() as usize, picture.height() as usize);
-    let mut pixels = picture.data.clone().unwrap_or_default();
-    let mut finished = picture.clone();
-    let mut start = 0;
-    let mut copies = 1;
-    while width > 1 || height > 1 {
-        let (half_width, half_height) = ((width / 2).max(1), (height / 2).max(1));
-        let end = start + width * height * 4;
-        let mut smaller = Vec::with_capacity(half_width * half_height * 4);
-        for row in 0..half_height {
-            let [upper, lower] = [row * 2, (row * 2 + 1).min(height - 1)].map(|row| &pixels[start + row * width * 4..start + (row + 1) * width * 4]);
-            for column in 0..half_width {
-                let (left, right) = (column * 8, (column * 2 + 1).min(width - 1) * 4);
-                for channel in 0..4 {
-                    let sum = [upper[left + channel], upper[right + channel], lower[left + channel], lower[right + channel]].map(u32::from).iter().sum::<u32>();
-                    smaller.push(((sum + 2) / 4) as u8);
-                }
-            }
-        }
-        pixels.extend(smaller);
-        (start, width, height) = (end, half_width, half_height);
-        copies += 1;
+fn order_arena(mut stage: ResMut<ArenaStage>, assets: Res<AssetServer>, quality: Res<PictureQuality>, device: Option<Res<RenderDevice>>) {
+    let packing = packing_for(quality.level, device.as_deref());
+    let is_coming = stage.delivery.as_ref().is_some_and(|delivery| delivery.arena == stage.chosen && delivery.packing == packing);
+    if stage.built == Some(stage.chosen) && stage.packing == Some(packing) {
+        stage.delivery = None;
+    } else if !is_coming {
+        let arena = stage.chosen;
+        let ground = GltfAssetLabel::Scene(0).from_asset(bundled_path(&arena_file(arena, "ground.glb")));
+        stage.delivery = Some(Delivery {
+            arena,
+            packing,
+            ground: assets
+                .load_builder()
+                .with_settings(|settings: &mut GltfLoaderSettings| {
+                    settings.load_meshes = RenderAssetUsages::RENDER_WORLD;
+                    settings.mesh_compression = Some(MeshCompressionArgs::ALL);
+                })
+                .load(ground),
+            pictures: default(),
+        });
     }
-    finished.data = Some(pixels);
-    finished.texture_descriptor.mip_level_count = copies;
-    finished.asset_usage = RenderAssetUsages::RENDER_WORLD;
-    finished.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
-        ..ImageSamplerDescriptor::linear()
-    });
-    finished
 }
 
 fn place_in(entry: &Value) -> Vec3 {
@@ -277,23 +432,40 @@ fn build_arena(
     mut images: ResMut<Assets<Image>>,
     mut layers: ResMut<Assets<ArenaLayerMaterial>>,
     mut floors: ResMut<Assets<FloorMaterial>>,
+    textures: Res<PaintedTextures>,
     old_grounds: Query<Entity, With<ArenaGround>>,
 ) {
     let Some(delivery) = &mut stage.delivery else { return };
-    for index in 0..PICTURES.len() {
-        if delivery.finished[index].is_some() {
-            continue;
-        }
-        if let Some(task) = &mut delivery.shrinking[index] {
-            if let Some(picture) = block_on(poll_once(task)) {
-                delivery.finished[index] = Some(images.add(picture));
-                delivery.shrinking[index] = None;
+    let (arena, packing) = (delivery.arena, delivery.packing);
+    let count_on_their_way = delivery.pictures.iter().filter(|picture| matches!(picture, PictureOnItsWay::Unpacking(_) | PictureOnItsWay::Packing(_))).count();
+    let mut free_places = PICTURES_ON_THEIR_WAY_MAXIMUM - count_on_their_way;
+    for (picture, name) in delivery.pictures.iter_mut().zip(PICTURES) {
+        match picture {
+            PictureOnItsWay::Waiting if free_places > 0 => {
+                free_places -= 1;
+                *picture = PictureOnItsWay::Unpacking(assets.load(bundled_path(&arena_file(arena, &format!("{name}.webp")))));
             }
-        } else if let Some(picture) = images.remove(&delivery.pictures[index]) {
-            delivery.shrinking[index] = Some(AsyncComputeTaskPool::get().spawn(async move { with_smaller_copies(&picture) }));
+            PictureOnItsWay::Unpacking(handle) => {
+                if let Some(unpacked) = images.remove(&*handle) {
+                    *picture = PictureOnItsWay::Packing(AsyncComputeTaskPool::get().spawn(async move { packed_picture(unpacked, packing) }));
+                }
+            }
+            PictureOnItsWay::Packing(task) => {
+                if let Some(packed) = block_on(poll_once(task)) {
+                    *picture = PictureOnItsWay::Here {
+                        picture: images.add(packed.picture),
+                        height_share: packed.height_share,
+                    };
+                }
+            }
+            _ => {}
         }
     }
-    let [Some(floor), Some(near), Some(far), Some(sky)] = delivery.finished.clone() else { return };
+    let mut arrived = delivery.pictures.iter().filter_map(|picture| match picture {
+        PictureOnItsWay::Here { picture, height_share } => Some((picture.clone(), *height_share)),
+        _ => None,
+    });
+    let (Some((floor, _)), Some(near), Some(far), Some(sky)) = (arrived.next(), arrived.next(), arrived.next(), arrived.next()) else { return };
     if !assets.is_loaded_with_dependencies(&delivery.ground) {
         return;
     }
@@ -303,25 +475,57 @@ fn build_arena(
     for old_ground in &old_grounds {
         commands.entity(old_ground).despawn();
     }
-    let mut layer = |picture: Handle<Image>, alpha_mode: AlphaMode| {
+    let sun = place_in(&layout["sun"]).normalize_or(Vec3::Y);
+    let (sky_picture, sky_height_share) = sky.clone();
+    let mut layer = |(picture, height_share): (Handle<Image>, f32), alpha_mode: AlphaMode, look: LayerLook| {
         layers.add(ArenaLayerMaterial {
             look: LayerLook {
+                haze_color: arena.haze.color,
                 light: 1.0,
                 highlight_boost: arena.highlight_boost,
-                ..default()
+                height_share,
+                ..look
             },
             picture,
+            grain: textures.grain.clone(),
             alpha_mode,
         })
+    };
+    let near_look = LayerLook {
+        haze: arena.haze.near,
+        cover: 1.0,
+        haze_start: 12.0,
+        haze_depth: 22.0,
+        haze_height: 7.0,
+        liquid: arena.liquid,
+        ..default()
+    };
+    let far_look = LayerLook {
+        haze: arena.haze.far,
+        cover: 0.9,
+        haze_start: 30.0,
+        haze_depth: 120.0,
+        haze_height: 45.0,
+        liquid: arena.liquid,
+        ..default()
+    };
+    let sky_look = LayerLook {
+        haze_depth: 1.0,
+        haze_height: 1.0,
+        ..default()
     };
     commands.spawn((
         ArenaGround {
             floor: floors.add(FloorMaterial {
                 look: FloorLook {
-                    sun: place_in(&layout["sun"]).normalize_or(Vec3::Y),
+                    sun,
                     brightness: FLOOR_BRIGHTNESS,
+                    sun_color: arena.sun_color.normalize_or(Vec3::ONE) * 1.7,
                     shadow_strength: arena.shadow_strength,
                     light_count: 0,
+                    wetness: arena.wetness,
+                    ripples: if arena.has_rain { 1.0 } else { 0.0 },
+                    sky_height_share,
                     warriors: [Vec4::ZERO; WARRIOR_COUNT_MAXIMUM],
                     limb_starts: [Vec4::ZERO; LIMB_COUNT_MAXIMUM],
                     limb_ends: [Vec4::ZERO; LIMB_COUNT_MAXIMUM],
@@ -329,11 +533,13 @@ fn build_arena(
                     light_colors: [Vec4::ZERO; FLOOR_LIGHT_COUNT_MAXIMUM],
                 },
                 picture: floor,
+                grain: textures.grain.clone(),
+                sky: sky_picture,
             }),
             layers: [
-                layer(near, AlphaMode::AlphaToCoverage),
-                layer(far, AlphaMode::Opaque),
-                layer(sky, AlphaMode::Opaque),
+                layer(near, AlphaMode::AlphaToCoverage, near_look),
+                layer(far, AlphaMode::Opaque, far_look),
+                layer(sky, AlphaMode::Opaque, sky_look),
             ],
         },
         WorldAssetRoot(ground),
@@ -344,6 +550,8 @@ fn build_arena(
     let flames = listed("flames").map(|flame| (place_in(flame), amount(flame, 3))).collect();
     stage.flames = flames;
     stage.built = Some(index);
+    stage.packing = Some(packing);
+    stage.sun = sun;
     stage.delivery = None;
 }
 
@@ -396,7 +604,7 @@ fn light_arena(
     }
 }
 
-fn blow_weather(time: Res<Time>, mut stage: ResMut<ArenaStage>, mut canvas: ResMut<Canvas>, mut particles: ResMut<Particles>) {
+fn blow_weather(time: Res<Time>, quality: Res<PictureQuality>, mut stage: ResMut<ArenaStage>, mut canvas: ResMut<Canvas>, mut particles: ResMut<Particles>) {
     let seconds = time.delta_secs();
     stage.clock_seconds += seconds;
     let clock = stage.clock_seconds;
@@ -407,11 +615,13 @@ fn blow_weather(time: Res<Time>, mut stage: ResMut<ArenaStage>, mut canvas: ResM
         count,
         drift,
         sway,
+        sprite,
         glows,
     } = &ARENAS[built].weather;
+    let count = if quality.level.is_simple() { count / 2 } else { *count };
     let ahead = canvas.up.cross(canvas.right) * WEATHER_AHEAD;
     let corner = Vec3::new(canvas.eye.x + ahead.x, 0.0, canvas.eye.z + ahead.z) - Vec3::new(WEATHER_ROOM.x, 0.0, WEATHER_ROOM.z) / 2.0;
-    for index in 0..*count {
+    for index in 0..count {
         let seed = Vec3::new(0.7549, 0.5698, 0.3247) * index as f32;
         let seed = seed - seed.floor();
         let drifted = seed * WEATHER_ROOM + *drift * clock * (0.6 + seed.y * 0.8) - corner;
@@ -421,7 +631,12 @@ fn blow_weather(time: Res<Time>, mut stage: ResMut<ArenaStage>, mut canvas: ResM
         let nearness = (place.distance(canvas.eye) - 1.0).clamp(0.0, 1.0);
         let fade = (place.y / 0.5).clamp(0.0, 1.0) * ((6.5 - place.y) / 1.5).clamp(0.0, 1.0) * nearness;
         let shade = if *glows { light(*color, fade) } else { paint(*color, fade * 0.85) };
-        canvas.disc(place, size * (0.6 + seed.z * 0.9), shade);
+        let radius = size * (0.6 + seed.z * 0.9);
+        if ARENAS[built].has_rain {
+            canvas.streak(place - *drift * 0.035, place, radius * 0.7, shade);
+        } else {
+            canvas.sprite(*sprite, place, radius * SPRITE_GROWTH, seed.x * 40.0 + clock * (seed.z - 0.5) * 3.0, shade);
+        }
     }
     stage.flame_debt += seconds * 40.0;
     let puffs = stage.flame_debt.floor();
@@ -433,16 +648,20 @@ fn blow_weather(time: Res<Time>, mut stage: ResMut<ArenaStage>, mut canvas: ResM
     }
 }
 
-fn light_floor(mut stage: ResMut<ArenaStage>, mut floors: ResMut<Assets<FloorMaterial>>, grounds: Query<&ArenaGround>) {
+fn light_floor(mut stage: ResMut<ArenaStage>, quality: Res<PictureQuality>, mut floors: ResMut<Assets<FloorMaterial>>, grounds: Query<&ArenaGround>) {
     let mut shines = std::mem::take(&mut stage.shines);
     shines.sort_by(|a, b| b.strength.total_cmp(&a.strength));
     shines.truncate(FLOOR_LIGHT_COUNT_MAXIMUM);
+    stage.strongest_shine = shines.first().copied();
+    let flash = shines.first().map_or(Vec3::ZERO, |shine| shine.color.to_vec3() * shine.strength);
+    stage.flash = stage.flash * FLASH_FADING + flash * (1.0 - FLASH_FADING);
     let limbs_of_warriors = std::mem::take(&mut stage.shadow_limbs);
     let Some(mut floor) = grounds.iter().next().and_then(|ground| floors.get_mut(&ground.floor)) else {
         return;
     };
     let look = &mut floor.look;
     look.brightness = FLOOR_BRIGHTNESS * (1.0 - stage.darkness);
+    look.wetness = if quality.level.is_simple() { 0.0 } else { stage.arena().wetness };
     look.light_count = shines.len() as u32;
     for (warrior, limbs) in limbs_of_warriors.iter().enumerate() {
         let count = limbs.len().min(LIMBS_PER_WARRIOR);
@@ -456,27 +675,5 @@ fn light_floor(mut stage: ResMut<ArenaStage>, mut floors: ResMut<Assets<FloorMat
     for (index, shine) in shines.iter().enumerate() {
         look.light_places[index] = shine.place.extend(shine.strength);
         look.light_colors[index] = shine.color.to_vec4();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-
-    #[test]
-    fn smaller_copies_keep_the_average_colour() {
-        let size = Extent3d {
-            width: 8,
-            height: 4,
-            depth_or_array_layers: 1,
-        };
-        let pixels = (0..8 * 4).flat_map(|index| if index % 2 == 0 { [200, 0, 40, 255] } else { [100, 0, 40, 255] }).collect();
-        let picture = Image::new(size, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
-        let finished = with_smaller_copies(&picture);
-        assert_eq!(finished.texture_descriptor.mip_level_count, 4);
-        let pixels = finished.data.unwrap();
-        assert_eq!(pixels.len(), (8 * 4 + 4 * 2 + 2 + 1) * 4);
-        assert_eq!(pixels[pixels.len() - 4..], [150, 0, 40, 255]);
     }
 }

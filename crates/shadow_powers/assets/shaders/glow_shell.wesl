@@ -5,6 +5,7 @@ import bevy_pbr::render::{
     skinning,
     view_transformations::position_world_to_clip,
 };
+import shaders::shared::stored;
 
 struct GlowLook { color: vec4<f32>, width: f32, depth_push: f32, unused_a: f32, unused_b: f32 }
 
@@ -37,5 +38,5 @@ fn vertex(compressed: Vertex) -> VertexOutput {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let toward_eye = normalize(view.world_position - in.world_position.xyz);
     let inward = abs(dot(normalize(in.world_normal), toward_eye));
-    return vec4(look.color.rgb, 0.85 * pow(smoothstep(0.0, 1.0, inward), 1.3) * look.color.a);
+    return vec4(stored(look.color.rgb), 0.85 * pow(smoothstep(0.0, 1.0, inward), 1.3) * look.color.a);
 }

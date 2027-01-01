@@ -1,4 +1,5 @@
 use crate::looks::CanvasMaterial;
+use crate::painted_textures::{PaintedTextures, SPRITE_COLUMNS, SPRITE_ROWS, Sprite};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -9,6 +10,7 @@ use bevy::prelude::*;
 pub struct Canvas {
     corners: Vec<[f32; 3]>,
     shapes: Vec<[f32; 2]>,
+    sprite_places: Vec<[f32; 2]>,
     colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
     pub eye: Vec3,
@@ -35,11 +37,19 @@ pub fn paint(color: LinearRgba, opacity: f32) -> [f32; 4] {
     [color.red * opacity, color.green * opacity, color.blue * opacity, opacity]
 }
 
+/// Marks a shape that is drawn by its own soft border and not by a sprite.
+const NO_SPRITE: [[f32; 2]; 4] = [[-1.0; 2]; 4];
+
 impl Canvas {
     fn quad(&mut self, corners: [Vec3; 4], shapes: [[f32; 2]; 4], colors: [[f32; 4]; 4]) {
+        self.painted_quad(corners, shapes, NO_SPRITE, colors);
+    }
+
+    fn painted_quad(&mut self, corners: [Vec3; 4], shapes: [[f32; 2]; 4], sprite_places: [[f32; 2]; 4], colors: [[f32; 4]; 4]) {
         let first = self.corners.len() as u32;
         self.corners.extend(corners.map(|corner| corner.to_array()));
         self.shapes.extend(shapes);
+        self.sprite_places.extend(sprite_places);
         self.colors.extend(colors);
         self.indices.extend([0, 1, 2, 0, 2, 3].map(|index| first + index));
     }
@@ -49,6 +59,21 @@ impl Canvas {
         self.quad(
             [center - right - up, center + right - up, center + right + up, center - right + up],
             [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]],
+            [color; 4],
+        );
+    }
+
+    /// A small painted picture that faces the camera, turned by an angle.
+    pub fn sprite(&mut self, sprite: Sprite, center: Vec3, radius: f32, turn: f32, color: [f32; 4]) {
+        let (sine, cosine) = turn.sin_cos();
+        let right = (self.right * cosine + self.up * sine) * radius;
+        let up = (self.up * cosine - self.right * sine) * radius;
+        let cell = sprite.cell();
+        let corner = |right: usize, down: usize| [(cell % SPRITE_COLUMNS + right) as f32 / SPRITE_COLUMNS as f32, (cell / SPRITE_COLUMNS + down) as f32 / SPRITE_ROWS as f32];
+        self.painted_quad(
+            [center - right - up, center + right - up, center + right + up, center - right + up],
+            [[0.0; 2]; 4],
+            [corner(0, 1), corner(1, 1), corner(1, 0), corner(0, 0)],
             [color; 4],
         );
     }
@@ -97,16 +122,19 @@ impl Canvas {
     }
 }
 
-fn hang_canvas(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<CanvasMaterial>>) {
+fn hang_canvas(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<CanvasMaterial>>, textures: Res<PaintedTextures>) {
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 3])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[2.0f32; 2]; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[-1.0f32; 2]; 3])
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32; 4]; 3])
         .with_inserted_indices(Indices::U32(vec![0, 1, 2]));
     commands.spawn((
         CanvasMesh,
         Mesh3d(meshes.add(mesh)),
-        MeshMaterial3d(materials.add(CanvasMaterial {})),
+        MeshMaterial3d(materials.add(CanvasMaterial {
+            sprites: textures.sprites.clone(),
+        })),
         NoFrustumCulling,
         Transform::default(),
     ));
@@ -119,6 +147,7 @@ fn show_canvas(mut canvas: ResMut<Canvas>, mut meshes: ResMut<Assets<Mesh>>, can
     if let Some(mut mesh) = meshes.get_mut(&canvas_mesh.0) {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, std::mem::take(&mut canvas.corners));
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, std::mem::take(&mut canvas.shapes));
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, std::mem::take(&mut canvas.sprite_places));
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, std::mem::take(&mut canvas.colors));
         mesh.insert_indices(Indices::U32(std::mem::take(&mut canvas.indices)));
     }
