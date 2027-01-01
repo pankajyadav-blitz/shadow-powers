@@ -8,7 +8,7 @@ const GRAIN_TILE: f32 = 1.7;
 const PUDDLE_TILE: f32 = 9.0;
 const GRAIN_DARKNESS: f32 = 0.75;
 const GRAIN_RELIEF: f32 = 0.5;
-const LAMP_LIMIT: f32 = 0.55;
+const LAMP_LIMIT: f32 = 0.4;
 const SHINE: f32 = 0.5;
 const CONTACT_DARKNESS: f32 = 0.5;
 const CONTACT_REACH: f32 = 0.3;
@@ -139,7 +139,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         glints += color * pow(max(dot(mirrored, gap) / sqrt(gap_squared + 1e-4), 0.0), 50.0) / (3.0 + gap_squared);
     }
     // Close to a fire the stone gets brighter and brighter, but never so bright that its pattern is gone.
-    brightness += lamps / (1.0 + max(lamps.r, max(lamps.g, lamps.b)) * LAMP_LIMIT);
+    let paleness = max(painted.r, max(painted.g, painted.b));
+    brightness += lamps / (1.0 + max(lamps.r, max(lamps.g, lamps.b)) * (LAMP_LIMIT + paleness));
+    glints /= 1.0 + max(glints.r, max(glints.g, glints.b));
     // Worn stone mirrors a little of the sun or moon, most of all when one looks along the floor.
     let halfway = normalize(to_eye + look.sun);
     let shine = pow(max(dot(normal, halfway), 0.0), mix(42.0, 160.0, wet)) * (0.25 + shallow) * SHINE * (1.0 + 2.5 * wet) * sunlight;

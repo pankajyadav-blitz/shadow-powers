@@ -289,7 +289,7 @@ pub static ARENAS: [ArenaDescription; 12] = [
         sun_color: Vec3::new(0.6, 1.3, 1.5),
         haze: Haze { color: Vec3::new(0.08, 0.24, 0.34), near: 0.26, far: 0.36 },
         wetness: 0.35,
-        grading: Grading { contrast: 0.42, saturation: 1.1, shadow_tint: Vec3::new(0.9, 0.94, 1.12), light_tint: Vec3::new(0.98, 1.01, 1.03), glow_strength: 0.38, ..Grading::PLAIN },
+        grading: Grading { exposure: 0.92, contrast: 0.42, saturation: 1.1, shadow_tint: Vec3::new(0.9, 0.94, 1.12), light_tint: Vec3::new(0.98, 1.01, 1.03), glow_strength: 0.26, glow_threshold: 1.3, ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
 ];
