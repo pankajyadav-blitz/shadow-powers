@@ -59,18 +59,18 @@ impl SoundBoard {
 
 pub fn power_sound(power: PowerKind) -> Sound {
     match power {
-        PowerKind::Fireball | PowerKind::FireBeam => Sound::Fire,
+        PowerKind::Fireball | PowerKind::FireBeam | PowerKind::FlameWave | PowerKind::WishingFire | PowerKind::MeteorShower => Sound::Fire,
         PowerKind::LightningStrike | PowerKind::LightningStorm => Sound::Lightning,
         PowerKind::IceTrail | PowerKind::IceEruption => Sound::Ice,
-        PowerKind::Shockwave | PowerKind::FallingBoulders | PowerKind::IronCharge | PowerKind::IronStorm => Sound::Earth,
-        PowerKind::WindBlade | PowerKind::Tornado | PowerKind::SandBlast | PowerKind::Sandstorm => Sound::Wind,
-        PowerKind::ShadowStep | PowerKind::ShadowClones | PowerKind::VoidPull | PowerKind::Eclipse => Sound::Shadow,
-        PowerKind::PoisonCloud | PowerKind::VenomRain => Sound::Poison,
-        PowerKind::SunFlare | PowerKind::SolarRain | PowerKind::SpiritTrident | PowerKind::TridentRain => Sound::Sun,
+        PowerKind::Shockwave | PowerKind::FallingBoulders | PowerKind::IronCharge | PowerKind::IronStorm | PowerKind::WarDrum | PowerKind::ThunderDrums | PowerKind::Stampede | PowerKind::Earthquake => Sound::Earth,
+        PowerKind::WindBlade | PowerKind::Tornado | PowerKind::SandBlast | PowerKind::Sandstorm | PowerKind::BlossomRing | PowerKind::PetalStorm | PowerKind::SpiritPalm | PowerKind::ThousandPalms => Sound::Wind,
+        PowerKind::ShadowStep | PowerKind::ShadowClones | PowerKind::VoidPull | PowerKind::Eclipse | PowerKind::CrowFlock | PowerKind::CrowStorm => Sound::Shadow,
+        PowerKind::PoisonCloud | PowerKind::VenomRain | PowerKind::VenomSpit | PowerKind::SnakePit => Sound::Poison,
+        PowerKind::SunFlare | PowerKind::SolarRain | PowerKind::SpiritTrident | PowerKind::TridentRain | PowerKind::FallingStar | PowerKind::MoonArc | PowerKind::MoonFall => Sound::Sun,
         PowerKind::TideWave | PowerKind::Maelstrom => Sound::Water,
         PowerKind::TigerPounce | PowerKind::TigerHunt => Sound::Roar,
         PowerKind::BloodDrain | PowerKind::CrimsonBloom => Sound::Blood,
-        PowerKind::TimeBomb | PowerKind::BombRain => Sound::Toss,
+        PowerKind::TimeBomb | PowerKind::BombRain | PowerKind::Shackle | PowerKind::IronCage => Sound::Toss,
     }
 }
 

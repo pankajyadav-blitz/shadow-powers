@@ -78,7 +78,7 @@ fn a_hammer_hurts_through_a_block_and_tonfas_soften_it() {
         lost_by_blocking_with(Weapon::Mace, Weapon::Fists),
     );
     assert!(hammer > mace * 3, "{hammer} {mace}");
-    assert!(lost_by_blocking_with(Weapon::Hammer, Weapon::Tonfas) < hammer / 3);
+    assert!(lost_by_blocking_with(Weapon::Hammer, Weapon::Tonfas) < hammer / 2);
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn claws_keep_bleeding_and_a_scythe_heals() {
     scenario.fight.fighters[0].health_milli = FULL_HEALTH_MILLI / 2;
     let hit_milli = damage_of_first_hit(&mut scenario, Buttons::ATTACK, NONE);
     let healed_milli = scenario.fight.fighters[0].health_milli - FULL_HEALTH_MILLI / 2;
-    assert!((healed_milli - hit_milli * 16 / 100).abs() < 100);
+    assert!((healed_milli - hit_milli * 20 / 100).abs() < 100);
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn sand_slows_a_pounce_tears_and_blood_heals() {
     scenario.fight.fighters[0].health_milli = FULL_HEALTH_MILLI / 2;
     scenario.run(1, Buttons::POWER, NONE);
     scenario.run(60, NONE, NONE);
-    assert!(scenario.fight.fighters[0].health_milli > FULL_HEALTH_MILLI / 2 + 3500);
+    assert!(scenario.fight.fighters[0].health_milli > FULL_HEALTH_MILLI / 2 + 3000);
 }
 
 #[test]
@@ -215,4 +215,50 @@ fn a_roar_stops_an_attacker() {
     scenario.run(1, Buttons::PROTECT, NONE);
     scenario.run(10, NONE, NONE);
     assert_eq!(scenario.fight.fighters[1].state, FighterState::Stunned);
+}
+
+#[test]
+fn a_falling_star_misses_whoever_keeps_moving() {
+    let health_after = |moves: Buttons| {
+        let mut scenario = with_power(FighterName::Dhruv, 4000);
+        scenario.run(1, Buttons::POWER, moves);
+        scenario.run(90, NONE, moves);
+        scenario.fight.fighters[1].health_milli
+    };
+    assert!(health_after(NONE) < FULL_HEALTH_MILLI - 15_000);
+    assert_eq!(health_after(Buttons::LEFT), FULL_HEALTH_MILLI);
+}
+
+#[test]
+fn a_moon_arc_cuts_on_its_way_out_and_back() {
+    let mut scenario = with_power(FighterName::Luna, 2500);
+    scenario.run(1, Buttons::POWER, NONE);
+    scenario.run(110, NONE, NONE);
+    let lost_milli = FULL_HEALTH_MILLI - scenario.fight.fighters[1].health_milli;
+    assert!((14_000..17_000).contains(&lost_milli), "{lost_milli}");
+}
+
+#[test]
+fn a_shackle_slows_a_snake_poisons_and_crows_draw_blood() {
+    let victim_after = |fighter: FighterName| {
+        let mut scenario = with_power(fighter, 3000);
+        scenario.run(1, Buttons::POWER, NONE);
+        scenario.run(75, NONE, NONE);
+        scenario.fight.fighters.swap_remove(1)
+    };
+    assert!(victim_after(FighterName::Rook).slowed_centiticks > 0);
+    assert!(victim_after(FighterName::Naga).poisoned_centiticks > 0);
+    assert!(victim_after(FighterName::Raven).bleeding_centiticks > 0);
+}
+
+#[test]
+fn a_war_drum_beats_three_times_and_only_nearby() {
+    let lost_at = |gap_mm: i32| {
+        let mut scenario = with_power(FighterName::Vikram, gap_mm);
+        scenario.run(1, Buttons::POWER, NONE);
+        scenario.run(75, NONE, NONE);
+        FULL_HEALTH_MILLI - scenario.fight.fighters[1].health_milli
+    };
+    assert_eq!(lost_at(1500), 3 * 5400);
+    assert_eq!(lost_at(4500), 0);
 }

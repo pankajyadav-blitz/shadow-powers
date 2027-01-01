@@ -1,15 +1,17 @@
 use fight_core::{Buttons, FighterChoice, FighterName, Match, MatchSetup, PlayerInput, Weapon};
 use std::thread;
 
-const SHORT: [Weapon; 6] = [
+const SHORT: [Weapon; 8] = [
     Weapon::Fists,
     Weapon::Daggers,
     Weapon::Nunchaku,
     Weapon::Sai,
     Weapon::Claws,
     Weapon::Tonfas,
+    Weapon::Fans,
+    Weapon::Gauntlets,
 ];
-const LONG: [Weapon; 7] = [
+const LONG: [Weapon; 11] = [
     Weapon::Spear,
     Weapon::Trident,
     Weapon::Glaive,
@@ -17,6 +19,10 @@ const LONG: [Weapon; 7] = [
     Weapon::Greatsword,
     Weapon::Scythe,
     Weapon::Katana,
+    Weapon::Halberd,
+    Weapon::Chain,
+    Weapon::Whip,
+    Weapon::Rapier,
 ];
 
 /// Two simple human ways to play: keep away and poke, or walk in and attack.

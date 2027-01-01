@@ -35,6 +35,16 @@ pub enum ToolKind {
     BoneBoomerang,
     BloodNeedle,
     FuseBomb,
+    HairPin,
+    BronzeDisc,
+    StarShard,
+    Manacle,
+    Feather,
+    Javelin,
+    OilLamp,
+    FangDart,
+    MoonBlade,
+    PrayerBead,
 }
 
 pub struct ToolSpec {
@@ -99,7 +109,7 @@ static ICE_SHARD: ToolSpec = ToolSpec {
 };
 static SLING_STONE: ToolSpec = ToolSpec {
     speed_mm_per_s: 11_000,
-    damage_milli: 8000,
+    damage_milli: 9000,
     push_mm_per_s: 2200,
     stun_ms: 420,
     carried: 2,
@@ -107,7 +117,7 @@ static SLING_STONE: ToolSpec = ToolSpec {
 };
 static WIND_CHAKRAM: ToolSpec = ToolSpec {
     speed_mm_per_s: 10_500,
-    damage_milli: 6800,
+    damage_milli: 7600,
     carried: 2,
     returns: true,
     ..TOOL
@@ -131,7 +141,7 @@ static POISON_DART: ToolSpec = ToolSpec {
 };
 static IRON_BALL: ToolSpec = ToolSpec {
     speed_mm_per_s: 9000,
-    damage_milli: 9500,
+    damage_milli: 10_500,
     push_mm_per_s: 3200,
     stun_ms: 520,
     carried: 2,
@@ -150,7 +160,7 @@ static LOTUS_ARROW: ToolSpec = ToolSpec {
     count: 3,
     spread_per_mille: 50,
     speed_mm_per_s: 14_000,
-    damage_milli: 2900,
+    damage_milli: 3300,
     ..TOOL
 };
 static HARPOON: ToolSpec = ToolSpec {
@@ -180,7 +190,7 @@ static SAND_KNIFE: ToolSpec = ToolSpec {
 };
 static BONE_BOOMERANG: ToolSpec = ToolSpec {
     speed_mm_per_s: 10_000,
-    damage_milli: 6600,
+    damage_milli: 7600,
     bleed_ms: 1000,
     carried: 2,
     returns: true,
@@ -190,13 +200,13 @@ static BLOOD_NEEDLE: ToolSpec = ToolSpec {
     count: 3,
     spread_per_mille: 45,
     speed_mm_per_s: 16_500,
-    damage_milli: 2500,
+    damage_milli: 2300,
     heal_percent: 25,
     ..TOOL
 };
 static FUSE_BOMB: ToolSpec = ToolSpec {
     speed_mm_per_s: 9_500,
-    damage_milli: 10_500,
+    damage_milli: 11_500,
     push_mm_per_s: 3800,
     stun_ms: 480,
     burn_ms: 600,
@@ -204,6 +214,87 @@ static FUSE_BOMB: ToolSpec = ToolSpec {
     fuse_ms: 750,
     carried: 2,
     knocks_down: true,
+    ..TOOL
+};
+
+static HAIR_PIN: ToolSpec = ToolSpec {
+    count: 3,
+    spread_per_mille: 55,
+    speed_mm_per_s: 16_000,
+    damage_milli: 2400,
+    bleed_ms: 700,
+    ..TOOL
+};
+static BRONZE_DISC: ToolSpec = ToolSpec {
+    speed_mm_per_s: 10_500,
+    damage_milli: 8800,
+    push_mm_per_s: 3000,
+    stun_ms: 440,
+    carried: 2,
+    ..TOOL
+};
+static STAR_SHARD: ToolSpec = ToolSpec {
+    count: 2,
+    spread_per_mille: 120,
+    speed_mm_per_s: 8_500,
+    damage_milli: 3900,
+    follows: true,
+    ..TOOL
+};
+static MANACLE: ToolSpec = ToolSpec {
+    speed_mm_per_s: 11_500,
+    damage_milli: 8200,
+    stun_ms: 380,
+    slow_ms: 2600,
+    carried: 2,
+    ..TOOL
+};
+static FEATHER: ToolSpec = ToolSpec {
+    count: 4,
+    spread_per_mille: 80,
+    speed_mm_per_s: 15_000,
+    damage_milli: 2300,
+    ..TOOL
+};
+static JAVELIN: ToolSpec = ToolSpec {
+    speed_mm_per_s: 18_500,
+    damage_milli: 9800,
+    push_mm_per_s: 2000,
+    stun_ms: 400,
+    carried: 2,
+    ..TOOL
+};
+static OIL_LAMP: ToolSpec = ToolSpec {
+    speed_mm_per_s: 10_000,
+    damage_milli: 6800,
+    push_mm_per_s: 2400,
+    stun_ms: 380,
+    burn_ms: 1300,
+    blast_mm: 1300,
+    fuse_ms: 700,
+    carried: 2,
+    ..TOOL
+};
+static FANG_DART: ToolSpec = ToolSpec {
+    speed_mm_per_s: 16_000,
+    damage_milli: 5200,
+    poison_ms: 1600,
+    ..TOOL
+};
+static MOON_BLADE: ToolSpec = ToolSpec {
+    speed_mm_per_s: 11_000,
+    damage_milli: 6400,
+    carried: 2,
+    returns: true,
+    stun_ms: 300,
+    ..TOOL
+};
+static PRAYER_BEAD: ToolSpec = ToolSpec {
+    count: 3,
+    spread_per_mille: 40,
+    speed_mm_per_s: 14_500,
+    damage_milli: 2900,
+    stun_ms: 300,
     ..TOOL
 };
 
@@ -226,6 +317,16 @@ impl ToolKind {
             Self::BoneBoomerang => &BONE_BOOMERANG,
             Self::BloodNeedle => &BLOOD_NEEDLE,
             Self::FuseBomb => &FUSE_BOMB,
+            Self::HairPin => &HAIR_PIN,
+            Self::BronzeDisc => &BRONZE_DISC,
+            Self::StarShard => &STAR_SHARD,
+            Self::Manacle => &MANACLE,
+            Self::Feather => &FEATHER,
+            Self::Javelin => &JAVELIN,
+            Self::OilLamp => &OIL_LAMP,
+            Self::FangDart => &FANG_DART,
+            Self::MoonBlade => &MOON_BLADE,
+            Self::PrayerBead => &PRAYER_BEAD,
         }
     }
 }
@@ -249,6 +350,16 @@ impl FighterName {
             Self::Bagha => ToolKind::BoneBoomerang,
             Self::Nyra => ToolKind::BloodNeedle,
             Self::Otto => ToolKind::FuseBomb,
+            Self::Hana => ToolKind::HairPin,
+            Self::Vikram => ToolKind::BronzeDisc,
+            Self::Dhruv => ToolKind::StarShard,
+            Self::Rook => ToolKind::Manacle,
+            Self::Raven => ToolKind::Feather,
+            Self::Tusk => ToolKind::Javelin,
+            Self::Djinn => ToolKind::OilLamp,
+            Self::Naga => ToolKind::FangDart,
+            Self::Luna => ToolKind::MoonBlade,
+            Self::Tenzin => ToolKind::PrayerBead,
         }
     }
 }

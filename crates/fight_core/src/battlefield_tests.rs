@@ -326,7 +326,7 @@ fn head_body_and_leg_hits_differ() {
     };
     assert_eq!(
         zone_and_damage(Weapon::Fists, Buttons::ATTACK),
-        (Some(HitZone::Head), 9100, false)
+        (Some(HitZone::Head), 6760, false)
     );
     assert_eq!(
         zone_and_damage(Weapon::Sword, Buttons::ATTACK),

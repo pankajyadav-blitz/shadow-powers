@@ -61,6 +61,16 @@ fn model_of(name: FighterName) -> &'static str {
         FighterName::Bagha => "bagha",
         FighterName::Nyra => "nyra",
         FighterName::Otto => "otto",
+        FighterName::Hana => "hana",
+        FighterName::Vikram => "vikram",
+        FighterName::Dhruv => "dhruv",
+        FighterName::Rook => "rook",
+        FighterName::Raven => "raven",
+        FighterName::Tusk => "tusk",
+        FighterName::Djinn => "djinn",
+        FighterName::Naga => "naga",
+        FighterName::Luna => "luna",
+        FighterName::Tenzin => "tenzin",
     };
     if asset_file(&format!("warriors/{model}.glb")).exists() { model } else { "leo" }
 }

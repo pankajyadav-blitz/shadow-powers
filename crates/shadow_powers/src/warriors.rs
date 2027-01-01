@@ -517,10 +517,12 @@ fn weapon_length(weapon: Weapon) -> f32 {
     match weapon {
         Weapon::Fists => 0.0,
         Weapon::Nunchaku => 0.17,
+        Weapon::Gauntlets => 0.12,
         Weapon::Claws | Weapon::Tonfas => 0.3,
-        Weapon::Daggers | Weapon::Axes | Weapon::Sai => 0.42,
-        Weapon::Sword | Weapon::Hammer | Weapon::Mace | Weapon::Sabres | Weapon::Katana => 0.8,
-        Weapon::Staff | Weapon::Scythe | Weapon::Trident | Weapon::Greatsword | Weapon::Glaive => 1.1,
-        Weapon::Spear => 1.35,
+        Weapon::Daggers | Weapon::Axes | Weapon::Sai | Weapon::Fans | Weapon::Sickles | Weapon::Crescent => 0.42,
+        Weapon::Sword | Weapon::Hammer | Weapon::Mace | Weapon::Sabres | Weapon::Katana | Weapon::Gada | Weapon::Scimitar => 0.8,
+        Weapon::Staff | Weapon::Scythe | Weapon::Trident | Weapon::Greatsword | Weapon::Glaive | Weapon::Rapier => 1.1,
+        Weapon::Spear | Weapon::Halberd => 1.35,
+        Weapon::Chain | Weapon::Whip => 1.7,
     }
 }

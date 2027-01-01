@@ -6,6 +6,7 @@ mod bundled_assets;
 mod canvas;
 mod cast;
 mod effects;
+mod figures;
 mod full_screen;
 mod hud;
 mod interface;

@@ -24,6 +24,16 @@ pub enum ProtectionKind {
     TigerRoar,
     BloodPact,
     BlastVest,
+    PetalVeil,
+    WarCry,
+    StarWard,
+    IronCell,
+    FeatherCloak,
+    ThickHide,
+    SmokeForm,
+    ScaleSkin,
+    MoonVeil,
+    InnerPeace,
 }
 
 /// What a close attacker gets back for hitting a protected fighter.
@@ -113,7 +123,7 @@ static ICE_ARMOUR: ProtectionSpec = ProtectionSpec {
     ..SHIELD
 };
 static STONE_SKIN: ProtectionSpec = ProtectionSpec {
-    body_damage_percent: 60,
+    body_damage_percent: 50,
     lasts_ms: 2300,
     keeps_footing: true,
     ..SHIELD
@@ -146,7 +156,7 @@ static VENOM_SKIN: ProtectionSpec = ProtectionSpec {
 };
 static IRON_SKIN: ProtectionSpec = ProtectionSpec {
     lasts_ms: 2200,
-    body_damage_percent: 55,
+    body_damage_percent: 48,
     power_damage_percent: 35,
     keeps_footing: true,
     ..SHIELD
@@ -163,7 +173,7 @@ static SUN_MIRROR: ProtectionSpec = ProtectionSpec {
     ..SHIELD
 };
 static LOTUS_BLESSING: ProtectionSpec = ProtectionSpec {
-    body_damage_percent: 60,
+    body_damage_percent: 54,
     power_damage_percent: 45,
     covers_team: true,
     heal_percent: 9,
@@ -192,7 +202,7 @@ static SAND_VEIL: ProtectionSpec = ProtectionSpec {
 };
 static TIGER_ROAR: ProtectionSpec = ProtectionSpec {
     lasts_ms: 2200,
-    body_damage_percent: 45,
+    body_damage_percent: 36,
     power_damage_percent: 35,
     roar_reach_mm: 2600,
     ..SHIELD
@@ -201,12 +211,12 @@ static BLOOD_PACT: ProtectionSpec = ProtectionSpec {
     lasts_ms: 2400,
     body_damage_percent: 60,
     power_damage_percent: 50,
-    heal_from_hits_percent: 80,
+    heal_from_hits_percent: 45,
     ..SHIELD
 };
 static BLAST_VEST: ProtectionSpec = ProtectionSpec {
     lasts_ms: 2300,
-    body_damage_percent: 50,
+    body_damage_percent: 42,
     power_damage_percent: 30,
     payback: Payback {
         damage_percent: 50,
@@ -215,6 +225,96 @@ static BLAST_VEST: ProtectionSpec = ProtectionSpec {
         push_mm_per_s: 4600,
         ..NO_PAYBACK
     },
+    ..SHIELD
+};
+
+static PETAL_VEIL: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2200,
+    body_damage_percent: 60,
+    power_damage_percent: 45,
+    hastens: true,
+    cleanses: true,
+    heal_percent: 3,
+    ..SHIELD
+};
+static WAR_CRY: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2200,
+    body_damage_percent: 55,
+    power_damage_percent: 45,
+    keeps_footing: true,
+    covers_team: true,
+    ..SHIELD
+};
+static STAR_WARD: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2200,
+    body_damage_percent: 50,
+    power_damage_percent: 20,
+    reflects: true,
+    energy_from_powers_percent: 90,
+    ..SHIELD
+};
+static IRON_CELL: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2100,
+    body_damage_percent: 32,
+    power_damage_percent: 40,
+    payback: Payback {
+        stagger_ms: 460,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static FEATHER_CLOAK: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 950,
+    body_damage_percent: 0,
+    power_damage_percent: 0,
+    hides: true,
+    hastens: true,
+    ..SHIELD
+};
+static THICK_HIDE: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2900,
+    body_damage_percent: 50,
+    power_damage_percent: 42,
+    keeps_footing: true,
+    heal_percent: 3,
+    ..SHIELD
+};
+static SMOKE_FORM: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2300,
+    body_damage_percent: 46,
+    power_damage_percent: 35,
+    hastens: true,
+    payback: Payback {
+        burn_ms: 1100,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static SCALE_SKIN: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2500,
+    body_damage_percent: 48,
+    power_damage_percent: 35,
+    cleanses: true,
+    payback: Payback {
+        poison_ms: 1300,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+static MOON_VEIL: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2100,
+    body_damage_percent: 52,
+    power_damage_percent: 20,
+    heal_percent: 4,
+    energy_from_powers_percent: 80,
+    ..SHIELD
+};
+static INNER_PEACE: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2300,
+    body_damage_percent: 50,
+    power_damage_percent: 40,
+    heal_percent: 9,
+    cleanses: true,
     ..SHIELD
 };
 
@@ -237,6 +337,16 @@ impl ProtectionKind {
             Self::TigerRoar => &TIGER_ROAR,
             Self::BloodPact => &BLOOD_PACT,
             Self::BlastVest => &BLAST_VEST,
+            Self::PetalVeil => &PETAL_VEIL,
+            Self::WarCry => &WAR_CRY,
+            Self::StarWard => &STAR_WARD,
+            Self::IronCell => &IRON_CELL,
+            Self::FeatherCloak => &FEATHER_CLOAK,
+            Self::ThickHide => &THICK_HIDE,
+            Self::SmokeForm => &SMOKE_FORM,
+            Self::ScaleSkin => &SCALE_SKIN,
+            Self::MoonVeil => &MOON_VEIL,
+            Self::InnerPeace => &INNER_PEACE,
         }
     }
 }
@@ -260,6 +370,16 @@ impl FighterName {
             Self::Bagha => ProtectionKind::TigerRoar,
             Self::Nyra => ProtectionKind::BloodPact,
             Self::Otto => ProtectionKind::BlastVest,
+            Self::Hana => ProtectionKind::PetalVeil,
+            Self::Vikram => ProtectionKind::WarCry,
+            Self::Dhruv => ProtectionKind::StarWard,
+            Self::Rook => ProtectionKind::IronCell,
+            Self::Raven => ProtectionKind::FeatherCloak,
+            Self::Tusk => ProtectionKind::ThickHide,
+            Self::Djinn => ProtectionKind::SmokeForm,
+            Self::Naga => ProtectionKind::ScaleSkin,
+            Self::Luna => ProtectionKind::MoonVeil,
+            Self::Tenzin => ProtectionKind::InnerPeace,
         }
     }
 }

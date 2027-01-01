@@ -79,7 +79,7 @@ pub fn shown_clip_seconds(strike: &StrikeView, moves: &MoveLibrary) -> f32 {
 }
 
 pub fn is_mirrored_for(style: &WeaponStyle, clip: Clip) -> bool {
-    let holds_with_right_hand = matches!(style.carry, Carry::TwoHanded { .. } | Carry::Chained);
+    let holds_with_right_hand = matches!(style.carry, Carry::TwoHanded { .. } | Carry::OneHanded | Carry::Chained);
     holds_with_right_hand && matches!(clip, Clip::Cross | Clip::Hook)
 }
 

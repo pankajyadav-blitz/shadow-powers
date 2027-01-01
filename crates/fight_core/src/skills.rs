@@ -83,7 +83,7 @@ const LONG: WeaponSkill = WeaponSkill {
 };
 
 static FISTS: WeaponSkill = WeaponSkill {
-    growth_per_combo_hit_percent: 9,
+    growth_per_combo_hit_percent: 6,
     ..PLAIN
 };
 static SWORD: WeaponSkill = WeaponSkill {
@@ -119,7 +119,7 @@ static AXES: WeaponSkill = WeaponSkill {
 // Its skill is the stagger of a blocked attacker, see `stagger_of_blocked_attacker`.
 static SAI: WeaponSkill = LIGHT;
 static SCYTHE: WeaponSkill = WeaponSkill {
-    heal_percent: 16,
+    heal_percent: 20,
     ..LONG
 };
 static MACE: WeaponSkill = WeaponSkill {
@@ -127,7 +127,7 @@ static MACE: WeaponSkill = WeaponSkill {
     ..HEAVY
 };
 static TRIDENT: WeaponSkill = WeaponSkill {
-    energy_percent: 180,
+    energy_percent: 165,
     light_hold_percent: 76,
     ..LONG
 };
@@ -153,9 +153,59 @@ static KATANA: WeaponSkill = WeaponSkill {
     ..PLAIN
 };
 static TONFAS: WeaponSkill = WeaponSkill {
-    suffered_when_blocking_percent: 25,
-    energy_from_blocking_percent: 90,
+    suffered_when_blocking_percent: 40,
+    energy_from_blocking_percent: 60,
     ..LIGHT
+};
+
+static FANS: WeaponSkill = WeaponSkill {
+    dodge_rest_percent: 30,
+    suffered_when_blocking_percent: 40,
+    ..LIGHT
+};
+static GADA: WeaponSkill = WeaponSkill {
+    stun_percent: 114,
+    ..HEAVY
+};
+static RAPIER: WeaponSkill = WeaponSkill {
+    tip_damage_percent: 122,
+    counter_damage_percent: 150,
+    walking_pace_percent: 103,
+    light_hold_percent: 60,
+    ..LONG
+};
+static CHAIN: WeaponSkill = WeaponSkill {
+    push_percent: 40,
+    slow_ms: 700,
+    ..LONG
+};
+static SICKLES: WeaponSkill = WeaponSkill {
+    bleed_ms: 700,
+    weak_victim_damage_percent: 122,
+    ..LIGHT
+};
+static HALBERD: WeaponSkill = WeaponSkill {
+    through_block_percent: 30,
+    ..LONG
+};
+static SCIMITAR: WeaponSkill = WeaponSkill {
+    growth_per_combo_hit_percent: 8,
+    ..PLAIN
+};
+static WHIP: WeaponSkill = WeaponSkill {
+    tip_damage_percent: 126,
+    light_hold_percent: 70,
+    ..LONG
+};
+static CRESCENT: WeaponSkill = WeaponSkill {
+    energy_percent: 150,
+    heal_percent: 6,
+    ..PLAIN
+};
+static GAUNTLETS: WeaponSkill = WeaponSkill {
+    through_protection_percent: 78,
+    through_block_percent: 26,
+    ..PLAIN
 };
 
 impl Weapon {
@@ -179,6 +229,16 @@ impl Weapon {
             Self::Claws => &CLAWS,
             Self::Katana => &KATANA,
             Self::Tonfas => &TONFAS,
+            Self::Fans => &FANS,
+            Self::Gada => &GADA,
+            Self::Rapier => &RAPIER,
+            Self::Chain => &CHAIN,
+            Self::Sickles => &SICKLES,
+            Self::Halberd => &HALBERD,
+            Self::Scimitar => &SCIMITAR,
+            Self::Whip => &WHIP,
+            Self::Crescent => &CRESCENT,
+            Self::Gauntlets => &GAUNTLETS,
         }
     }
 }

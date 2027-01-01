@@ -1,6 +1,7 @@
 use crate::arena::ArenaStage;
 use crate::canvas::{Canvas, light, paint};
 use crate::effects::{BLOOD, DUST, Effects, FIRE, ICE, SAND, SAND_DUST, SPARKS, Shape, direction_of, draw_bomb, place_of};
+use crate::figures::{draw_cage, draw_crescent, draw_crow, draw_hand, draw_petal, draw_star};
 use crate::particles::{Burst, Particles};
 use bevy::prelude::*;
 use fight_core::{FlyingTool, Protection, ProtectionKind, ToolKind};
@@ -130,6 +131,56 @@ pub fn draw_tool(
             draw_bomb(canvas, flight.place, 0.11, age, (age * 9.0).sin() > 0.5);
             particles.flame(flight.place + Vec3::Y * 0.15, SPARKS, 0.05, puffs);
         }
+        ToolKind::HairPin => {
+            flight.draw_blade(canvas, 0.16, 0.014, color);
+            draw_petal(canvas, flight.place - along * 0.16, age * 12.0, 0.06, color, 1.0);
+        }
+        ToolKind::BronzeDisc => {
+            let disc: Vec<_> = (0..=24)
+                .map(|step| {
+                    let turn = step as f32 / 24.0 * TAU;
+                    (flight.point(0.24, turn), 0.045, paint(LinearRgba::rgb(0.05, 0.022, 0.006), 1.0))
+                })
+                .collect();
+            canvas.ribbon(&disc);
+            flight.draw_wheel(canvas, 6, 0.22, 0.17, age * 24.0, color);
+        }
+        ToolKind::StarShard => draw_star(canvas, flight.place, 0.17, age * 11.0, color, 1.0),
+        ToolKind::Manacle => {
+            for side in [-1.0, 1.0] {
+                let middle = flight.point(0.13, age * 19.0) * 0.5 + flight.point(0.13 * side, age * 19.0) * 0.5;
+                let cuff: Vec<_> = (0..=12)
+                    .map(|step| {
+                        let (sine, cosine) = (step as f32 / 12.0 * TAU).sin_cos();
+                        (middle + (canvas.right * cosine + canvas.up * sine) * 0.07, 0.02, paint(STEEL, 1.0))
+                    })
+                    .collect();
+                canvas.ribbon(&cuff);
+            }
+            canvas.disc(flight.place, 0.2, light(color, 0.4));
+        }
+        ToolKind::Feather => {
+            flight.draw_blade(canvas, 0.17, 0.035, color);
+            canvas.streak(flight.place - along * 0.17, flight.place + along * 0.15, 0.007, light(RIM, 0.8));
+        }
+        ToolKind::Javelin => {
+            canvas.streak(flight.place - along * 0.95, flight.place, 0.022, paint(STEEL, 1.0));
+            flight.draw_blade(canvas, 0.24, 0.05, color);
+        }
+        ToolKind::OilLamp => {
+            flight.draw_ball(canvas, 0.1, color);
+            canvas.ribbon(&[(flight.place, 0.07, paint(STEEL, 1.0)), (flight.place + along * 0.2 + Vec3::Y * 0.06, 0.022, paint(STEEL, 1.0))]);
+            particles.flame(flight.place + along * 0.2 + Vec3::Y * 0.1, color, 0.09, puffs * 2);
+        }
+        ToolKind::FangDart => {
+            canvas.ribbon(&[(flight.place - along * 0.14, 0.03, light(RIM, 0.7)), (flight.place - Vec3::Y * 0.02, 0.026, light(RIM, 0.9)), (flight.place + along * 0.16 - Vec3::Y * 0.06, 0.0, light(color, 1.0))]);
+            particles.smoke(flight.place, LinearRgba::rgb(0.03, 0.16, 0.02), 0.08, puffs);
+        }
+        ToolKind::MoonBlade => {
+            let (sine, cosine) = (age * 23.0).sin_cos();
+            draw_crescent(canvas, flight.place, along * cosine + flight.across * sine, flight.across * cosine - along * sine, 0.2, color, 1.0);
+        }
+        ToolKind::PrayerBead => flight.draw_ball(canvas, 0.055, color),
         ToolKind::SlingStone => flight.draw_ball(canvas, 0.08, DUST),
         ToolKind::IronBall => {
             flight.draw_ball(canvas, 0.15, color);
@@ -163,6 +214,19 @@ pub fn show_ward_rising(protection: ProtectionKind, feet: Vec3, color: LinearRgb
             }
         }
         ProtectionKind::BloodPact => effects.add(Shape::Pillar { width: 0.3 }, feet, BLOOD, 0.4),
+        ProtectionKind::PetalVeil => effects.add(Shape::Petals { seed: feet.x, reach: 1.3 }, feet + Vec3::Y, color, 0.6),
+        ProtectionKind::WarCry => {
+            for (reach, seconds) in [(1.6, 0.35), (3.0, 0.55), (4.5, 0.75)] {
+                effects.add(Shape::FloorRing { reach }, feet, color, seconds);
+            }
+        }
+        ProtectionKind::StarWard | ProtectionKind::MoonVeil | ProtectionKind::InnerPeace => effects.add(Shape::Pillar { width: 0.35 }, feet, color, 0.45),
+        ProtectionKind::FeatherCloak => {
+            effects.add(Shape::Crows { seed: feet.x }, feet + Vec3::Y * 1.1, color, 0.6);
+            particles.smoke(feet + Vec3::Y, LinearRgba::BLACK, 0.8, 26);
+        }
+        ProtectionKind::ThickHide => particles.smoke(feet, DUST, 0.7, 14),
+        ProtectionKind::SmokeForm => particles.smoke(feet + Vec3::Y * 0.7, LinearRgba::rgb(0.01, 0.05, 0.1), 0.8, 24),
         _ => {}
     }
     particles.burst(
@@ -347,6 +411,92 @@ pub fn draw_ward(
                 let (sine, cosine) = (charge as f32 / 4.0 * TAU + clock * 1.1).sin_cos();
                 let place = middle + Vec3::new(cosine * 0.55, 0.25, sine * 0.55);
                 draw_bomb(canvas, place, 0.065, clock, (clock * 5.0 + charge as f32).sin() > 0.4);
+            }
+        }
+        ProtectionKind::PetalVeil => {
+            for petal in 0..22 {
+                let share = petal as f32 / 22.0;
+                let (sine, cosine) = (share * TAU * 3.0 + clock * 4.0).sin_cos();
+                let place = feet + Vec3::new(cosine * 0.74, 0.1 + share * 1.75, sine * 0.74);
+                draw_petal(canvas, place, clock * 5.0 + petal as f32, 0.07, color, strength);
+            }
+        }
+        ProtectionKind::WarCry => {
+            for beat in 0..3 {
+                let share = (clock * 1.3 + beat as f32 / 3.0).fract();
+                canvas.floor_ring(feet, 0.5 + share * 1.0, 0.06, light(color, 0.9 * (1.0 - share) * strength));
+            }
+            draw_bubble(canvas, middle, 1.0, color, 0.6 * strength);
+        }
+        ProtectionKind::StarWard => {
+            for star in 0..6 {
+                let turn = star as f32 / 6.0 * TAU + clock * 1.4;
+                let (sine, cosine) = turn.sin_cos();
+                let place = middle + Vec3::new(cosine * 0.85, (turn * 2.0).sin() * 0.35, sine * 0.85);
+                draw_star(canvas, place, 0.13, clock * 3.0 + star as f32, color, strength);
+            }
+            draw_orbit(canvas, middle, 0.85, clock * 1.4, 0.0, TAU, 0.02, light(color, 0.6 * strength));
+            draw_bubble(canvas, middle, 1.05, color, 0.8 * strength);
+        }
+        ProtectionKind::IronCell => draw_cage(canvas, feet, 0.72, 0.9, color, strength),
+        ProtectionKind::FeatherCloak => {
+            for crow in 0..7 {
+                let turn = clock * 6.0 + crow as f32 * TAU / 7.0;
+                let (sine, cosine) = turn.sin_cos();
+                let place = middle + Vec3::new(cosine * 0.7, (crow as f32 * 1.7).sin() * 0.6, sine * 0.7);
+                draw_crow(canvas, place, Vec3::new(-sine, 0.1, cosine), clock * 24.0 + crow as f32, 0.24, color, strength);
+            }
+            let place = around(particles, 0.4);
+            particles.smoke(place, LinearRgba::BLACK, 0.5, puffs * 2);
+        }
+        ProtectionKind::ThickHide => {
+            for plate in 0..9 {
+                let turn = plate as f32 / 9.0 * TAU + clock * 0.4;
+                let (sine, cosine) = turn.sin_cos();
+                let place = middle + Vec3::new(cosine * 0.62, (plate as f32 * 2.3).sin() * 0.5, sine * 0.62);
+                let across = Vec3::new(-sine, 0.0, cosine) * 0.15;
+                let shade = light(color, 0.55 * strength);
+                canvas.sheet(&[(place + Vec3::Y * 0.17, place + Vec3::Y * 0.17, shade), (place - across, place + across, shade), (place - Vec3::Y * 0.17, place - Vec3::Y * 0.17, shade)]);
+            }
+        }
+        ProtectionKind::SmokeForm => {
+            for swirl in 0..5 {
+                let turn = clock * 4.5 + swirl as f32 * 1.3;
+                draw_orbit(canvas, feet + Vec3::Y * (0.2 + swirl as f32 * 0.36), 0.66, turn, 0.25, 3.4, 0.1, light(color, 0.5 * strength));
+            }
+            let place = around(particles, 0.5);
+            particles.smoke(place, LinearRgba::rgb(0.01, 0.045, 0.09), 0.3, puffs);
+            let ember = feet + Vec3::new(particles.spread() * 0.4, 0.1, particles.spread() * 0.4);
+            particles.flame(ember, color, 0.14, puffs);
+        }
+        ProtectionKind::ScaleSkin => {
+            for row in 0..5 {
+                for scale in 0..8 {
+                    let turn = (scale as f32 + row as f32 * 0.5) / 8.0 * TAU + clock * 0.7;
+                    let (sine, cosine) = turn.sin_cos();
+                    let top = feet + Vec3::new(cosine * 0.64, 0.45 + row as f32 * 0.32, sine * 0.64);
+                    let across = Vec3::new(-sine, 0.0, cosine) * 0.12;
+                    let shade = light(color, 0.45 * strength);
+                    canvas.ribbon(&[(top - across, 0.012, shade), (top - Vec3::Y * 0.16, 0.02, shade), (top + across, 0.012, shade)]);
+                }
+            }
+            let place = around(particles, 0.6);
+            particles.smoke(place, LinearRgba::rgb(0.03, 0.16, 0.02), 0.2, puffs);
+        }
+        ProtectionKind::MoonVeil => {
+            let (right, up) = (canvas.right, canvas.up);
+            draw_crescent(canvas, middle + up * 0.1, right, up, 1.05, color, 0.55 * strength);
+            for drape in 0..4 {
+                draw_orbit(canvas, middle, 0.8, clock * 1.8 + drape as f32 * TAU / 4.0, 0.8, 1.9, 0.035, light(color, 0.8 * strength));
+            }
+        }
+        ProtectionKind::InnerPeace => {
+            let (right, up) = (canvas.right, canvas.up);
+            draw_bubble(canvas, middle, 1.05, color, 0.8 * strength);
+            draw_hand(canvas, middle + up * 1.25, right, up, 0.26, color, 0.7 * strength);
+            for bead in 0..14 {
+                let (sine, cosine) = (bead as f32 / 14.0 * TAU + clock * 0.9).sin_cos();
+                canvas.disc(middle + Vec3::new(cosine * 0.8, 0.12 * (bead as f32).sin(), sine * 0.8), 0.045, light(color, 1.1 * strength));
             }
         }
         ProtectionKind::SmokeBomb => {

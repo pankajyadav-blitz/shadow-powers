@@ -1,5 +1,6 @@
 use crate::arena::ArenaStage;
 use crate::canvas::{Canvas, light, paint};
+use crate::figures::{draw_cage, draw_chain, draw_crescent, draw_crow, draw_hand, draw_petal, draw_snake, draw_star};
 use crate::particles::{Burst, Particles};
 use crate::session::FightRoom;
 use crate::sounds::{Sound, SoundBoard, power_sound};
@@ -8,7 +9,7 @@ use crate::ward_effects::{draw_tool, draw_ward, show_ward_rising};
 use crate::warriors::WarriorStage;
 use bevy::prelude::*;
 use fight_core::fighter::{CAST_CHARGE_CENTITICKS, SUPER_CHARGE_CENTITICKS};
-use fight_core::powers::BEAM_LENGTH_UM;
+use fight_core::powers::{BEAM_LENGTH_UM, STAR_FALLS_MS};
 use fight_core::{ActivePower, FightEvent, Fighter, FighterState, Ground, Heading, HitSource, PowerKind, StrikeKind, ProtectionKind, Weapon};
 use std::f32::consts::TAU;
 
@@ -36,6 +37,15 @@ pub enum Shape {
     ClawMarks { tilt: f32 },
     /// Splinters of light that shoot away from a heavy blow.
     Splinters { push: Vec3, seed: f32, reach: f32 },
+    Petals { seed: f32, reach: f32 },
+    Crows { seed: f32 },
+    /// Strikes up from the floor at the middle of a fighter.
+    Snake { root: Vec3 },
+    Moon { reach: f32, turn: f32 },
+    Palm { reach: f32, tilt: f32 },
+    Star { from: Vec3 },
+    /// Jagged lines that run over the floor.
+    Cracks { seed: f32, reach: f32 },
 }
 
 struct Lingering {
@@ -142,7 +152,7 @@ fn react_to_moments(
             FightEvent::PowerStarted { power, .. } => reaction.sounds.play(if power.is_super() { Sound::SuperCharge } else { Sound::Charge }),
             FightEvent::PowerReleased { power, player } => {
                 reaction.sounds.play(power_sound(power));
-                if matches!(power, PowerKind::Shockwave | PowerKind::TideWave | PowerKind::SunFlare | PowerKind::SandBlast | PowerKind::TigerHunt) {
+                if matches!(power, PowerKind::Shockwave | PowerKind::TideWave | PowerKind::SunFlare | PowerKind::SandBlast | PowerKind::TigerHunt | PowerKind::FlameWave | PowerKind::SpiritPalm | PowerKind::Earthquake) {
                     reaction.shake(0.9);
                 }
                 if power == PowerKind::SandBlast {
@@ -567,6 +577,100 @@ impl Reaction<'_> {
                 self.effects.add(Shape::Ring { reach: 1.3 }, chest, color, 0.35);
                 let tilt = self.particles.spread();
                 self.effects.add(Shape::Slash { tilt }, chest, color, 0.22);
+            }
+            PowerKind::BlossomRing | PowerKind::PetalStorm => {
+                let seed = self.particles.chance() * 100.0;
+                let reach = if power == PowerKind::BlossomRing { 2.6 } else { 1.5 };
+                self.effects.add(Shape::Petals { seed, reach }, chest, color, 0.75);
+                self.effects.add(Shape::FloorRing { reach }, floor, color, 0.5);
+                let tilt = self.particles.spread();
+                self.effects.add(Shape::Slash { tilt }, chest, color, 0.2);
+            }
+            PowerKind::WarDrum | PowerKind::ThunderDrums => {
+                let reach = if power == PowerKind::WarDrum { 3.3 } else { 1.9 };
+                for (share, seconds) in [(1.0, 0.42), (0.72, 0.34), (0.45, 0.26)] {
+                    self.effects.add(Shape::FloorRing { reach: reach * share }, floor, color, seconds);
+                }
+                self.effects.add(Shape::Ring { reach: 1.1 }, chest, color, 0.25);
+                for side in 0..8 {
+                    let (sine, cosine) = (side as f32 / 8.0 * TAU).sin_cos();
+                    self.particles.smoke(floor + Vec3::new(cosine, 0.08, sine) * reach * 0.6, DUST, 0.35, 2);
+                }
+            }
+            PowerKind::FallingStar | PowerKind::MeteorShower => {
+                if power == PowerKind::MeteorShower {
+                    let from = Vec3::new(self.particles.spread() * 2.0, 6.0, self.particles.spread() * 2.0);
+                    self.effects.add(Shape::Star { from }, floor, color, 0.28);
+                }
+                let seed = self.particles.chance() * 100.0;
+                self.effects.add(Shape::Splinters { push: Vec3::Y, seed, reach: 1.5 }, floor, color, 0.35);
+                self.effects.add(Shape::Cracks { seed, reach: 1.1 }, floor, color, 0.9);
+                self.effects.add(Shape::FloorRing { reach: 1.7 }, floor, color, 0.45);
+                self.particles.flame(floor + Vec3::Y * 0.2, color, 0.4, 16);
+                self.particles.burst(
+                    floor,
+                    color,
+                    Burst {
+                        count: 60,
+                        speed: 5.5,
+                        upward: 2.6,
+                        gravity: 6.0,
+                        ..default()
+                    },
+                );
+                self.particles.smoke(floor, DUST, 0.5, 8);
+            }
+            PowerKind::IronCage => {
+                self.effects.add(Shape::Ring { reach: 0.9 }, chest, SPARKS, 0.25);
+                self.particles.burst(
+                    chest,
+                    SPARKS,
+                    Burst {
+                        count: 44,
+                        speed: 5.0,
+                        ..default()
+                    },
+                );
+            }
+            PowerKind::CrowFlock | PowerKind::CrowStorm => {
+                let seed = self.particles.chance() * 100.0;
+                self.effects.add(Shape::Crows { seed }, chest, color, 0.5);
+                self.particles.smoke(chest, LinearRgba::BLACK, 0.45, 7);
+                let tilt = self.particles.spread();
+                self.effects.add(Shape::ClawMarks { tilt }, chest, color, 0.2);
+            }
+            PowerKind::Earthquake => {
+                let seed = self.particles.chance() * 100.0;
+                self.effects.add(Shape::Cracks { seed, reach: 2.3 }, floor, color, 1.1);
+                self.effects.add(Shape::FloorRing { reach: 2.6 }, floor, DUST, 0.5);
+                self.particles.smoke(floor + Vec3::Y * 0.1, DUST, 0.7, 16);
+                self.throw_rocks(floor, 9);
+            }
+            PowerKind::WishingFire | PowerKind::FlameWave => {
+                self.effects.add(Shape::Pillar { width: 0.3 }, floor, color, 0.3);
+                self.effects.add(Shape::FloorRing { reach: 1.5 }, floor, color, 0.4);
+                self.particles.flame(floor + Vec3::Y * 0.4, color, 0.5, 26);
+                self.particles.flame(chest, FIRE, 0.35, 10);
+            }
+            PowerKind::SnakePit | PowerKind::VenomSpit => {
+                for _ in 0..2 {
+                    let (sine, cosine) = (self.particles.chance() * TAU).sin_cos();
+                    let root = floor + Vec3::new(cosine, 0.0, sine) * 1.15;
+                    self.effects.add(Shape::Snake { root }, chest, color, 0.42);
+                }
+                self.particles.smoke(floor + Vec3::Y * 0.4, LinearRgba::rgb(0.03, 0.16, 0.02), 0.5, 7);
+            }
+            PowerKind::MoonArc | PowerKind::MoonFall => {
+                let turn = self.particles.chance() * TAU;
+                self.effects.add(Shape::Moon { reach: 0.95, turn }, chest, color, 0.35);
+                self.effects.add(Shape::Pillar { width: 0.2 }, floor, color, 0.3);
+                self.effects.add(Shape::FloorRing { reach: 1.5 }, floor, color, 0.4);
+            }
+            PowerKind::SpiritPalm | PowerKind::ThousandPalms => {
+                let tilt = self.particles.spread() * 0.7;
+                let aside = Vec3::new(self.particles.spread(), self.particles.spread(), self.particles.spread()) * 0.3;
+                self.effects.add(Shape::Palm { reach: 0.62, tilt }, chest + aside, color, 0.24);
+                self.effects.add(Shape::Ring { reach: 0.7 }, chest + aside, color, 0.22);
             }
             _ => {
                 let tilt = self.particles.spread();
@@ -1119,6 +1223,173 @@ fn draw(&self, canvas: &mut Canvas, particles: &mut Particles, arena: &mut Arena
                 draw_bomb(canvas, bomb_place, 0.13, age, fall > 0.7);
             }
         }
+        PowerKind::PetalStorm => {
+            let eye = place_of(target.spot, 0);
+            for petal in 0..46 {
+                let share = petal as f32 / 46.0;
+                let (sine, cosine) = (share * TAU * 5.0 + age * (5.0 + share * 3.0)).sin_cos();
+                let reach = 0.85 + 0.35 * (petal as f32 * 2.3).sin();
+                let petal_place = eye + Vec3::new(cosine * reach, 0.15 + share * 2.1, sine * reach);
+                draw_petal(canvas, petal_place, age * 7.0 + petal as f32, 0.085, color, 0.9);
+            }
+            arena.shine(eye + Vec3::Y, color, 9.0);
+        }
+        PowerKind::FallingStar => {
+            let share = (age / (STAR_FALLS_MS as f32 / 1000.0)).min(1.0);
+            canvas.floor_ring(floor + Vec3::Y * 0.035, 1.25, 0.05, light(color, 0.35 + share * 0.9));
+            canvas.floor_ring(floor + Vec3::Y * 0.035, 1.25 * (1.0 - share).max(0.05), 0.035, light(color, 0.9));
+            let sky = floor + Vec3::new(1.6, 7.5, -1.2);
+            let star = sky.lerp(floor, share * share);
+            canvas.ribbon(&[(star + (sky - floor).normalize() * 1.9 * share, 0.0, light(color, 0.0)), (star, 0.2, light(color, 0.9))]);
+            draw_star(canvas, star, 0.5, age * 5.0, color, 1.0);
+            arena.shine(star, color, 22.0 * share);
+        }
+        PowerKind::MeteorShower => {
+            let sky = place_of(target.spot, 3_200_000);
+            for star in 0..6 {
+                let (sine, cosine) = (star as f32 * 1.05 + age * 0.8).sin_cos();
+                draw_star(canvas, sky + Vec3::new(cosine * 1.5, sine * 0.3, sine * 1.5), 0.16, age * 4.0 + star as f32, color, 0.8);
+            }
+        }
+        PowerKind::Shackle => {
+            draw_chain(canvas, hand, place, 0.12, color);
+            for cuff in [-1.0f32, 1.0] {
+                let middle = place + across * cuff * 0.1;
+                let ring: Vec<_> = (0..=14)
+                    .map(|step| {
+                        let (sine, cosine) = (step as f32 / 14.0 * TAU).sin_cos();
+                        (middle + (canvas.right * cosine + canvas.up * sine) * 0.095, 0.026, paint(LinearRgba::rgb(0.01, 0.01, 0.012), 1.0))
+                    })
+                    .collect();
+                canvas.ribbon(&ring);
+            }
+            canvas.disc(place, 0.34, light(color, 0.5));
+            particles.burst(place, SPARKS, Burst { count: puffs, speed: 1.2, radius: 0.014, lifetime_seconds: 0.25, ..default() });
+            arena.shine(place, color, 7.0);
+        }
+        PowerKind::IronCage => {
+            let eye = place_of(target.spot, 0);
+            draw_cage(canvas, eye, 0.95, (age * 5.0).min(1.0), color, 1.0);
+            arena.shine(eye + Vec3::Y, SPARKS, 6.0);
+        }
+        PowerKind::CrowFlock => {
+            for crow in 0..9 {
+                let phase = crow as f32 * 2.1;
+                let offset = across * (phase + age * 3.0).sin() * 0.42 + Vec3::Y * (phase * 1.7 + age * 4.0).sin() * 0.34 - ahead * (crow as f32 * 0.11);
+                draw_crow(canvas, place + offset, ahead, age * 24.0 + phase, 0.25, color, 1.0);
+            }
+            particles.smoke(place, LinearRgba::BLACK, 0.2, puffs);
+            arena.shine(place, color, 7.0);
+        }
+        PowerKind::CrowStorm => {
+            let eye = place_of(target.spot, 0);
+            for crow in 0..18 {
+                let turn = age * 5.5 + crow as f32 * TAU / 18.0;
+                let (sine, cosine) = turn.sin_cos();
+                let reach = 1.05 + 0.3 * (crow as f32 * 1.9).sin();
+                let way = Vec3::new(-sine, 0.0, cosine);
+                let perch = eye + Vec3::new(cosine * reach, 0.5 + 1.5 * (crow as f32 * 0.37).fract(), sine * reach);
+                draw_crow(canvas, perch, way, age * 26.0 + crow as f32, 0.27, color, 1.0);
+            }
+            arena.shine(eye + Vec3::Y, color, 8.0);
+        }
+        PowerKind::Stampede => {
+            let head = floor + Vec3::Y * 1.05 + ahead * 0.5;
+            for side in [-1.0, 1.0] {
+                let root = head + across * side * 0.3 - Vec3::Y * 0.1;
+                for (width, shade) in [(0.14, light(color, 0.5)), (0.065, light(LinearRgba::rgb(1.3, 1.25, 1.0), 0.8))] {
+                    canvas.ribbon(&[(root, width, shade), (root + ahead * 0.5 + across * side * 0.16 - Vec3::Y * 0.1, width * 0.7, shade), (root + ahead * 0.85 + Vec3::Y * 0.22, 0.0, shade)]);
+                }
+            }
+            particles.smoke(floor + Vec3::Y * 0.15, DUST, 0.6, puffs * 4);
+            arena.shine(head, color, 8.0);
+        }
+        PowerKind::FlameWave => {
+            for tongue in -4..=4 {
+                let share = tongue as f32 / 4.0;
+                let root = floor + across * share * 1.05 - ahead * share * share * 0.35;
+                let height = (0.95 - share * share * 0.35) * (1.0 + 0.2 * (age * 31.0 + tongue as f32 * 1.9).sin());
+                let bend = ahead * 0.3 + across * (age * 17.0 + tongue as f32).sin() * 0.08;
+                for (width, shade) in [(0.26, light(color, 0.5)), (0.13, light(FIRE, 0.9)), (0.05, light(LinearRgba::rgb(1.6, 1.2, 0.6), 0.9))] {
+                    canvas.ribbon(&[(root, width, shade), (root + Vec3::Y * height * 0.55 - bend * 0.3, width * 0.8, shade), (root + Vec3::Y * height + bend, 0.0, shade)]);
+                }
+                particles.flame(root + Vec3::Y * 0.2, color, 0.14, usize::from(tongue % 2 == 0) * puffs);
+            }
+            arena.shine(floor + Vec3::Y * 0.5, color, 18.0);
+        }
+        PowerKind::WishingFire => {
+            let eye = place_of(target.spot, 0);
+            let spirit = eye + Vec3::Y * 3.0;
+            let tail: Vec<_> = (0..=12)
+                .map(|step| {
+                    let share = step as f32 / 12.0;
+                    let sway = (share * 6.0 - age * 6.0).sin() * 0.3 * (1.0 - share);
+                    (eye + Vec3::Y * (0.2 + share * 2.6) + canvas.right * sway, 0.06 + share * 0.34, light(color, 0.2 + share * 0.3))
+                })
+                .collect();
+            canvas.ribbon(&tail);
+            canvas.disc(spirit, 0.75, light(color, 0.6));
+            canvas.disc(spirit + Vec3::Y * 0.1, 0.3, paint(LinearRgba::rgb(0.004, 0.012, 0.03), 1.0));
+            for eye_side in [-0.09, 0.09] {
+                canvas.disc(spirit + canvas.right * eye_side + canvas.up * 0.15, 0.05, light(LinearRgba::rgb(1.6, 1.4, 0.7), 1.2));
+            }
+            particles.flame(eye, color, 0.4, puffs * 2);
+            arena.shine(spirit, color, 14.0);
+        }
+        PowerKind::VenomSpit => {
+            draw_snake(canvas, place - ahead * 1.1 - Vec3::Y * 0.1, place + ahead * 0.15, age * 24.0, color, 0.9);
+            canvas.disc(place, 0.26, light(color, 0.9));
+            canvas.disc(place, 0.12, light(LinearRgba::rgb(0.9, 1.5, 0.7), 1.0));
+            particles.spray(place, color, Burst { count: puffs * 2, speed: 0.8, gravity: 7.0, radius: 0.03, lifetime_seconds: 0.5, ..default() });
+            arena.shine(place, color, 9.0);
+        }
+        PowerKind::SnakePit => {
+            let eye = place_of(target.spot, 30_000);
+            for snake in 0..6 {
+                let turn = snake as f32 / 6.0 * TAU + age * 0.9;
+                let (sine, cosine) = turn.sin_cos();
+                let root = eye + Vec3::new(cosine, 0.0, sine) * 1.35;
+                let sway = Vec3::new(-sine, 0.0, cosine) * (age * 6.0 + snake as f32).sin() * 0.18;
+                draw_snake(canvas, root, root + Vec3::Y * 0.75 - Vec3::new(cosine, 0.0, sine) * 0.3 + sway, age * 7.0 + snake as f32, color, 0.9);
+            }
+            canvas.floor_ring(eye, 1.35, 0.06, light(color, 0.7));
+            arena.shine(eye + Vec3::Y * 0.5, color, 8.0);
+        }
+        PowerKind::MoonArc => {
+            let (sine, cosine) = (age * 17.0).sin_cos();
+            let (inward, upward) = (ahead * cosine + across * sine, across * cosine - ahead * sine);
+            draw_crescent(canvas, place, inward, upward, 0.55, color, 1.0);
+            particles.burst(place, color, Burst { count: puffs * 2, speed: 0.8, gravity: 0.0, radius: 0.018, ..default() });
+            arena.shine(place, color, 14.0);
+        }
+        PowerKind::MoonFall => {
+            let sky = place_of(target.spot, 3_000_000);
+            let strength = (age * 3.0).min(1.0);
+            canvas.disc(sky, 1.5, light(color, 0.5 * strength));
+            canvas.disc(sky, 0.95, light(LinearRgba::rgb(1.0, 1.05, 1.2), 0.9 * strength));
+            canvas.disc(sky + canvas.right * 0.22 + canvas.up * 0.1, 0.22, paint(LinearRgba::rgb(0.45, 0.5, 0.62), 0.35 * strength));
+            canvas.streak(sky, place_of(target.spot, 0), 0.9, light(color, 0.12 * strength));
+            arena.shine(sky, color, 20.0 * strength);
+        }
+        PowerKind::SpiritPalm => {
+            let strength = (1.3 - age * 2.2).clamp(0.2, 1.0);
+            let side = across * if across.dot(canvas.right) < 0.0 { -1.0 } else { 1.0 };
+            for (behind, share) in [(0.5, 0.25), (0.25, 0.5), (0.0, 1.0)] {
+                draw_hand(canvas, place - ahead * behind, side, Vec3::Y, 0.85, color, strength * share);
+            }
+            particles.smoke(floor + Vec3::Y * 0.1, DUST, 0.3, puffs);
+            arena.shine(place, color, 20.0 * strength);
+        }
+        PowerKind::ThousandPalms => {
+            let eye = place_of(target.spot, 1_050_000);
+            for palm in 0..8 {
+                let (sine, cosine) = (palm as f32 / 8.0 * TAU + age * 1.5).sin_cos();
+                let palm_place = eye + (canvas.right * cosine + canvas.up * sine * 0.9) * 1.25;
+                draw_hand(canvas, palm_place, canvas.right, canvas.up, 0.34, color, 0.5);
+            }
+            arena.shine(eye, color, 12.0);
+        }
+        PowerKind::ThunderDrums | PowerKind::Earthquake => arena.shine(place_of(target.spot, 600_000), color, 9.0),
         _ => {}
     }
 }
@@ -1152,6 +1423,11 @@ fn draw_trident(canvas: &mut Canvas, tip: Vec3, direction: Vec3, color: LinearRg
             ]);
         }
     }
+}
+
+/// Every star stands a little differently.
+fn turn_by_place(place: Vec3) -> f32 {
+    place.x * 7.0 + place.z * 3.0
 }
 
 impl Lingering {
@@ -1251,6 +1527,56 @@ impl Lingering {
                         (self.place + way * near, 0.022 * fade, light(self.color, 1.3 * fade)),
                         (self.place + way * far, 0.0, light(self.color, 0.6 * fade)),
                     ]);
+                }
+            }
+            Shape::Petals { seed, reach } => {
+                for petal in 0..26 {
+                    let chance = |step: f32| ((petal as f32 * 12.9898 + seed + step * 41.3).sin() * 43_758.547).fract();
+                    let turn = petal as f32 / 26.0 * TAU + age * (1.4 + chance(1.0) * 0.6);
+                    let distance = reach * (1.0 - fade * fade) * (0.75 + chance(2.0).abs() * 0.3);
+                    let place = self.place + Vec3::new(turn.cos() * distance, chance(3.0) * 0.55 - age * 0.35, turn.sin() * distance);
+                    draw_petal(canvas, place, age * 9.0 + petal as f32, 0.095, self.color, fade.sqrt());
+                }
+            }
+            Shape::Crows { seed } => {
+                for crow in 0..6 {
+                    let (sine, cosine) = (crow as f32 / 6.0 * TAU + seed).sin_cos();
+                    let way = Vec3::new(cosine, 0.55, sine).normalize();
+                    draw_crow(canvas, self.place + way * (0.2 + age * 1.9), way, age * 22.0 + crow as f32, 0.26, self.color, fade.sqrt());
+                }
+            }
+            Shape::Snake { root } => {
+                let reached = (age * 4.0).min(1.0) * (1.0 - ((age - 0.7) / 0.3).clamp(0.0, 1.0));
+                draw_snake(canvas, root, root.lerp(self.place, reached.max(0.05)), age * 12.0, self.color, fade.sqrt());
+            }
+            Shape::Moon { reach, turn } => {
+                let (sine, cosine) = (turn + age * 1.6).sin_cos();
+                let (right, up) = (canvas.right, canvas.up);
+                draw_crescent(canvas, self.place, right * cosine + up * sine, up * cosine - right * sine, reach * (0.7 + age * 0.5), self.color, fade);
+            }
+            Shape::Palm { reach, tilt } => {
+                let (right, up) = ((canvas.right + canvas.up * tilt).normalize(), (canvas.up - canvas.right * tilt).normalize());
+                draw_hand(canvas, self.place, right, up, reach * (0.75 + age * 0.5), self.color, fade);
+            }
+            Shape::Star { from } => {
+                let fall = (self.age_seconds / 0.1).min(1.0);
+                let star = self.place + from * (1.0 - fall);
+                canvas.ribbon(&[(star + from * 0.4, 0.0, light(self.color, 0.0)), (star, 0.16, light(self.color, fade))]);
+                draw_star(canvas, star + Vec3::Y * 0.1, 0.45, turn_by_place(self.place), self.color, fade);
+            }
+            Shape::Cracks { seed, reach } => {
+                for crack in 0..9 {
+                    let chance = |step: usize| ((crack as f32 * 12.9898 + seed + step as f32 * 7.77).sin() * 43_758.547).fract();
+                    let mut turn = crack as f32 / 9.0 * TAU + chance(0) * 0.3;
+                    let mut point = self.place;
+                    let grown = (self.age_seconds / 0.12).min(1.0);
+                    let mut line = vec![(point, 0.06, light(self.color, 1.1 * fade))];
+                    for step in 1..=5 {
+                        turn += chance(step) * 0.55;
+                        point += Vec3::new(turn.cos(), 0.0, turn.sin()) * reach / 5.0 * grown;
+                        line.push((point, 0.05 * (1.0 - step as f32 / 5.0), light(self.color, fade)));
+                    }
+                    canvas.ribbon(&line);
                 }
             }
             Shape::Slash { tilt } => {

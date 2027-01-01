@@ -9,6 +9,7 @@ pub enum Carry {
     EmptyHanded,
     Pair,
     TwoHanded { second_grip_mm: i32 },
+    OneHanded,
     Chained,
 }
 
@@ -168,6 +169,47 @@ static TONFAS: WeaponStyle = on_forearms(
     PairGuard { wrists: [vec3(0.13, 0.03, 0.34), vec3(-0.15, 0.0, 0.24)], elbows_out: 0.15, depth: 0.0, lean: -0.02 },
     [vec3(-0.085, -0.335, -0.022), vec3(0.072, 0.165, 0.022)],
 );
+static FANS: WeaponStyle = style(
+    Carry::Pair, [0.05, 0.37], None, vec3(0.3, 0.75, 0.58), TUCKED_BACK,
+    [vec3(-0.404, -0.235, -0.018), vec3(0.404, 0.378, 0.018)],
+);
+static GADA: WeaponStyle = style(
+    two_handed(260), [0.5, 0.9], Some(vec3(-0.1, -0.33, 0.3)), vec3(-0.06, 0.93, 0.36), ON_THE_SHOULDER,
+    [vec3(-0.178, -0.4, -0.178), vec3(0.178, 0.94, 0.178)],
+);
+static RAPIER: WeaponStyle = style(
+    Carry::OneHanded, [0.2, 1.05], Some(vec3(-0.06, -0.2, 0.44)), vec3(0.1, 0.22, 0.97), TRAILING,
+    [vec3(-0.127, -0.168, -0.068), vec3(0.127, 1.05, 0.068)],
+);
+static CHAIN: WeaponStyle = style(
+    Carry::OneHanded, [0.9, 1.72], Some(vec3(-0.18, -0.12, 0.3)), vec3(-0.2, 0.6, 0.78), TUCKED_BACK,
+    [vec3(-0.14, -0.108, -0.031), vec3(0.07, 1.722, 0.031)],
+);
+static SICKLES: WeaponStyle = style(
+    Carry::Pair, [0.15, 0.47], None, vec3(0.05, 0.72, 0.69), TUCKED_BACK,
+    [vec3(-0.265, -0.118, -0.02), vec3(0.07, 0.474, 0.02)],
+);
+static HALBERD: WeaponStyle = style(
+    two_handed(470), [0.8, 1.39], Some(vec3(-0.08, -0.34, 0.32)), vec3(0.02, 0.42, 0.91), LEVELLED,
+    [vec3(-0.212, -0.85, -0.029), vec3(0.181, 1.39, 0.029)],
+);
+static SCIMITAR: WeaponStyle = style(
+    Carry::OneHanded, [0.1, 0.79], Some(vec3(-0.14, -0.2, 0.34)), vec3(-0.12, 0.78, 0.61), TRAILING,
+    [vec3(-0.095, -0.134, -0.018), vec3(0.218, 0.794, 0.018)],
+);
+static WHIP: WeaponStyle = style(
+    Carry::OneHanded, [1.0, 1.83], Some(vec3(-0.2, -0.16, 0.28)), vec3(-0.24, 0.66, 0.71), TUCKED_BACK,
+    [vec3(-0.08, -0.135, -0.034), vec3(0.058, 1.835, 0.034)],
+);
+static CRESCENT: WeaponStyle = style(
+    Carry::OneHanded, [0.1, 0.47], Some(vec3(-0.1, -0.18, 0.4)), vec3(0.05, 0.9, 0.43), TUCKED_BACK,
+    [vec3(-0.168, -0.47, -0.018), vec3(0.161, 0.47, 0.018)],
+);
+static GAUNTLETS: WeaponStyle = on_forearms(
+    [0.0, 0.13],
+    PairGuard { wrists: [vec3(0.14, -0.04, 0.4), vec3(-0.16, -0.08, 0.28)], elbows_out: 0.35, depth: 0.03, lean: 0.06 },
+    [vec3(-0.091, -0.245, -0.118), vec3(0.108, 0.13, 0.086)],
+);
 
 pub fn style_of(weapon: Weapon) -> &'static WeaponStyle {
     match weapon {
@@ -189,6 +231,16 @@ pub fn style_of(weapon: Weapon) -> &'static WeaponStyle {
         Weapon::Claws => &CLAWS,
         Weapon::Katana => &KATANA,
         Weapon::Tonfas => &TONFAS,
+        Weapon::Fans => &FANS,
+        Weapon::Gada => &GADA,
+        Weapon::Rapier => &RAPIER,
+        Weapon::Chain => &CHAIN,
+        Weapon::Sickles => &SICKLES,
+        Weapon::Halberd => &HALBERD,
+        Weapon::Scimitar => &SCIMITAR,
+        Weapon::Whip => &WHIP,
+        Weapon::Crescent => &CRESCENT,
+        Weapon::Gauntlets => &GAUNTLETS,
     }
 }
 

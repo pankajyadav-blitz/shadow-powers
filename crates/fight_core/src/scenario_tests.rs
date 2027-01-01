@@ -81,11 +81,11 @@ fn a_jab_to_the_head_hits_harder_and_gives_energy() {
     scenario.fight.fighters[0].energy_milli = 0;
     scenario.fight.fighters[1].energy_milli = 0;
     scenario.tap(Buttons::ATTACK, 30);
-    assert_eq!(scenario.health_lost(1), 9100);
+    assert_eq!(scenario.health_lost(1), 6760);
     let energy_over_time_milli = 31 * 1300 / 60;
     let energy = |player: usize| scenario.fight.fighters[player].energy_milli;
-    assert!((energy(0) - 13_650 - energy_over_time_milli).abs() < 60);
-    assert!((energy(1) - 8190 - energy_over_time_milli).abs() < 60);
+    assert!((energy(0) - 10_140 - energy_over_time_milli).abs() < 60);
+    assert!((energy(1) - 6084 - energy_over_time_milli).abs() < 60);
 }
 
 #[test]
@@ -94,11 +94,11 @@ fn blocking_softens_a_jab_but_not_a_heavy() {
     scenario.run(6, NONE, Buttons::BLOCK);
     scenario.run(1, Buttons::ATTACK, Buttons::BLOCK);
     scenario.run(40, NONE, Buttons::BLOCK);
-    assert_eq!(scenario.health_lost(1), 1092);
+    assert_eq!(scenario.health_lost(1), 804);
     let mut scenario = fists_duel(800);
     scenario.run(1, Buttons::ATTACK | Buttons::FORWARD, Buttons::BLOCK);
     scenario.run(60, NONE, Buttons::BLOCK);
-    assert_eq!(scenario.health_lost(1), 19_000);
+    assert_eq!(scenario.health_lost(1), 15_000);
     assert!(
         scenario
             .events
@@ -236,7 +236,7 @@ fn iron_charge_shrugs_off_a_jab() {
     );
     scenario.run(1, Buttons::POWER, Buttons::ATTACK);
     scenario.run(60, NONE, NONE);
-    assert_eq!(scenario.health_lost(0), 5460);
+    assert_eq!(scenario.health_lost(0), 4056);
     assert!(
         scenario
             .events
@@ -292,7 +292,7 @@ fn strikes_that_connect_together_hurt_both_fighters() {
     scenario.run(30, NONE, NONE);
     assert_eq!(
         [scenario.health_lost(0), scenario.health_lost(1)],
-        [9100, 9100]
+        [6760, 6760]
     );
 }
 
@@ -468,7 +468,7 @@ fn a_well_timed_block_parries_and_opens_the_attacker() {
             scenario.run(1, Buttons::BLOCK, NONE);
             ticks += 1;
         }
-        assert_eq!(scenario.health_lost(0), 11_830, "{weapon:?}");
+        assert_eq!(scenario.health_lost(0), 8788, "{weapon:?}");
     }
 }
 

@@ -26,6 +26,16 @@ pub fn describe_fighter(fighter: FighterName) -> FighterDescription {
         FighterName::Bagha => ("Bagha", "bagha", [1.0, 0.27, 0.0], Weapon::Claws),
         FighterName::Nyra => ("Nyra", "nyra", [1.0, 0.03, 0.22], Weapon::Katana),
         FighterName::Otto => ("Otto", "otto", [0.95, 0.85, 0.12], Weapon::Tonfas),
+        FighterName::Hana => ("Hana", "hana", [1.0, 0.36, 0.6], Weapon::Fans),
+        FighterName::Vikram => ("Vikram", "vikram", [1.0, 0.52, 0.1], Weapon::Gada),
+        FighterName::Dhruv => ("Dhruv", "dhruv", [0.36, 0.3, 1.0], Weapon::Rapier),
+        FighterName::Rook => ("Rook", "rook", [0.5, 0.56, 0.5], Weapon::Chain),
+        FighterName::Raven => ("Raven", "raven", [0.34, 0.1, 0.62], Weapon::Sickles),
+        FighterName::Tusk => ("Tusk", "tusk", [0.62, 0.7, 0.2], Weapon::Halberd),
+        FighterName::Djinn => ("Djinn", "djinn", [0.1, 0.62, 1.0], Weapon::Scimitar),
+        FighterName::Naga => ("Naga", "naga", [0.1, 0.9, 0.35], Weapon::Whip),
+        FighterName::Luna => ("Luna", "luna", [0.7, 0.8, 1.0], Weapon::Crescent),
+        FighterName::Tenzin => ("Tenzin", "tenzin", [1.0, 0.72, 0.28], Weapon::Gauntlets),
     };
     FighterDescription {
         name,
@@ -55,6 +65,16 @@ pub fn weapon_label(weapon: Weapon) -> &'static str {
         Weapon::Claws => "Claws",
         Weapon::Katana => "Katana",
         Weapon::Tonfas => "Tonfas",
+        Weapon::Fans => "War fans",
+        Weapon::Gada => "Gada",
+        Weapon::Rapier => "Rapier",
+        Weapon::Chain => "Chain",
+        Weapon::Sickles => "Sickles",
+        Weapon::Halberd => "Halberd",
+        Weapon::Scimitar => "Scimitar",
+        Weapon::Whip => "Whip",
+        Weapon::Crescent => "Crescent blade",
+        Weapon::Gauntlets => "Gauntlets",
     }
 }
 
@@ -79,6 +99,16 @@ pub fn weapon_skill_words(weapon: Weapon) -> (&'static str, &'static str) {
         Weapon::Claws => ("Open wounds", "the opponent goes on bleeding after a hit"),
         Weapon::Katana => ("First cut", "the first hit of every attack does 30 % more damage"),
         Weapon::Tonfas => ("Wall", "blocking costs almost no health and fills your power"),
+        Weapon::Fans => ("Feather step", "quick dodges, and a block that costs little health"),
+        Weapon::Gada => ("Ringing blow", "the opponent's head rings: they stay stunned for longer"),
+        Weapon::Rapier => ("Duellist", "more damage from the tip and right after a parry or a perfect dodge"),
+        Weapon::Chain => ("Short leash", "hits hardly push the opponent away and slow them down"),
+        Weapon::Sickles => ("Harvest", "cuts bleed, and a weak opponent takes more damage"),
+        Weapon::Halberd => ("Gate crusher", "a third of every blow goes through a block, from far away"),
+        Weapon::Scimitar => ("Sand dance", "every hit of a combo is stronger than the one before"),
+        Weapon::Whip => ("Whip crack", "the last part of its long reach hurts most"),
+        Weapon::Crescent => ("Moonlight", "fills your power faster and gives back a little health"),
+        Weapon::Gauntlets => ("Stone breaker", "breaks through protections and through a block"),
     }
 }
 
@@ -115,6 +145,16 @@ pub fn weapon_model(weapon: Weapon) -> Option<&'static str> {
         Weapon::Claws => "claws",
         Weapon::Katana => "katana",
         Weapon::Tonfas => "tonfa",
+        Weapon::Fans => "fans",
+        Weapon::Gada => "gada",
+        Weapon::Rapier => "rapier",
+        Weapon::Chain => "chain",
+        Weapon::Sickles => "sickles",
+        Weapon::Halberd => "halberd",
+        Weapon::Scimitar => "scimitar",
+        Weapon::Whip => "whip",
+        Weapon::Crescent => "crescent",
+        Weapon::Gauntlets => "gauntlets",
     })
 }
 
@@ -152,6 +192,26 @@ pub fn power_label(power: PowerKind) -> &'static str {
         PowerKind::CrimsonBloom => "Crimson bloom",
         PowerKind::TimeBomb => "Time bomb",
         PowerKind::BombRain => "Bomb rain",
+        PowerKind::BlossomRing => "Blossom ring",
+        PowerKind::PetalStorm => "Petal storm",
+        PowerKind::WarDrum => "War drum",
+        PowerKind::ThunderDrums => "Thunder drums",
+        PowerKind::FallingStar => "Falling star",
+        PowerKind::MeteorShower => "Meteor shower",
+        PowerKind::Shackle => "Shackle",
+        PowerKind::IronCage => "Iron cage",
+        PowerKind::CrowFlock => "Crow flock",
+        PowerKind::CrowStorm => "Crow storm",
+        PowerKind::Stampede => "Stampede",
+        PowerKind::Earthquake => "Earthquake",
+        PowerKind::FlameWave => "Flame wave",
+        PowerKind::WishingFire => "Wishing fire",
+        PowerKind::VenomSpit => "Venom spit",
+        PowerKind::SnakePit => "Snake pit",
+        PowerKind::MoonArc => "Moon arc",
+        PowerKind::MoonFall => "Moon fall",
+        PowerKind::SpiritPalm => "Spirit palm",
+        PowerKind::ThousandPalms => "Thousand palms",
     }
 }
 
@@ -188,6 +248,16 @@ pub fn tool_label(tool: ToolKind) -> &'static str {
         ToolKind::BoneBoomerang => "Boomerang",
         ToolKind::BloodNeedle => "Needles",
         ToolKind::FuseBomb => "Bombs",
+        ToolKind::HairPin => "Hairpins",
+        ToolKind::BronzeDisc => "Bronze disc",
+        ToolKind::StarShard => "Star shards",
+        ToolKind::Manacle => "Manacles",
+        ToolKind::Feather => "Feathers",
+        ToolKind::Javelin => "Javelins",
+        ToolKind::OilLamp => "Oil lamps",
+        ToolKind::FangDart => "Fang darts",
+        ToolKind::MoonBlade => "Moon blades",
+        ToolKind::PrayerBead => "Prayer beads",
     }
 }
 
@@ -209,6 +279,16 @@ pub fn protection_label(protection: ProtectionKind) -> &'static str {
         ProtectionKind::TigerRoar => "Tiger roar",
         ProtectionKind::BloodPact => "Blood pact",
         ProtectionKind::BlastVest => "Blast vest",
+        ProtectionKind::PetalVeil => "Petal veil",
+        ProtectionKind::WarCry => "War cry",
+        ProtectionKind::StarWard => "Star ward",
+        ProtectionKind::IronCell => "Iron cell",
+        ProtectionKind::FeatherCloak => "Feather cloak",
+        ProtectionKind::ThickHide => "Thick hide",
+        ProtectionKind::SmokeForm => "Smoke form",
+        ProtectionKind::ScaleSkin => "Scale skin",
+        ProtectionKind::MoonVeil => "Moon veil",
+        ProtectionKind::InnerPeace => "Inner peace",
     }
 }
 
@@ -231,5 +311,15 @@ pub fn protection_words(protection: ProtectionKind) -> &'static str {
         ProtectionKind::TigerRoar => "stuns every opponent close to you",
         ProtectionKind::BloodPact => "hits give you health instead of taking it",
         ProtectionKind::BlastVest => "blows up in the face of whoever hits you",
+        ProtectionKind::PetalVeil => "fast steps, and washes off poison and fire",
+        ProtectionKind::WarCry => "you and your friend stand like rocks",
+        ProtectionKind::StarWard => "sends powers back and fills your energy",
+        ProtectionKind::IronCell => "bars take most of a hit and stop the attacker",
+        ProtectionKind::FeatherCloak => "gone for a moment, with fast steps",
+        ProtectionKind::ThickHide => "nothing knocks you back, for a long time",
+        ProtectionKind::SmokeForm => "fast steps, and it burns whoever hits you",
+        ProtectionKind::ScaleSkin => "poisons whoever hits you and washes off poison",
+        ProtectionKind::MoonVeil => "powers turn into energy and a little health",
+        ProtectionKind::InnerPeace => "gives back health and washes everything off",
     }
 }

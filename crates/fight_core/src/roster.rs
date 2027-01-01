@@ -18,10 +18,20 @@ pub enum FighterName {
     Bagha,
     Nyra,
     Otto,
+    Hana,
+    Vikram,
+    Dhruv,
+    Rook,
+    Raven,
+    Tusk,
+    Djinn,
+    Naga,
+    Luna,
+    Tenzin,
 }
 
 impl FighterName {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 26] = [
         Self::Leo,
         Self::Kai,
         Self::Axel,
@@ -38,6 +48,16 @@ impl FighterName {
         Self::Bagha,
         Self::Nyra,
         Self::Otto,
+        Self::Hana,
+        Self::Vikram,
+        Self::Dhruv,
+        Self::Rook,
+        Self::Raven,
+        Self::Tusk,
+        Self::Djinn,
+        Self::Naga,
+        Self::Luna,
+        Self::Tenzin,
     ];
 
     pub fn power(self) -> PowerKind {
@@ -58,6 +78,16 @@ impl FighterName {
             Self::Bagha => PowerKind::TigerPounce,
             Self::Nyra => PowerKind::BloodDrain,
             Self::Otto => PowerKind::TimeBomb,
+            Self::Hana => PowerKind::BlossomRing,
+            Self::Vikram => PowerKind::WarDrum,
+            Self::Dhruv => PowerKind::FallingStar,
+            Self::Rook => PowerKind::Shackle,
+            Self::Raven => PowerKind::CrowFlock,
+            Self::Tusk => PowerKind::Stampede,
+            Self::Djinn => PowerKind::FlameWave,
+            Self::Naga => PowerKind::VenomSpit,
+            Self::Luna => PowerKind::MoonArc,
+            Self::Tenzin => PowerKind::SpiritPalm,
         }
     }
 
@@ -79,6 +109,16 @@ impl FighterName {
             Self::Bagha => PowerKind::TigerHunt,
             Self::Nyra => PowerKind::CrimsonBloom,
             Self::Otto => PowerKind::BombRain,
+            Self::Hana => PowerKind::PetalStorm,
+            Self::Vikram => PowerKind::ThunderDrums,
+            Self::Dhruv => PowerKind::MeteorShower,
+            Self::Rook => PowerKind::IronCage,
+            Self::Raven => PowerKind::CrowStorm,
+            Self::Tusk => PowerKind::Earthquake,
+            Self::Djinn => PowerKind::WishingFire,
+            Self::Naga => PowerKind::SnakePit,
+            Self::Luna => PowerKind::MoonFall,
+            Self::Tenzin => PowerKind::ThousandPalms,
         }
     }
 }
@@ -103,10 +143,20 @@ pub enum Weapon {
     Claws,
     Katana,
     Tonfas,
+    Fans,
+    Gada,
+    Rapier,
+    Chain,
+    Sickles,
+    Halberd,
+    Scimitar,
+    Whip,
+    Crescent,
+    Gauntlets,
 }
 
 impl Weapon {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 28] = [
         Self::Fists,
         Self::Sword,
         Self::Daggers,
@@ -125,12 +175,31 @@ impl Weapon {
         Self::Claws,
         Self::Katana,
         Self::Tonfas,
+        Self::Fans,
+        Self::Gada,
+        Self::Rapier,
+        Self::Chain,
+        Self::Sickles,
+        Self::Halberd,
+        Self::Scimitar,
+        Self::Whip,
+        Self::Crescent,
+        Self::Gauntlets,
     ];
 
     pub fn is_blade(self) -> bool {
         !matches!(
             self,
-            Self::Fists | Self::Staff | Self::Hammer | Self::Nunchaku | Self::Mace | Self::Tonfas
+            Self::Fists
+                | Self::Staff
+                | Self::Hammer
+                | Self::Nunchaku
+                | Self::Mace
+                | Self::Tonfas
+                | Self::Gada
+                | Self::Chain
+                | Self::Whip
+                | Self::Gauntlets
         )
     }
 }
