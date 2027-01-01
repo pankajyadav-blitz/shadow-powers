@@ -2723,11 +2723,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "fight_core"
-version = "3.0.0"
+version = "4.0.0"
 
 [[package]]
 name = "fight_motion"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "fight_core",
  "glam",
@@ -2737,7 +2737,7 @@ dependencies = [
 
 [[package]]
 name = "fight_net"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "argon2",
  "blake2",
@@ -5107,7 +5107,7 @@ dependencies = [
 
 [[package]]
 name = "shadow_powers"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "bevy",
  "fight_core",
