@@ -19,14 +19,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let surface = normalize(in.world_normal) * select(-1.0, 1.0, is_front);
     let toward_eye = normalize(view.world_position - in.world_position.xyz);
     let edge = 1.0 - abs(dot(surface, toward_eye));
-    let edge_cubed = edge * edge * edge;
+    // A seam that turns away within one point would only flicker, so its edge stays dark.
+    let calm = 1.0 - smoothstep(0.25, 0.9, length(fwidth(surface)));
+    let edge_cubed = edge * edge * edge * calm;
     let from_above = smoothstep(-0.5, 0.9, surface.y);
     let sunlit = smoothstep(0.0, 0.7, dot(surface, look.sun));
     let halfway = normalize(toward_eye + look.sun);
-    let gleam = pow(max(dot(surface, halfway), 0.0), 20.0) * look.sheen;
+    let gleam = pow(max(dot(surface, halfway), 0.0), 20.0) * look.sheen * calm;
     let to_flash = look.flash_place - in.world_position.xyz;
     let flash_gap = dot(to_flash, to_flash);
-    let flash = smoothstep(-0.1, 0.9, dot(surface, to_flash) / sqrt(flash_gap + 1e-4)) * (0.06 + edge * edge) / (0.5 + flash_gap);
+    let flash = smoothstep(-0.1, 0.9, dot(surface, to_flash) / sqrt(flash_gap + 1e-4)) * (0.025 + edge * edge * calm) / (0.5 + flash_gap);
     let light = look.edge_light.rgb * edge_cubed * (0.25 + 0.75 * from_above)
         + look.sun_color * (edge_cubed * sunlit + gleam)
         + look.flash_color.rgb * flash;

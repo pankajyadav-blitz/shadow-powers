@@ -256,26 +256,41 @@ pub static ARENAS: [ArenaDescription; 12] = [
     ArenaDescription {
         name: "Varanasi ghats",
         folder: "varanasi_ghats",
-        weather: weather(1.7, 0.62, 0.1, 0.013, 150, Vec3::new(0.14, 0.16, 0.05), 0.5, true),
+        weather: weather(1.7, 0.62, 0.1, 0.013, 150, Vec3::new(0.14, 0.16, 0.05), 0.5, Sprite::Ember, true),
         mist: LinearRgba::new(0.38, 0.21, 0.36, 0.22),
         shadow_strength: 0.58,
-        highlight_boost: 0.0,
+        sun_color: Vec3::new(1.7, 0.72, 0.5),
+        haze: Haze { color: Vec3::new(0.42, 0.2, 0.3), near: 0.2, far: 0.28 },
+        wetness: 0.25,
+        liquid: 0.5,
+        grading: Grading { contrast: 0.4, saturation: 1.1, shadow_tint: Vec3::new(0.92, 0.9, 1.14), light_tint: Vec3::new(1.07, 1.0, 0.92), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Bamboo forest",
         folder: "bamboo_forest",
-        weather: weather(0.5, 0.48, 0.1, 0.026, 130, Vec3::new(-0.35, -0.4, 0.12), 0.55, false),
+        weather: weather(0.5, 0.48, 0.1, 0.026, 130, Vec3::new(-0.35, -0.4, 0.12), 0.55, Sprite::Leaf, false),
         mist: LinearRgba::new(0.47, 0.54, 0.29, 0.28),
         shadow_strength: 0.52,
         highlight_boost: -0.12,
+        sun_color: Vec3::new(1.45, 1.4, 0.8),
+        haze: Haze { color: Vec3::new(0.5, 0.58, 0.32), near: 0.2, far: 0.3 },
+        wetness: 0.15,
+        grading: Grading { contrast: 0.44, saturation: 1.1, shadow_tint: Vec3::new(0.88, 1.0, 1.04), light_tint: Vec3::new(1.06, 1.02, 0.9), ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Crystal cave",
         folder: "crystal_cave",
-        weather: weather(0.3, 1.5, 1.9, 0.014, 170, Vec3::new(0.06, 0.1, 0.05), 0.5, true),
+        weather: weather(0.3, 1.5, 1.9, 0.014, 170, Vec3::new(0.06, 0.1, 0.05), 0.5, Sprite::Ember, true),
         mist: LinearRgba::new(0.07, 0.3, 0.38, 0.26),
         shadow_strength: 0.58,
         highlight_boost: 0.1,
+        sun_color: Vec3::new(0.6, 1.3, 1.5),
+        haze: Haze { color: Vec3::new(0.08, 0.24, 0.34), near: 0.26, far: 0.36 },
+        wetness: 0.35,
+        grading: Grading { contrast: 0.42, saturation: 1.1, shadow_tint: Vec3::new(0.9, 0.94, 1.12), light_tint: Vec3::new(0.98, 1.01, 1.03), glow_strength: 0.38, ..Grading::PLAIN },
+        ..ArenaDescription::PLAIN
     },
 ];
 

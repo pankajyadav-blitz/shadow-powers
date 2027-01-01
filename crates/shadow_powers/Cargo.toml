@@ -7,7 +7,7 @@ edition.workspace = true
 rehearsal = []
 
 [dependencies]
-wgpu-types = "30"
+wgpu-types = { version = "30", default-features = false }
 bevy = { version = "0.20", default-features = false, features = [
     "std", "async_executor", "multi_threaded", "default_app", "bevy_winit", "x11", "wayland",
     # "3d_bevy_render" without its colour tables, because nobody states a licence for one of them.
