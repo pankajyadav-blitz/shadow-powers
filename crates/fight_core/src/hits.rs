@@ -4,6 +4,7 @@ use crate::ground::{Ground, Heading};
 use crate::powers::PowerKind;
 use crate::protection::Payback;
 use crate::roster::Weapon;
+use crate::skills::skill_behind;
 use crate::tools::ToolKind;
 use crate::units::{centiticks_from_ms, um_from_mm};
 use crate::zones::HitZone;
@@ -12,7 +13,7 @@ const COMBO_HITS_CENTITICKS: i32 = centiticks_from_ms(1200);
 const BLOCKED_HIT_STOP_CENTITICKS: i32 = centiticks_from_ms(40);
 const ABSORBED_HIT_STOP_CENTITICKS: i32 = centiticks_from_ms(30);
 const GUARD_COVERS_ABOVE_PERCENT: i32 = -25;
-const EMPOWERED_DAMAGE_PERCENT: i32 = 130;
+const COUNTER_DAMAGE_PERCENT: i32 = 130;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum HitSource {
@@ -24,7 +25,7 @@ pub enum HitSource {
 }
 
 impl HitSource {
-    fn is_by_hand(self) -> bool {
+    pub(crate) fn is_by_hand(self) -> bool {
         matches!(self, Self::Body | Self::Weapon(_))
     }
 }
@@ -44,6 +45,10 @@ pub(crate) struct Hit {
     pub burn_centiticks: i32,
     pub freeze_centiticks: i32,
     pub poison_centiticks: i32,
+    pub bleed_centiticks: i32,
+    pub slow_centiticks: i32,
+    pub heal_percent: i32,
+    pub reach_um: i32,
     pub knocks_down: bool,
     pub breaks_block: bool,
     pub lifts: bool,
@@ -103,6 +108,10 @@ impl Hit {
             burn_centiticks: 0,
             freeze_centiticks: 0,
             poison_centiticks: 0,
+            bleed_centiticks: 0,
+            slow_centiticks: 0,
+            heal_percent: 0,
+            reach_um: 0,
             knocks_down: false,
             breaks_block: false,
             lifts: false,
@@ -137,26 +146,36 @@ impl Hit {
             victim.facing.agreement_percent(-self.heading) > GUARD_COVERS_ABOVE_PERCENT;
         let is_blocked = victim.is_blocking && !self.breaks_block && is_in_front;
         let is_parried = is_blocked && victim.is_parrying();
+        let skill = skill_behind(self.source, attacker);
+        let skill_percent = skill.map_or(100, |skill| {
+            skill.damage_percent(attacker, victim, self.heading, self.reach_um)
+        });
+        let through_protection_percent = skill.map_or(0, |skill| skill.through_protection_percent);
         let let_through_percent = match (protection, self.source.is_by_hand()) {
             (None, _) => 100,
             (Some(_), _) if self.source == HitSource::Throw => 100,
+            (Some(spec), true) if spec.body_damage_percent > 0 => {
+                spec.body_damage_percent.max(through_protection_percent)
+            }
             (Some(spec), true) => spec.body_damage_percent,
             (Some(spec), false) => spec.power_damage_percent,
         };
         let empowered_percent = if self.source.is_by_hand() && attacker.empowered_centiticks > 0 {
             attacker.empowered_centiticks = 0;
-            EMPOWERED_DAMAGE_PERCENT
+            skill.map_or(COUNTER_DAMAGE_PERCENT, |skill| skill.counter_damage_percent)
         } else {
             100
         };
+        let sharpened = skill.map_or(*self, |skill| skill.sharpen(*self));
         let hit = Hit {
             damage_milli: (i64::from(self.damage_milli)
                 * i64::from(zone.damage_percent())
                 * i64::from(let_through_percent)
                 * i64::from(empowered_percent)
-                / 1_000_000) as i32,
-            stun_centiticks: self.stun_centiticks * zone.stun_percent() / 100,
-            ..*self
+                * i64::from(skill_percent)
+                / 100_000_000) as i32,
+            stun_centiticks: sharpened.stun_centiticks * zone.stun_percent() / 100,
+            ..sharpened
         };
         if let Some(spec) = protection {
             let gained_percent = spec.energy_from_powers_percent;
@@ -180,7 +199,11 @@ impl Hit {
             return outcome;
         }
         if is_blocked {
-            victim.block_hit(&hit, is_parried);
+            victim.block_hit(
+                &hit,
+                is_parried,
+                skill.map(|skill| skill.through_block_percent),
+            );
             if is_parried {
                 victim.become_empowered();
             }
@@ -194,7 +217,8 @@ impl Hit {
             attacker.combo_hits += 1;
             attacker.combo_hits_centiticks = COMBO_HITS_CENTITICKS;
             if !is_power {
-                attacker.gain_energy(hit.damage_milli / 10 * 15);
+                let energy_percent = skill.map_or(100, |skill| skill.energy_percent);
+                attacker.gain_energy(hit.damage_milli / 10 * 15 * energy_percent / 100);
             }
         }
         events.push(FightEvent::Hit {
@@ -214,6 +238,7 @@ impl Hit {
         let hit_stop_centiticks = if is_blocked {
             BLOCKED_HIT_STOP_CENTITICKS
         } else {
+            attacker.gained_health_milli += hit.damage_milli / 100 * hit.heal_percent;
             victim.suffer_hit(&hit, zone, events);
             (centiticks_from_ms(30) + hit.damage_milli * 3 / 100).min(centiticks_from_ms(110))
         };

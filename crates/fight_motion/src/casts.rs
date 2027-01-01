@@ -91,14 +91,14 @@ fn motion_of(power: PowerKind) -> &'static CastMotion {
         Fireball | FireBeam => &FIRE,
         LightningStrike | LightningStorm => &LIGHTNING,
         IceTrail | IceEruption | Shockwave | FallingBoulders => &GROUND,
-        WindBlade | Tornado => &WIND,
+        WindBlade | Tornado | SandBlast | Sandstorm => &WIND,
         PoisonCloud | VenomRain => &POISON,
-        IronCharge | IronStorm => &IRON,
+        IronCharge | IronStorm | TigerPounce | TigerHunt => &IRON,
         ShadowStep | ShadowClones => &SHADOW,
         SunFlare | SolarRain => &SUN,
-        SpiritTrident | TridentRain => &JAVELIN,
+        SpiritTrident | TridentRain | TimeBomb | BombRain => &JAVELIN,
         TideWave | Maelstrom => &TIDE,
-        VoidPull | Eclipse => &VOID,
+        VoidPull | Eclipse | BloodDrain | CrimsonBloom => &VOID,
     }
 }
 

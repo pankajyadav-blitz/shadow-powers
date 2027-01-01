@@ -12,6 +12,7 @@ pub mod powers;
 pub mod protection;
 pub mod random;
 pub mod roster;
+pub mod skills;
 pub mod strikes;
 pub mod throws;
 pub mod tools;
@@ -29,6 +30,7 @@ pub use players::{PLAYERS_MAXIMUM, team_of};
 pub use powers::{ActivePower, PowerKind};
 pub use protection::{Protection, ProtectionKind};
 pub use roster::{FighterName, Weapon};
+pub use skills::WeaponSkill;
 pub use strikes::{StrikeKind, StrikeSpec};
 pub use tools::{FlyingTool, ToolKind};
 pub use zones::HitZone;
@@ -39,5 +41,7 @@ mod battlefield_tests;
 mod match_ending_tests;
 #[cfg(test)]
 mod scenario_tests;
+#[cfg(test)]
+mod skill_tests;
 #[cfg(test)]
 mod throw_and_duck_tests;

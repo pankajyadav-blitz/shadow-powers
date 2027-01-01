@@ -81,6 +81,9 @@ const INPUT_MEMORY_CENTITICKS: i32 = centiticks_from_ms(200);
 const COMBO_WINDOW_CENTITICKS: i32 = centiticks_from_ms(320);
 const BURN_MILLI_PER_S: i32 = 2600;
 const POISON_MILLI_PER_S: i32 = 3400;
+const BLEED_MILLI_PER_S: i32 = 3000;
+pub(crate) const SLOWED_PACE_PERCENT: i32 = 55;
+const HASTENED_PACE_PERCENT: i32 = 130;
 const LIFT_UM_PER_S: i32 = um_from_mm(3200);
 const LIFTED_HEIGHT_UM: i32 = um_from_mm(1250);
 const LIFTED_MAXIMUM_CENTITICKS: i32 = centiticks_from_ms(1800);
@@ -196,6 +199,9 @@ pub struct Fighter {
     pub frozen_centiticks: i32,
     pub burning_centiticks: i32,
     pub poisoned_centiticks: i32,
+    pub bleeding_centiticks: i32,
+    pub slowed_centiticks: i32,
+    pub(crate) gained_health_milli: i32,
     pub combo_hits: u32,
     pub combo_hits_centiticks: i32,
     pub belt: ToolBelt,
@@ -255,6 +261,9 @@ impl Fighter {
             frozen_centiticks: 0,
             burning_centiticks: 0,
             poisoned_centiticks: 0,
+            bleeding_centiticks: 0,
+            slowed_centiticks: 0,
+            gained_health_milli: 0,
             combo_hits: 0,
             combo_hits_centiticks: 0,
             belt: ToolBelt::full(choice.fighter.tool()),
@@ -325,6 +334,21 @@ impl Fighter {
             .is_some_and(|protection| protection.kind.spec().hides)
     }
 
+    fn is_hastened(&self) -> bool {
+        self.protection
+            .is_some_and(|protection| protection.kind.spec().hastens)
+    }
+
+    pub(crate) fn is_in_hit_string(&self) -> bool {
+        self.hits_in_string > 0
+    }
+
+    pub(crate) fn heal(&mut self, healed_milli: i32) {
+        if !self.is_defeated() {
+            self.health_milli = (self.health_milli + healed_milli).min(self.full_health_milli());
+        }
+    }
+
     pub(crate) fn is_dodging(&self) -> bool {
         self.state == FighterState::Dodging && self.is_invincible
     }
@@ -366,8 +390,17 @@ impl Fighter {
     }
 
     pub fn is_armoured(&self) -> bool {
-        self.state == FighterState::Charging
+        self.name.power() == PowerKind::IronCharge && self.state == FighterState::Charging
             || (self.state == FighterState::Cast && self.name.power() == PowerKind::IronCharge)
+    }
+
+    fn is_steady(&self, hit: &Hit) -> bool {
+        self.weapon.skill().is_steady_in_heavy_attacks
+            && hit.source.is_by_hand()
+            && !hit.knocks_down
+            && self
+                .strike
+                .is_some_and(|strike| strike.kind == StrikeKind::HeavyAttack)
     }
 
     fn keeps_footing(&self) -> bool {
@@ -457,6 +490,7 @@ impl Fighter {
         for left_centiticks in [
             &mut self.attack_lock_centiticks,
             &mut self.limping_centiticks,
+            &mut self.slowed_centiticks,
             &mut self.empowered_centiticks,
             &mut self.dodge_rest_centiticks,
         ] {
@@ -507,7 +541,7 @@ impl Fighter {
         if self.combo_hits_centiticks == 0 {
             self.combo_hits = 0;
         }
-        self.suffer_burn_and_poison(centiticks);
+        self.suffer_lasting_wounds(centiticks);
         self.pass_time(centiticks);
         self.note_presses(controls.pressed);
         let held = controls.held;
@@ -557,10 +591,11 @@ impl Fighter {
             within_arena(self.spot + self.velocity.each(|speed| amount_over(speed, centiticks)));
     }
 
-    fn suffer_burn_and_poison(&mut self, centiticks: i32) {
+    fn suffer_lasting_wounds(&mut self, centiticks: i32) {
         for (remaining_centiticks, damage_milli_per_s) in [
             (&mut self.burning_centiticks, BURN_MILLI_PER_S),
             (&mut self.poisoned_centiticks, POISON_MILLI_PER_S),
+            (&mut self.bleeding_centiticks, BLEED_MILLI_PER_S),
         ] {
             if *remaining_centiticks == 0 {
                 continue;
@@ -675,8 +710,14 @@ impl Fighter {
         if self.limping_centiticks > 0 {
             percent = percent * LIMPING_SPEED_PERCENT / 100;
         }
+        if self.slowed_centiticks > 0 {
+            percent = percent * SLOWED_PACE_PERCENT / 100;
+        }
         if self.is_hidden() {
             percent = percent * HIDDEN_PACE_PERCENT / 100;
+        }
+        if self.is_hastened() {
+            percent = percent * HASTENED_PACE_PERCENT / 100;
         }
         (self.facing.times(ahead_um_per_s) + self.facing.left().times(left_um_per_s))
             .scaled(percent, 100)
@@ -811,7 +852,8 @@ impl Fighter {
             self.velocity = self.velocity_toward(Ground::CENTRE, 9, centiticks);
         }
         if self.state_centiticks >= DODGE_CENTITICKS {
-            self.dodge_rest_centiticks = DODGE_REST_CENTITICKS;
+            self.dodge_rest_centiticks =
+                DODGE_REST_CENTITICKS * self.weapon.skill().dodge_rest_percent / 100;
             self.become_free(held);
         }
     }
@@ -866,11 +908,11 @@ impl Fighter {
         if spec.cleanses {
             self.burning_centiticks = 0;
             self.poisoned_centiticks = 0;
+            self.bleeding_centiticks = 0;
+            self.slowed_centiticks = 0;
             self.limping_centiticks = 0;
         }
-        self.health_milli = (self.health_milli
-            + self.full_health_milli() / 100 * spec.heal_percent)
-            .min(self.full_health_milli());
+        self.heal(self.full_health_milli() / 100 * spec.heal_percent);
         self.protection = Some(protection);
     }
 
@@ -1049,6 +1091,7 @@ impl Fighter {
             knocks_down: spec.knocks_down,
             breaks_block: spec.breaks_block,
             is_light: kind.is_light(),
+            reach_um: spec.reach_um,
             ..Hit::new(
                 self.player,
                 victim.player,
@@ -1202,16 +1245,24 @@ impl Fighter {
         });
     }
 
-    pub(crate) fn block_hit(&mut self, hit: &Hit, is_parried: bool) {
+    pub(crate) fn block_hit(
+        &mut self,
+        hit: &Hit,
+        is_parried: bool,
+        weapon_through_block_percent: Option<i32>,
+    ) {
+        let skill = self.weapon.skill();
+        self.gain_energy(hit.damage_milli / 100 * skill.energy_from_blocking_percent);
         if is_parried {
             return;
         }
         let share_percent = if matches!(hit.source, HitSource::Power(_)) {
             30
         } else {
-            12
+            weapon_through_block_percent.unwrap_or(12)
         };
-        self.lose_health_but_live(hit.damage_milli * share_percent / 100);
+        let suffered_percent = share_percent * skill.suffered_when_blocking_percent / 100;
+        self.lose_health_but_live(hit.damage_milli / 100 * suffered_percent);
         self.velocity = hit.heading.times(hit.push_um_per_s / 100 * 70);
     }
 
@@ -1238,10 +1289,15 @@ impl Fighter {
         self.gain_energy(hit.damage_milli / 10 * 9);
         self.burning_centiticks = self.burning_centiticks.max(hit.burn_centiticks);
         self.poisoned_centiticks = self.poisoned_centiticks.max(hit.poison_centiticks);
+        self.bleeding_centiticks = self.bleeding_centiticks.max(hit.bleed_centiticks);
+        self.slowed_centiticks = self.slowed_centiticks.max(hit.slow_centiticks);
+        if let Some(protection) = self.protection {
+            self.heal(damage_milli / 100 * protection.kind.spec().heal_from_hits_percent);
+        }
         if zone == HitZone::Legs {
             self.limping_centiticks = LIMPING_CENTITICKS;
         }
-        if self.keeps_footing() && !self.is_defeated() {
+        if (self.keeps_footing() || self.is_steady(hit)) && !self.is_defeated() {
             return;
         }
         if self.is_defeated() {

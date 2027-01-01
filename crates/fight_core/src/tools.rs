@@ -31,6 +31,10 @@ pub enum ToolKind {
     LotusArrow,
     Harpoon,
     ShadowBlade,
+    SandKnife,
+    BoneBoomerang,
+    BloodNeedle,
+    FuseBomb,
 }
 
 pub struct ToolSpec {
@@ -43,6 +47,11 @@ pub struct ToolSpec {
     pub burn_ms: i32,
     pub freeze_ms: i32,
     pub poison_ms: i32,
+    pub bleed_ms: i32,
+    pub slow_ms: i32,
+    pub heal_percent: i32,
+    pub blast_mm: i32,
+    pub fuse_ms: i32,
     pub carried: i32,
     pub returns: bool,
     pub follows: bool,
@@ -59,6 +68,11 @@ const TOOL: ToolSpec = ToolSpec {
     burn_ms: 0,
     freeze_ms: 0,
     poison_ms: 0,
+    bleed_ms: 0,
+    slow_ms: 0,
+    heal_percent: 0,
+    blast_mm: 0,
+    fuse_ms: 0,
     carried: 3,
     returns: false,
     follows: false,
@@ -156,6 +170,43 @@ static SHADOW_BLADE: ToolSpec = ToolSpec {
     ..TOOL
 };
 
+static SAND_KNIFE: ToolSpec = ToolSpec {
+    count: 2,
+    spread_per_mille: 70,
+    speed_mm_per_s: 15_500,
+    damage_milli: 4200,
+    slow_ms: 1800,
+    ..TOOL
+};
+static BONE_BOOMERANG: ToolSpec = ToolSpec {
+    speed_mm_per_s: 10_000,
+    damage_milli: 6600,
+    bleed_ms: 1000,
+    carried: 2,
+    returns: true,
+    ..TOOL
+};
+static BLOOD_NEEDLE: ToolSpec = ToolSpec {
+    count: 3,
+    spread_per_mille: 45,
+    speed_mm_per_s: 16_500,
+    damage_milli: 2500,
+    heal_percent: 25,
+    ..TOOL
+};
+static FUSE_BOMB: ToolSpec = ToolSpec {
+    speed_mm_per_s: 9_500,
+    damage_milli: 10_500,
+    push_mm_per_s: 3800,
+    stun_ms: 480,
+    burn_ms: 600,
+    blast_mm: 1500,
+    fuse_ms: 750,
+    carried: 2,
+    knocks_down: true,
+    ..TOOL
+};
+
 impl ToolKind {
     pub fn spec(self) -> &'static ToolSpec {
         match self {
@@ -171,6 +222,10 @@ impl ToolKind {
             Self::LotusArrow => &LOTUS_ARROW,
             Self::Harpoon => &HARPOON,
             Self::ShadowBlade => &SHADOW_BLADE,
+            Self::SandKnife => &SAND_KNIFE,
+            Self::BoneBoomerang => &BONE_BOOMERANG,
+            Self::BloodNeedle => &BLOOD_NEEDLE,
+            Self::FuseBomb => &FUSE_BOMB,
         }
     }
 }
@@ -190,6 +245,10 @@ impl FighterName {
             Self::Ishani => ToolKind::LotusArrow,
             Self::Morgan => ToolKind::Harpoon,
             Self::Kaal => ToolKind::ShadowBlade,
+            Self::Zara => ToolKind::SandKnife,
+            Self::Bagha => ToolKind::BoneBoomerang,
+            Self::Nyra => ToolKind::BloodNeedle,
+            Self::Otto => ToolKind::FuseBomb,
         }
     }
 }
@@ -287,6 +346,7 @@ impl FlyingTool {
         centiticks: i32,
         fighters: &[Fighter],
         hits: &mut Vec<Hit>,
+        events: &mut Vec<FightEvent>,
     ) -> bool {
         let spec = self.kind.spec();
         self.age_centiticks += centiticks;
@@ -296,6 +356,18 @@ impl FlyingTool {
         self.spot += self.heading.times(step_um);
         self.height_um += amount_over(self.climb_um_per_s, centiticks);
         if self.height_um < um_from_mm(60) {
+            return false;
+        }
+        if spec.blast_mm > 0 {
+            let meets_somebody = fighters.iter().any(|victim| {
+                are_opponents(victim.player, self.owner)
+                    && victim.can_be_hit()
+                    && self.passes_through(before, step_um, victim)
+            });
+            if !meets_somebody && self.age_centiticks < centiticks_from_ms(spec.fuse_ms) {
+                return true;
+            }
+            self.explode(spec, fighters, hits, events);
             return false;
         }
         for victim in fighters {
@@ -317,6 +389,34 @@ impl FlyingTool {
                 && self.age_centiticks < centiticks_from_ms(2600);
         }
         self.spot.length_um() < ARENA_RADIUS_UM + FLIES_PAST_ARENA_UM
+    }
+
+    fn explode(
+        &self,
+        spec: &ToolSpec,
+        fighters: &[Fighter],
+        hits: &mut Vec<Hit>,
+        events: &mut Vec<FightEvent>,
+    ) {
+        events.push(FightEvent::ToolExploded {
+            player: self.owner,
+            tool: self.kind,
+            spot: self.spot,
+            height_um: self.height_um,
+        });
+        for victim in fighters {
+            let is_caught = are_opponents(victim.player, self.owner)
+                && (victim.can_be_hit() || victim.is_dodging())
+                && victim.spot.distance_um(self.spot) < um_from_mm(spec.blast_mm);
+            if is_caught {
+                hits.push(Hit {
+                    heading: self.spot.heading_to(victim.spot).unwrap_or(self.heading),
+                    can_be_reflected: false,
+                    height_um: victim.height_um + CHEST_HEIGHT_UM,
+                    ..self.hit_on(victim, spec)
+                });
+            }
+        }
     }
 
     fn steer(&mut self, spec: &ToolSpec, centiticks: i32, fighters: &[Fighter]) {
@@ -362,6 +462,9 @@ impl FlyingTool {
             burn_centiticks: centiticks_from_ms(spec.burn_ms),
             freeze_centiticks: centiticks_from_ms(spec.freeze_ms),
             poison_centiticks: centiticks_from_ms(spec.poison_ms),
+            bleed_centiticks: centiticks_from_ms(spec.bleed_ms),
+            slow_centiticks: centiticks_from_ms(spec.slow_ms),
+            heal_percent: spec.heal_percent,
             knocks_down: spec.knocks_down,
             is_light: spec.stun_ms < 300,
             can_be_reflected: true,

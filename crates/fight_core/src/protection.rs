@@ -20,6 +20,10 @@ pub enum ProtectionKind {
     LotusBlessing,
     TideBubble,
     VoidCloak,
+    SandVeil,
+    TigerRoar,
+    BloodPact,
+    BlastVest,
 }
 
 /// What a close attacker gets back for hitting a protected fighter.
@@ -44,6 +48,9 @@ pub struct ProtectionSpec {
     pub covers_team: bool,
     pub cleanses: bool,
     pub heal_percent: i32,
+    pub heal_from_hits_percent: i32,
+    pub hastens: bool,
+    pub roar_reach_mm: i32,
     pub energy_from_powers_percent: i32,
     pub payback: Payback,
 }
@@ -72,6 +79,9 @@ const SHIELD: ProtectionSpec = ProtectionSpec {
     covers_team: false,
     cleanses: false,
     heal_percent: 0,
+    heal_from_hits_percent: 0,
+    hastens: false,
+    roar_reach_mm: 0,
     energy_from_powers_percent: 0,
     payback: NO_PAYBACK,
 };
@@ -173,6 +183,41 @@ static VOID_CLOAK: ProtectionSpec = ProtectionSpec {
     ..SHIELD
 };
 
+static SAND_VEIL: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 3200,
+    body_damage_percent: 42,
+    power_damage_percent: 30,
+    hastens: true,
+    ..SHIELD
+};
+static TIGER_ROAR: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2200,
+    body_damage_percent: 45,
+    power_damage_percent: 35,
+    roar_reach_mm: 2600,
+    ..SHIELD
+};
+static BLOOD_PACT: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2400,
+    body_damage_percent: 60,
+    power_damage_percent: 50,
+    heal_from_hits_percent: 80,
+    ..SHIELD
+};
+static BLAST_VEST: ProtectionSpec = ProtectionSpec {
+    lasts_ms: 2300,
+    body_damage_percent: 50,
+    power_damage_percent: 30,
+    payback: Payback {
+        damage_percent: 50,
+        burn_ms: 900,
+        stagger_ms: 380,
+        push_mm_per_s: 4600,
+        ..NO_PAYBACK
+    },
+    ..SHIELD
+};
+
 impl ProtectionKind {
     pub fn spec(self) -> &'static ProtectionSpec {
         match self {
@@ -188,6 +233,10 @@ impl ProtectionKind {
             Self::LotusBlessing => &LOTUS_BLESSING,
             Self::TideBubble => &TIDE_BUBBLE,
             Self::VoidCloak => &VOID_CLOAK,
+            Self::SandVeil => &SAND_VEIL,
+            Self::TigerRoar => &TIGER_ROAR,
+            Self::BloodPact => &BLOOD_PACT,
+            Self::BlastVest => &BLAST_VEST,
         }
     }
 }
@@ -207,6 +256,10 @@ impl FighterName {
             Self::Ishani => ProtectionKind::LotusBlessing,
             Self::Morgan => ProtectionKind::TideBubble,
             Self::Kaal => ProtectionKind::VoidCloak,
+            Self::Zara => ProtectionKind::SandVeil,
+            Self::Bagha => ProtectionKind::TigerRoar,
+            Self::Nyra => ProtectionKind::BloodPact,
+            Self::Otto => ProtectionKind::BlastVest,
         }
     }
 }

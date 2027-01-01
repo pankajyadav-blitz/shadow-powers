@@ -32,6 +32,14 @@ pub enum PowerKind {
     Maelstrom,
     VoidPull,
     Eclipse,
+    SandBlast,
+    Sandstorm,
+    TigerPounce,
+    TigerHunt,
+    BloodDrain,
+    CrimsonBloom,
+    TimeBomb,
+    BombRain,
 }
 
 impl PowerKind {
@@ -41,6 +49,9 @@ impl PowerKind {
             Self::SunFlare => um_from_mm(3300),
             Self::IronCharge => um_from_mm(4500),
             Self::VoidPull => um_from_mm(5500),
+            Self::SandBlast => um_from_mm(3800),
+            Self::TigerPounce => um_from_mm(5200),
+            Self::BloodDrain => um_from_mm(BLOOD_DRAIN_REACH_MM),
             _ => um_from_mm(8000),
         }
     }
@@ -61,6 +72,10 @@ impl PowerKind {
                 | TridentRain
                 | Maelstrom
                 | Eclipse
+                | Sandstorm
+                | TigerHunt
+                | CrimsonBloom
+                | BombRain
         )
     }
 }
@@ -102,7 +117,23 @@ struct Barrage {
     stun_ms: i32,
     poison_ms: i32,
     spread_mm: i32,
+    after_effect: AfterEffect,
 }
+
+#[derive(Clone, Copy)]
+struct AfterEffect {
+    burn_ms: i32,
+    bleed_ms: i32,
+    slow_ms: i32,
+    heal_percent: i32,
+}
+
+const NO_AFTER_EFFECT: AfterEffect = AfterEffect {
+    burn_ms: 0,
+    bleed_ms: 0,
+    slow_ms: 0,
+    heal_percent: 0,
+};
 
 const LIGHTNING_STORM: Barrage = Barrage {
     strikes: 7,
@@ -114,6 +145,7 @@ const LIGHTNING_STORM: Barrage = Barrage {
     stun_ms: 450,
     poison_ms: 0,
     spread_mm: 250,
+    after_effect: NO_AFTER_EFFECT,
 };
 const ICE_ERUPTION: Barrage = Barrage {
     strikes: 5,
@@ -125,6 +157,7 @@ const ICE_ERUPTION: Barrage = Barrage {
     stun_ms: 500,
     poison_ms: 0,
     spread_mm: 0,
+    after_effect: NO_AFTER_EFFECT,
 };
 const SHADOW_CLONES: Barrage = Barrage {
     strikes: 6,
@@ -136,6 +169,7 @@ const SHADOW_CLONES: Barrage = Barrage {
     stun_ms: 450,
     poison_ms: 0,
     spread_mm: 0,
+    after_effect: NO_AFTER_EFFECT,
 };
 const VENOM_RAIN: Barrage = Barrage {
     strikes: 7,
@@ -147,6 +181,7 @@ const VENOM_RAIN: Barrage = Barrage {
     stun_ms: 450,
     poison_ms: 1500,
     spread_mm: 350,
+    after_effect: NO_AFTER_EFFECT,
 };
 const IRON_STORM: Barrage = Barrage {
     strikes: 8,
@@ -158,6 +193,7 @@ const IRON_STORM: Barrage = Barrage {
     stun_ms: 420,
     poison_ms: 0,
     spread_mm: 0,
+    after_effect: NO_AFTER_EFFECT,
 };
 
 const SOLAR_RAIN: Barrage = Barrage {
@@ -170,6 +206,7 @@ const SOLAR_RAIN: Barrage = Barrage {
     stun_ms: 450,
     poison_ms: 0,
     spread_mm: 350,
+    after_effect: NO_AFTER_EFFECT,
 };
 const TRIDENT_RAIN: Barrage = Barrage {
     strikes: 6,
@@ -181,6 +218,7 @@ const TRIDENT_RAIN: Barrage = Barrage {
     stun_ms: 450,
     poison_ms: 0,
     spread_mm: 250,
+    after_effect: NO_AFTER_EFFECT,
 };
 const MAELSTROM: Barrage = Barrage {
     strikes: 6,
@@ -192,6 +230,7 @@ const MAELSTROM: Barrage = Barrage {
     stun_ms: 480,
     poison_ms: 0,
     spread_mm: 0,
+    after_effect: NO_AFTER_EFFECT,
 };
 const ECLIPSE: Barrage = Barrage {
     strikes: 5,
@@ -203,7 +242,86 @@ const ECLIPSE: Barrage = Barrage {
     stun_ms: 520,
     poison_ms: 0,
     spread_mm: 0,
+    after_effect: NO_AFTER_EFFECT,
 };
+
+const SANDSTORM: Barrage = Barrage {
+    strikes: 8,
+    interval_ms: 170,
+    damage_milli: 3700,
+    last_damage_milli: 9500,
+    push_mm_per_s: 100,
+    last_push_mm_per_s: 5000,
+    stun_ms: 430,
+    poison_ms: 0,
+    spread_mm: 300,
+    after_effect: AfterEffect {
+        slow_ms: 3000,
+        ..NO_AFTER_EFFECT
+    },
+};
+const TIGER_HUNT: Barrage = Barrage {
+    strikes: 5,
+    interval_ms: 250,
+    damage_milli: 5200,
+    last_damage_milli: 11000,
+    push_mm_per_s: 500,
+    last_push_mm_per_s: 5200,
+    stun_ms: 480,
+    poison_ms: 0,
+    spread_mm: 0,
+    after_effect: AfterEffect {
+        bleed_ms: 2200,
+        ..NO_AFTER_EFFECT
+    },
+};
+const CRIMSON_BLOOM: Barrage = Barrage {
+    strikes: 6,
+    interval_ms: 210,
+    damage_milli: 4800,
+    last_damage_milli: 11000,
+    push_mm_per_s: 0,
+    last_push_mm_per_s: 4600,
+    stun_ms: 450,
+    poison_ms: 0,
+    spread_mm: 200,
+    after_effect: AfterEffect {
+        heal_percent: 20,
+        ..NO_AFTER_EFFECT
+    },
+};
+const BOMB_RAIN: Barrage = Barrage {
+    strikes: 6,
+    interval_ms: 220,
+    damage_milli: 4700,
+    last_damage_milli: 12000,
+    push_mm_per_s: 300,
+    last_push_mm_per_s: 5600,
+    stun_ms: 460,
+    poison_ms: 0,
+    spread_mm: 450,
+    after_effect: AfterEffect {
+        burn_ms: 1200,
+        ..NO_AFTER_EFFECT
+    },
+};
+struct Rush {
+    mm_per_s: i32,
+    damage_milli: i32,
+    bleed_ms: i32,
+}
+
+const IRON_RUSH: Rush = Rush {
+    mm_per_s: 8500,
+    damage_milli: 13_000,
+    bleed_ms: 0,
+};
+const TIGER_RUSH: Rush = Rush {
+    mm_per_s: 9_400,
+    damage_milli: 12_500,
+    bleed_ms: 2600,
+};
+const BLOOD_DRAIN_REACH_MM: i32 = 4800;
 
 pub(crate) struct PowerScene<'a> {
     pub fighters: &'a mut [Fighter],
@@ -226,17 +344,23 @@ impl ActivePower {
         }
         let ahead = |distance_um: i32| caster.spot + caster.facing.times(distance_um);
         let (spot, height_um) = match release.power {
-            PowerKind::LightningStrike | PowerKind::PoisonCloud => (target_spot, 0),
+            PowerKind::LightningStrike | PowerKind::PoisonCloud | PowerKind::TimeBomb => {
+                (target_spot, 0)
+            }
             PowerKind::IceTrail => (ahead(um_from_mm(600)), 0),
             PowerKind::Shockwave | PowerKind::TideWave => (ahead(um_from_mm(500)), 0),
             PowerKind::Fireball
             | PowerKind::FireBeam
             | PowerKind::WindBlade
             | PowerKind::SpiritTrident
+            | PowerKind::SandBlast
             | PowerKind::SunFlare => (ahead(HAND_REACH_UM), HAND_HEIGHT_UM),
             _ => (caster.spot, 0),
         };
-        if release.power == PowerKind::IronCharge {
+        if matches!(
+            release.power,
+            PowerKind::IronCharge | PowerKind::TigerPounce
+        ) {
             caster.enter(FighterState::Charging);
         }
         Self {
@@ -296,7 +420,7 @@ impl ActivePower {
             PowerKind::ShadowClones => self.continue_barrage(&SHADOW_CLONES, scene),
             PowerKind::PoisonCloud => self.spread_poison(scene),
             PowerKind::VenomRain => self.continue_barrage(&VENOM_RAIN, scene),
-            PowerKind::IronCharge => self.rush_with_iron(scene),
+            PowerKind::IronCharge => self.rush_ahead(&IRON_RUSH, scene),
             PowerKind::IronStorm => self.continue_barrage(&IRON_STORM, scene),
             PowerKind::SunFlare => self.burst_with_light(scene),
             PowerKind::SolarRain => self.continue_barrage(&SOLAR_RAIN, scene),
@@ -306,6 +430,14 @@ impl ActivePower {
             PowerKind::Maelstrom => self.continue_barrage(&MAELSTROM, scene),
             PowerKind::VoidPull => self.pull_through_the_void(scene),
             PowerKind::Eclipse => self.continue_barrage(&ECLIPSE, scene),
+            PowerKind::SandBlast => self.blow_sand(scene),
+            PowerKind::Sandstorm => self.continue_barrage(&SANDSTORM, scene),
+            PowerKind::TigerPounce => self.rush_ahead(&TIGER_RUSH, scene),
+            PowerKind::TigerHunt => self.continue_barrage(&TIGER_HUNT, scene),
+            PowerKind::BloodDrain => self.drain_blood(scene),
+            PowerKind::CrimsonBloom => self.continue_barrage(&CRIMSON_BLOOM, scene),
+            PowerKind::TimeBomb => self.tick_down(scene),
+            PowerKind::BombRain => self.continue_barrage(&BOMB_RAIN, scene),
         }
     }
 
@@ -476,6 +608,7 @@ impl ActivePower {
             return true;
         }
         self.strikes_done += 1;
+        let after_effect = barrage.after_effect;
         let is_last = self.strikes_done == barrage.strikes;
         self.aim_at_somebody_standing(scene);
         let target_spot = scene.fighters[self.target].spot;
@@ -498,6 +631,10 @@ impl ActivePower {
                 scene.hits.push(Hit {
                     knocks_down: is_last,
                     poison_centiticks: centiticks_from_ms(barrage.poison_ms),
+                    burn_centiticks: centiticks_from_ms(after_effect.burn_ms),
+                    bleed_centiticks: centiticks_from_ms(after_effect.bleed_ms),
+                    slow_centiticks: centiticks_from_ms(after_effect.slow_ms),
+                    heal_percent: after_effect.heal_percent,
                     ..self.hit_chest(
                         victim,
                         damage_milli,
@@ -728,7 +865,7 @@ impl ActivePower {
         self.age_centiticks < centiticks_from_ms(3250)
     }
 
-    fn rush_with_iron(&mut self, scene: &mut PowerScene) -> bool {
+    fn rush_ahead(&mut self, rush: &Rush, scene: &mut PowerScene) -> bool {
         const CONTACT_MM: i32 = 950;
         self.spot = scene.fighters[self.caster].spot;
         self.follow_target(5, 100, scene);
@@ -749,7 +886,8 @@ impl ActivePower {
         if let Some(victim) = met.filter(|victim| self.is_opponent(victim)) {
             scene.hits.push(Hit {
                 knocks_down: true,
-                ..self.hit_chest(victim, 13_000, 3600, 500, caster_spot)
+                bleed_centiticks: centiticks_from_ms(rush.bleed_ms),
+                ..self.hit_chest(victim, rush.damage_milli, 3600, 500, caster_spot)
             });
         }
         let caster = &mut scene.fighters[self.caster];
@@ -759,7 +897,7 @@ impl ActivePower {
             caster.state_centiticks = CHARGE_RUN_CENTITICKS;
             return false;
         }
-        caster.velocity = self.heading.times(um_from_mm(8500));
+        caster.velocity = self.heading.times(um_from_mm(rush.mm_per_s));
         true
     }
 
@@ -779,6 +917,86 @@ impl ActivePower {
             }
         }
         self.age_centiticks < centiticks_from_ms(300)
+    }
+
+    fn blow_sand(&mut self, scene: &mut PowerScene) -> bool {
+        const REACH_AHEAD_OF_HANDS_MM: i32 = 3300;
+        let caster_spot = scene.fighters[self.caster].spot;
+        if self.age_centiticks <= centiticks_from_ms(200) {
+            for victim in scene.fighters.iter() {
+                if self.is_opponent(victim)
+                    && self.is_in_strip(victim, -600..REACH_AHEAD_OF_HANDS_MM, 1200, 1200)
+                {
+                    self.struck.add(victim.player);
+                    scene.hits.push(Hit {
+                        slow_centiticks: centiticks_from_ms(3500),
+                        ..self.hit_chest(victim, 14_500, 2600, 700, caster_spot)
+                    });
+                }
+            }
+        }
+        self.age_centiticks < centiticks_from_ms(450)
+    }
+
+    /// A thread of blood runs from the target to the caster; walking out of reach tears it.
+    fn drain_blood(&mut self, scene: &mut PowerScene) -> bool {
+        const SIPS: i32 = 3;
+        const SIP_INTERVAL_MS: i32 = 150;
+        let caster = &scene.fighters[self.caster];
+        if caster.state != FighterState::Cast {
+            return false;
+        }
+        let caster_spot = caster.spot;
+        let target = &scene.fighters[self.target];
+        self.spot = target.spot;
+        self.height_um = target.height_um + CHEST_HEIGHT_UM;
+        if self.age_centiticks < centiticks_from_ms(60 + SIP_INTERVAL_MS * self.strikes_done) {
+            return true;
+        }
+        let is_in_reach = target.spot.distance_um(caster_spot) < um_from_mm(BLOOD_DRAIN_REACH_MM);
+        if !is_in_reach || !self.is_opponent(target) {
+            return false;
+        }
+        self.strikes_done += 1;
+        scene.hits.push(Hit {
+            heal_percent: 35,
+            ..self.hit_chest(target, 4000, 0, 420, caster_spot)
+        });
+        self.strikes_done < SIPS
+    }
+
+    /// The bomb clings to its target, so its friends should keep away from it.
+    fn tick_down(&mut self, scene: &mut PowerScene) -> bool {
+        const FUSE_MS: i32 = 1300;
+        const BLAST_MM: i32 = 1700;
+        let target = &scene.fighters[self.target];
+        if !self.has_hit {
+            if target.is_dodging() || target.is_hidden() {
+                self.has_hit = true;
+            } else {
+                self.spot = target.spot;
+                self.height_um = target.height_um + CHEST_HEIGHT_UM;
+            }
+        }
+        if self.age_centiticks < centiticks_from_ms(FUSE_MS) {
+            return true;
+        }
+        self.report_impact(scene);
+        for victim in scene.fighters.iter() {
+            if self.is_opponent(victim) && self.is_touching(victim, BLAST_MM, 1800) {
+                let from = if victim.spot == self.spot {
+                    scene.fighters[self.caster].spot
+                } else {
+                    self.spot
+                };
+                scene.hits.push(Hit {
+                    knocks_down: true,
+                    burn_centiticks: centiticks_from_ms(900),
+                    ..self.hit_chest(victim, 17_000, 4200, 500, from)
+                });
+            }
+        }
+        false
     }
 
     fn fly_spirit_trident(&mut self, centiticks: i32, scene: &mut PowerScene) -> bool {

@@ -72,9 +72,9 @@ pub fn tossing_side(weapon: Weapon) -> Side {
 impl Gesture {
     pub fn tossing(tool: ToolKind, weapon: Weapon, seconds: f32) -> Self {
         let keys = match tool {
-            ToolKind::NinjaStar | ToolKind::LightningKunai | ToolKind::PoisonDart => FLAT_FLICK,
-            ToolKind::SlingStone | ToolKind::IronBall | ToolKind::FlameDagger => OVERARM,
-            ToolKind::WindChakram | ToolKind::SunDisc => SIDE_ARM,
+            ToolKind::NinjaStar | ToolKind::LightningKunai | ToolKind::PoisonDart | ToolKind::SandKnife | ToolKind::BloodNeedle => FLAT_FLICK,
+            ToolKind::SlingStone | ToolKind::IronBall | ToolKind::FlameDagger | ToolKind::FuseBomb => OVERARM,
+            ToolKind::WindChakram | ToolKind::SunDisc | ToolKind::BoneBoomerang => SIDE_ARM,
             ToolKind::LotusArrow | ToolKind::Harpoon => JAVELIN,
             ToolKind::IceShard | ToolKind::ShadowBlade => UNDERARM,
         };
@@ -83,11 +83,11 @@ impl Gesture {
 
     pub fn protecting(protection: ProtectionKind, weapon: Weapon, seconds: f32) -> Self {
         let keys = match protection {
-            ProtectionKind::StoneSkin | ProtectionKind::IronSkin | ProtectionKind::VenomSkin => CROSSED_ARMS,
+            ProtectionKind::StoneSkin | ProtectionKind::IronSkin | ProtectionKind::VenomSkin | ProtectionKind::BloodPact | ProtectionKind::BlastVest => CROSSED_ARMS,
             ProtectionKind::FlameShield | ProtectionKind::IceArmour | ProtectionKind::TideBubble => HANDS_TO_THE_GROUND,
             ProtectionKind::SmokeBomb => THROWN_DOWN,
-            ProtectionKind::WindWall | ProtectionKind::SunMirror | ProtectionKind::LotusBlessing => OPEN_PALMS,
-            ProtectionKind::StormBlink | ProtectionKind::VoidCloak => CLOAK_SWEEP,
+            ProtectionKind::WindWall | ProtectionKind::SunMirror | ProtectionKind::LotusBlessing | ProtectionKind::TigerRoar => OPEN_PALMS,
+            ProtectionKind::StormBlink | ProtectionKind::VoidCloak | ProtectionKind::SandVeil => CLOAK_SWEEP,
         };
         Self { keys, busy_side: tossing_side(weapon), seconds, is_one_handed: false }
     }

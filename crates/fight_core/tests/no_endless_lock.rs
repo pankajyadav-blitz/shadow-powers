@@ -58,8 +58,8 @@ fn a_passive_defender_is_never_locked_for_long() {
     let mut longest = Longest::default();
     for attempt in 0..6720usize {
         let attacker = FighterChoice::new(
-            FighterName::ALL[attempt % 12],
-            Weapon::ALL[attempt / 12 % 14],
+            FighterName::ALL[attempt % FighterName::ALL.len()],
+            Weapon::ALL[attempt / FighterName::ALL.len() % Weapon::ALL.len()],
         );
         let defender = FighterChoice::new(FighterName::Leo, Weapon::Fists);
         let may_use_powers = attempt / 168 % 2 == 0;

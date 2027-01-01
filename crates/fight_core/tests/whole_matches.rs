@@ -45,8 +45,8 @@ fn random_setup(random: &mut SeededRandom) -> MatchSetup {
 fn random_setup_for(player_count: usize, random: &mut SeededRandom) -> MatchSetup {
     let choices = (0..player_count).map(|_| {
         choice(
-            random.between(0, 11) as usize,
-            random.between(0, 13) as usize,
+            random.between(0, FighterName::ALL.len() as i32 - 1) as usize,
+            random.between(0, Weapon::ALL.len() as i32 - 1) as usize,
         )
     });
     MatchSetup {
@@ -60,11 +60,11 @@ fn bots_finish_a_match_with_every_pair_of_fighters_and_weapons() {
     let mut matches = 0u64;
     let mut ticks = 0u64;
     let kits = FighterName::ALL.len() * Weapon::ALL.len();
-    for pairing in 0..kits * kits / 4 {
+    for pairing in (0..kits * kits).step_by(11) {
         let (first, second) = (pairing % kits, (pairing / kits * 5 + pairing) % kits);
         let setup = MatchSetup {
             choices: [first, second]
-                .map(|kit| choice(kit % 12, kit / 12))
+                .map(|kit| choice(kit % FighterName::ALL.len(), kit / FighterName::ALL.len()))
                 .to_vec(),
             seed: pairing as u64,
         };
@@ -138,7 +138,7 @@ fn random_buttons_never_break_the_rules() {
         ticks += u64::from(fight.tick());
     }
     println!("1500 matches, {ticks} ticks");
-    assert_eq!(released_powers.len(), 24, "{released_powers:?}");
+    assert_eq!(released_powers.len(), FighterName::ALL.len() * 2, "{released_powers:?}");
     assert_eq!(visited_states.len(), 15, "{visited_states:?}");
     assert!(released_powers.contains(&format!("{:?}", PowerKind::Tornado)));
     assert!(visited_states.contains(&format!("{:?}", FighterState::Lifted)));

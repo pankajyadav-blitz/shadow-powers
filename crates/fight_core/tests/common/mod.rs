@@ -97,8 +97,21 @@ impl InvariantChecker {
                 let is_healing = events
                     .iter()
                     .any(|event| matches!(event, FightEvent::Protected { .. }));
+                let damage_dealt_milli: i32 = events
+                    .iter()
+                    .map(|event| match event {
+                        FightEvent::Hit {
+                            attacker,
+                            damage_milli,
+                            is_blocked: false,
+                            ..
+                        } if *attacker == fighter.player => *damage_milli,
+                        _ => 0,
+                    })
+                    .sum();
                 assert!(
-                    is_healing || fighter.health_milli <= before.health_milli,
+                    is_healing
+                        || fighter.health_milli - before.health_milli <= damage_dealt_milli * 2 / 5,
                     "healed, {}",
                     context()
                 );

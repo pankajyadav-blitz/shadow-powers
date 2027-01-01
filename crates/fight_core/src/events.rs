@@ -88,6 +88,12 @@ pub enum FightEvent {
         player: usize,
         tool: ToolKind,
     },
+    ToolExploded {
+        player: usize,
+        tool: ToolKind,
+        spot: Ground,
+        height_um: i32,
+    },
     Protected {
         player: usize,
         protection: ProtectionKind,

@@ -128,6 +128,22 @@ static GREATSWORD: WeaponStyle = style(
     two_handed(200), [0.15, 1.15], Some(vec3(-0.2, -0.42, 0.24)), vec3(-0.35, -0.12, 0.93), ON_THE_SHOULDER,
     [vec3(-0.185, -0.28, -0.027), vec3(0.185, 1.15, 0.027)],
 );
+static GLAIVE: WeaponStyle = style(
+    two_handed(440), [0.75, 1.25], Some(vec3(-0.05, -0.38, 0.3)), vec3(0.1, 0.35, 0.93), LEVELLED,
+    [vec3(-0.1, -0.85, -0.03), vec3(0.1, 1.25, 0.03)],
+);
+static CLAWS: WeaponStyle = style(
+    Carry::Pair, [0.06, 0.32], None, vec3(0.05, 0.45, 0.89), TUCKED_BACK,
+    [vec3(-0.06, -0.06, -0.04), vec3(0.06, 0.32, 0.04)],
+);
+static KATANA: WeaponStyle = style(
+    two_handed(150), [0.1, 0.78], Some(vec3(-0.1, -0.36, 0.33)), vec3(0.02, 0.62, 0.78), TRAILING,
+    [vec3(-0.04, -0.24, -0.04), vec3(0.06, 0.78, 0.04)],
+);
+static TONFAS: WeaponStyle = style(
+    Carry::Pair, [0.05, 0.2], None, vec3(0.05, 0.6, 0.8), TUCKED_BACK,
+    [vec3(-0.03, -0.35, -0.03), vec3(0.03, 0.2, 0.03)],
+);
 
 pub fn style_of(weapon: Weapon) -> &'static WeaponStyle {
     match weapon {
@@ -145,6 +161,10 @@ pub fn style_of(weapon: Weapon) -> &'static WeaponStyle {
         Weapon::Trident => &TRIDENT,
         Weapon::Sabres => &SABRES,
         Weapon::Greatsword => &GREATSWORD,
+        Weapon::Glaive => &GLAIVE,
+        Weapon::Claws => &CLAWS,
+        Weapon::Katana => &KATANA,
+        Weapon::Tonfas => &TONFAS,
     }
 }
 

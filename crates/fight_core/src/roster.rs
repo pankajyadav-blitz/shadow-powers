@@ -14,10 +14,14 @@ pub enum FighterName {
     Ishani,
     Morgan,
     Kaal,
+    Zara,
+    Bagha,
+    Nyra,
+    Otto,
 }
 
 impl FighterName {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 16] = [
         Self::Leo,
         Self::Kai,
         Self::Axel,
@@ -30,6 +34,10 @@ impl FighterName {
         Self::Ishani,
         Self::Morgan,
         Self::Kaal,
+        Self::Zara,
+        Self::Bagha,
+        Self::Nyra,
+        Self::Otto,
     ];
 
     pub fn power(self) -> PowerKind {
@@ -46,6 +54,10 @@ impl FighterName {
             Self::Ishani => PowerKind::SpiritTrident,
             Self::Morgan => PowerKind::TideWave,
             Self::Kaal => PowerKind::VoidPull,
+            Self::Zara => PowerKind::SandBlast,
+            Self::Bagha => PowerKind::TigerPounce,
+            Self::Nyra => PowerKind::BloodDrain,
+            Self::Otto => PowerKind::TimeBomb,
         }
     }
 
@@ -63,6 +75,10 @@ impl FighterName {
             Self::Ishani => PowerKind::TridentRain,
             Self::Morgan => PowerKind::Maelstrom,
             Self::Kaal => PowerKind::Eclipse,
+            Self::Zara => PowerKind::Sandstorm,
+            Self::Bagha => PowerKind::TigerHunt,
+            Self::Nyra => PowerKind::CrimsonBloom,
+            Self::Otto => PowerKind::BombRain,
         }
     }
 }
@@ -83,10 +99,14 @@ pub enum Weapon {
     Trident,
     Sabres,
     Greatsword,
+    Glaive,
+    Claws,
+    Katana,
+    Tonfas,
 }
 
 impl Weapon {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 18] = [
         Self::Fists,
         Self::Sword,
         Self::Daggers,
@@ -101,12 +121,16 @@ impl Weapon {
         Self::Trident,
         Self::Sabres,
         Self::Greatsword,
+        Self::Glaive,
+        Self::Claws,
+        Self::Katana,
+        Self::Tonfas,
     ];
 
     pub fn is_blade(self) -> bool {
         !matches!(
             self,
-            Self::Fists | Self::Staff | Self::Hammer | Self::Nunchaku | Self::Mace
+            Self::Fists | Self::Staff | Self::Hammer | Self::Nunchaku | Self::Mace | Self::Tonfas
         )
     }
 }

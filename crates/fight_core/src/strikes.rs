@@ -205,9 +205,9 @@ static AXES: WeaponStrikes = WeaponStrikes {
 
 static SAI: WeaponStrikes = WeaponStrikes {
     combo: [
-        strike(&JAB, 6500, 1360, 1000, 150, 300, 1300, 1150).with_weapon(),
-        strike(&CROSS, 6500, 1360, 1000, 150, 320, 1400, 1150).with_weapon(),
-        strike(&HOOK, 12500, 1400, 1030, 140, 550, 3800, 1150).with_weapon(),
+        strike(&JAB, 7200, 1360, 1000, 150, 300, 1300, 1150).with_weapon(),
+        strike(&CROSS, 7200, 1360, 1000, 150, 320, 1400, 1150).with_weapon(),
+        strike(&HOOK, 13500, 1400, 1030, 140, 550, 3800, 1150).with_weapon(),
     ],
     heavy: strike(&HEAVY_PUNCH, 15500, 1440, 1050, 130, 600, 3800, 1150)
         .with_weapon()
@@ -279,15 +279,71 @@ static SABRES: WeaponStrikes = WeaponStrikes {
 
 static GREATSWORD: WeaponStrikes = WeaponStrikes {
     combo: [
-        strike(&SWING, 9500, 1780, 1380, 105, 440, 2400, 1220)
+        strike(&SWING, 9000, 1780, 1380, 105, 440, 2400, 1220)
             .with_weapon()
             .passing_over_a_duck(),
-        strike(&BACK_SWING, 10500, 1780, 1380, 105, 460, 2600, 1220)
+        strike(&BACK_SWING, 10000, 1780, 1380, 105, 460, 2600, 1220)
             .with_weapon()
             .passing_over_a_duck(),
         strike(&CHOP, 14500, 1800, 1380, 110, 600, 4400, 1560).with_weapon(),
     ],
     heavy: strike(&CHOP, 18000, 1800, 1380, 88, 700, 4400, 1560)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static GLAIVE: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&SWING, 7000, 1860, 1460, 112, 380, 2000, 1220)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 7500, 1860, 1460, 115, 400, 2200, 1220)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&RISING_SLASH, 11000, 1880, 1460, 138, 580, 4400, 1180).with_weapon(),
+    ],
+    heavy: strike(&CHOP, 14000, 1880, 1460, 93, 600, 3800, 1560)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static CLAWS: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 5500, 1340, 980, 160, 290, 1200, 1150).with_weapon(),
+        strike(&CROSS, 5500, 1340, 980, 160, 310, 1300, 1150).with_weapon(),
+        strike(&HOOK, 10500, 1380, 1000, 150, 520, 3600, 1150).with_weapon(),
+    ],
+    heavy: strike(&RISING_SLASH, 13500, 1420, 1040, 162, 580, 3600, 1180)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static KATANA: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&RISING_SLASH, 7500, 1700, 1300, 155, 360, 1700, 1180).with_weapon(),
+        strike(&SWING, 6800, 1700, 1300, 138, 360, 1800, 1220)
+            .with_weapon()
+            .passing_over_a_duck(),
+        strike(&BACK_SWING, 10000, 1700, 1300, 138, 560, 4200, 1220)
+            .with_weapon()
+            .passing_over_a_duck(),
+    ],
+    heavy: strike(&CHOP, 15000, 1720, 1300, 112, 600, 3600, 1560)
+        .with_weapon()
+        .knocking_down()
+        .breaking_block(),
+};
+
+static TONFAS: WeaponStrikes = WeaponStrikes {
+    combo: [
+        strike(&JAB, 6500, 1320, 970, 145, 310, 1600, 1150).with_weapon(),
+        strike(&CROSS, 7000, 1320, 970, 145, 330, 1700, 1150).with_weapon(),
+        strike(&HOOK, 12500, 1360, 1000, 138, 560, 4200, 1150).with_weapon(),
+    ],
+    heavy: strike(&HEAVY_PUNCH, 16000, 1400, 1020, 128, 620, 4200, 1150)
         .with_weapon()
         .knocking_down()
         .breaking_block(),
@@ -318,6 +374,10 @@ fn strikes_with(weapon: Weapon) -> &'static WeaponStrikes {
         Weapon::Trident => &TRIDENT,
         Weapon::Sabres => &SABRES,
         Weapon::Greatsword => &GREATSWORD,
+        Weapon::Glaive => &GLAIVE,
+        Weapon::Claws => &CLAWS,
+        Weapon::Katana => &KATANA,
+        Weapon::Tonfas => &TONFAS,
     }
 }
 

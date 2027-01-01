@@ -26,6 +26,7 @@ const DUEL_START: Ground = Ground::new(um_from_mm(-1500), 0);
 const TEAM_START: Ground = Ground::new(um_from_mm(-2800), um_from_mm(1300));
 const TIME_TO_ANSWER_A_SUPER_CENTITICKS: i32 = centiticks_from_ms(170);
 const TELEPORTED_BEYOND_UM: i32 = um_from_mm(350);
+const ROAR_STUN_CENTITICKS: i32 = centiticks_from_ms(520);
 const INTRO_TICKS: u32 = 72;
 const VICTORY_POSE_TICKS: u32 = 114;
 const ROUND_END_TICKS: u32 = 240;
@@ -389,6 +390,7 @@ impl Match {
         protections: &[(usize, Buttons)],
         events: &mut Vec<FightEvent>,
     ) {
+        let mut roars = Vec::new();
         for &(player, held) in protections {
             let kind = self.fighters[player].name.protection();
             let from = self.fighters[player].spot;
@@ -409,6 +411,7 @@ impl Match {
                 player,
                 protection: kind,
             });
+            roars.push((player, kind.spec().roar_reach_mm));
             if kind.spec().blinks {
                 self.fighters[player].blink(held);
                 events.push(FightEvent::ShadowStepped {
@@ -416,6 +419,23 @@ impl Match {
                     from,
                     to: self.fighters[player].spot,
                 });
+            }
+        }
+        for (player, reach_mm) in roars {
+            self.roar(player, reach_mm);
+        }
+    }
+
+    /// Everybody close to a roar loses what they were doing for a moment.
+    fn roar(&mut self, player: usize, reach_mm: i32) {
+        let from = self.fighters[player].spot;
+        for fighter in &mut self.fighters {
+            if are_opponents(fighter.player, player)
+                && fighter.can_be_hit()
+                && fighter.is_grounded()
+                && fighter.spot.distance_um(from) < um_from_mm(reach_mm)
+            {
+                fighter.stun_completely(ROAR_STUN_CENTITICKS);
             }
         }
     }
@@ -461,7 +481,7 @@ impl Match {
         let mut hits = Vec::new();
         let fighters = &self.fighters;
         self.flying_tools
-            .retain_mut(|tool| tool.advance(centiticks, fighters, &mut hits));
+            .retain_mut(|tool| tool.advance(centiticks, fighters, &mut hits, events));
         self.land_hits(&hits, events);
     }
 
@@ -479,6 +499,11 @@ impl Match {
         }
         for (hit, payback) in paybacks {
             hit.pay_back(&payback, &mut self.fighters[hit.attacker], events);
+        }
+        // Health comes back after all hits, so that two fighters who strike each other fare alike.
+        for fighter in &mut self.fighters {
+            let gained_health_milli = std::mem::take(&mut fighter.gained_health_milli);
+            fighter.heal(gained_health_milli);
         }
     }
 
