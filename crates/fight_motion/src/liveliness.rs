@@ -23,6 +23,8 @@ const HIPS_SWAY: f32 = 0.06;
 const EXHAUSTED_LEAN: f32 = 0.09;
 const EXHAUSTED_DIP: f32 = 0.03;
 const HANGING_HANDS: f32 = 0.07;
+const WEIGHT_INTO_STEP: f32 = 0.3;
+const KNEES_GIVE: f32 = 0.25;
 const SPARED_LEG_SHIFT: f32 = 0.045;
 // How much of full exhaustion a fighter with no health left shows.
 const WEARY_SHARE: f32 = 0.75;
@@ -64,9 +66,9 @@ fn breathe_and_sway(pose: &mut Pose, gait: &Gait, weariness: f32, clock: f32) {
     let standing = 1.0 - gait.weight;
     let exhaustion = gait.exhaustion.max(weariness * WEARY_SHARE);
     let aside = (clock * WEIGHT_SHIFT_SPEED).sin() * WEIGHT_SHIFT_METRES - gait.limp * SPARED_LEG_SHIFT;
-    shift_above_feet(pose, Vec3::X * (aside * standing));
+    shift_above_feet(pose, Vec3::X * (aside * standing) + gait.lean.position * (WEIGHT_INTO_STEP * calm));
     turn_hips_on_feet(pose, (clock * WEIGHT_SHIFT_SPEED * 0.61 + 1.0).sin() * HIPS_SWAY * standing);
-    lower_body(pose, EXHAUSTED_DIP * exhaustion * calm, EXHAUSTED_LEAN * exhaustion * calm);
+    lower_body(pose, (EXHAUSTED_DIP * exhaustion + KNEES_GIVE * gait.lean.position.length()) * calm, EXHAUSTED_LEAN * exhaustion * calm);
     let quiet_breath = (clock * BREATH_SPEED).sin() * BREATH_METRES;
     let panting = (clock * PANTING_SPEED).sin() * PANTING_METRES;
     let breath = (quiet_breath + (panting - quiet_breath) * exhaustion) * calm;
