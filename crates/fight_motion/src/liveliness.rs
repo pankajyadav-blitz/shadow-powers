@@ -28,7 +28,7 @@ const SPARED_LEG_SHIFT: f32 = 0.045;
 const WEARY_SHARE: f32 = 0.75;
 const NEW_GRIP_EVERY_SECONDS: f32 = 3.7;
 const NEW_GRIP_SECONDS: f32 = 0.6;
-const NEW_GRIP_DIP: f32 = 0.045;
+const NEW_GRIP_DIP: f32 = 0.03;
 const LIGHT_BLOW: f32 = 0.7;
 const HEAVY_BLOW: f32 = 1.15;
 const HEAVY_DIP: f32 = 0.13;
@@ -88,7 +88,7 @@ fn take_new_grip(pose: &mut Pose, moment: &Moment) {
     let calm = (1.0 - moment.gait.weight) * (1.0 - moment.block.max(moment.parry)) * (1.0 - moment.victory);
     let holds_with_both = moment.style.second_grip_below().is_some();
     for side in Side::BOTH {
-        let clock = moment.guard_seconds / NEW_GRIP_EVERY_SECONDS + side.index() as f32 * if holds_with_both { 0.0 } else { 0.43 };
+        let clock = 0.5 + moment.guard_seconds / NEW_GRIP_EVERY_SECONDS + side.index() as f32 * if holds_with_both { 0.0 } else { 0.43 };
         let since = clock.fract() * NEW_GRIP_EVERY_SECONDS;
         let loosened = (since / NEW_GRIP_SECONDS * PI).sin() * smooth((NEW_GRIP_SECONDS - since) / 0.1);
         if since < NEW_GRIP_SECONDS {

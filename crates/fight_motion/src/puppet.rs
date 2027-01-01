@@ -83,6 +83,8 @@ const WEARY_BELOW_HEALTH: f32 = 45.0;
 // Hips below this lie already, such as after a throw.
 const LYING_HIPS: f32 = 0.5;
 // While friends of the beaten fighter still stand, the finish hurries.
+// Metres the fight itself still moves a beaten fighter.
+const PUSHED_FURTHER: f32 = 0.45;
 const LETS_GO_BELOW: f32 = 0.42;
 const EARLIEST_LETTING_GO: f32 = 0.45;
 const LATEST_LETTING_GO: f32 = 1.6;
@@ -817,7 +819,7 @@ impl Puppet {
             self.hang_in_the_grip(&mut pose, view);
         }
         if rests_on_the_ground(view.state) {
-            self.body.raise(self.body.missing_height(self.root.y));
+            self.body.raise(self.body.missing_height(self.root.y, view.state == FighterState::Held));
         }
         let footing = Footing {
             root: self.root,
@@ -1142,12 +1144,12 @@ impl Puppet {
             self.body.move_hand(Side::Left, root_turn.inverse() * (left - lifted));
         }
         self.body.settle_limbs(&limits, root_turn, self.root.y, seconds);
-        self.rise_from_ground(seconds);
+        self.rise_from_ground(view, seconds);
     }
 
     // Lifts the whole body when a part of it would be in the ground, quickly but not at once.
-    fn rise_from_ground(&mut self, seconds: f32) {
-        let missing = self.body.missing_height(self.root.y);
+    fn rise_from_ground(&mut self, view: &FighterView, seconds: f32) {
+        let missing = self.body.missing_height(self.root.y, view.state == FighterState::Held);
         let step = FASTEST_RISE * seconds;
         self.raised = missing.clamp(self.raised - step, self.raised + step).max(missing - DEEPEST_IN_GROUND).max(0.0);
         self.body.raise(self.raised);
@@ -1314,7 +1316,7 @@ impl Puppet {
 fn room_behind(view: &FighterView) -> f32 {
     let way = view.velocity.with_y(0.0).normalize_or(-view.forward());
     let (across, radius) = (view.spot.dot(way), ARENA_RADIUS_UM as f32 * 1e-6);
-    (radius * radius - view.spot.length_squared() + across * across).max(0.0).sqrt() - across
+    (radius * radius - view.spot.length_squared() + across * across).max(0.0).sqrt() - across - PUSHED_FURTHER
 }
 
 fn crack_weight(since_impact: f32) -> f32 {
