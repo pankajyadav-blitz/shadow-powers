@@ -35,6 +35,14 @@ pub fn along(points: &[(f32, f32)], place: f32) -> f32 {
     low + (high - low) * share * share * (3.0 - 2.0 * share)
 }
 
+/// A smooth curve through four samples; the share says how far it is from the second to the third.
+pub fn curve_between([before, from, to, after]: [f32; 4], share: f32) -> f32 {
+    let slope = (to - before) * 0.5;
+    let bend = before - 2.5 * from + 2.0 * to - 0.5 * after;
+    let twist = (after - before) * 0.5 + 1.5 * (from - to);
+    ((twist * share + bend) * share + slope) * share + from
+}
+
 #[derive(Clone, Copy)]
 enum Fading {
     /// Falls quickly at first, like everything that was struck.
@@ -189,6 +197,22 @@ impl Tape {
             samples: vec![0.0; samples_in(seconds)],
             dice: SeededRandom::new(seed),
         }
+    }
+
+    /// The recording at the speed of all tapes, without a click at its end.
+    pub fn of_recording(recorded: &[f32], samples_per_second: u32) -> Self {
+        let step = samples_per_second as f32 / RATE;
+        let recorded_at = |index: isize| usize::try_from(index).ok().and_then(|index| recorded.get(index)).copied().unwrap_or(0.0);
+        let samples = (0..(recorded.len() as f32 / step) as usize)
+            .map(|index| {
+                let place = index as f32 * step;
+                let near = place as isize;
+                curve_between([-1, 0, 1, 2].map(|offset| recorded_at(near + offset)), place.fract())
+            })
+            .collect();
+        let mut tape = Self { samples, ..Self::new(0) };
+        tape.fade_out(0.01);
+        tape
     }
 
     pub fn seconds(&self) -> f32 {
@@ -408,13 +432,17 @@ impl Tape {
     /// Nothing below hearing, no step at the start and none at the end.
     fn clean_up(&mut self) {
         self.filter(28.0, Band::High);
-        let count = self.samples.len();
-        let (rise, fall) = (30.min(count), samples_in(0.012).min(count));
+        let rise = 30.min(self.samples.len());
         for index in 0..rise {
             self.samples[index] *= index as f32 / rise as f32;
         }
-        for index in 0..fall {
-            self.samples[count - 1 - index] *= index as f32 / fall as f32;
+        self.fade_out(0.012);
+    }
+
+    fn fade_out(&mut self, seconds: f32) {
+        let fall = samples_in(seconds).min(self.samples.len());
+        for (index, sample) in self.samples.iter_mut().rev().take(fall).enumerate() {
+            *sample *= index as f32 / fall as f32;
         }
     }
 

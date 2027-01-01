@@ -4,9 +4,10 @@ use bevy::prelude::*;
 const LICENSES_FILE: &str = "THIRD-PARTY-LICENSES.txt";
 const LICENSES: &str = include_str!("../../../THIRD-PARTY-LICENSES.txt");
 
-pub const CREDITS: [&str; 5] = [
+pub const CREDITS: [&str; 6] = [
     "Movement: recordings from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.",
     "Bodies: made with MPFB and MakeHuman.",
+    "Voices: HaelDB, qubodup, thebardofblasphemy, Cici Fyre, Nocturnal_Vanguard, SkyRae and pushkin. Announcer: Kenney.nl.",
     "Font: Barlow Condensed by The Barlow Project Authors.",
     "Moon in the icon: NASA's Scientific Visualization Studio.",
     "Engine: Bevy, with many other free Rust libraries.",

@@ -1,5 +1,6 @@
 //! Every sound of the game by name, how loud it is, and how many of its kind may be heard at once.
 
+use super::announcer::{Announcement, announcement_sound};
 use super::damage::{Ailment, Pain, ailment_sound, body_sound, guard_break_sound, kick_swing, parry_sound, reflect_sound};
 use super::elements::{Act, explosion_sound, power_sound, protection_sound, tool_hit_sound, toss_sound};
 use super::endings::{MenuSound, Phrase, body_fall_sound, final_blow_sound, heartbeat_sound, menu_sound, phrase_sound, weapon_drop_sound};
@@ -35,6 +36,7 @@ pub enum Cue {
     BodyFall(Floor),
     WeaponDrop(Weapon, Floor),
     Phrase(Phrase),
+    Announcer(Announcement),
     Menu(MenuSound),
     Footstep(Floor),
     Cloth,
@@ -84,7 +86,7 @@ impl Cue {
             Self::Voice(..) => Kind::Voice,
             Self::Power(..) | Self::Explosion | Self::Protection(_) => Kind::Power,
             Self::Toss(_) | Self::ToolHit(_) => Kind::Tool,
-            Self::Finish(..) | Self::FinalBlow | Self::Heartbeat | Self::BodyFall(_) | Self::WeaponDrop(..) | Self::Phrase(_) => Kind::Ending,
+            Self::Finish(..) | Self::FinalBlow | Self::Heartbeat | Self::BodyFall(_) | Self::WeaponDrop(..) | Self::Phrase(_) | Self::Announcer(_) => Kind::Ending,
             Self::Menu(_) => Kind::Menu,
             Self::Footstep(_) | Self::Cloth | Self::Jump | Self::Dodge | Self::Grab => Kind::Life,
             Self::Ambience(_) | Self::Music(_) => Kind::Bed,
@@ -129,6 +131,7 @@ impl Cue {
             Self::BodyFall(_) => -1.0,
             Self::WeaponDrop(..) => -7.0,
             Self::Phrase(_) => -4.0,
+            Self::Announcer(_) => 0.0,
             Self::Menu(_) => -13.0,
             Self::Footstep(_) => -20.0,
             Self::Cloth => -24.0,
@@ -160,7 +163,7 @@ impl Cue {
             Self::Power(_, Act::Impact) => 0.07,
             Self::Footstep(_) | Self::Cloth => 0.11,
             Self::Ailment(_) => 0.3,
-            Self::FinalBlow | Self::Phrase(_) => 1.0,
+            Self::FinalBlow | Self::Phrase(_) | Self::Announcer(_) => 1.0,
             _ => 0.03,
         }
     }
@@ -172,7 +175,7 @@ impl Cue {
             Self::Phrase(Phrase::RoundBegins | Phrase::FightBegins) => 0.3,
             Self::Phrase(_) => 0.75,
             Self::Power(power, Act::Release) if power.is_super() => 0.6,
-            Self::Explosion | Self::GuardBreak | Self::BodyHit(_, Pain::Big) | Self::Voice(_, Utterance::Death) => 0.5,
+            Self::Announcer(_) | Self::Explosion | Self::GuardBreak | Self::BodyHit(_, Pain::Big) | Self::Voice(_, Utterance::Death) => 0.5,
             Self::Power(..) | Self::Parry | Self::WeaponHit(_, Force::Heavy) => 0.3,
             _ => 0.0,
         }
@@ -212,6 +215,7 @@ impl Cue {
             Self::BodyFall(floor) => body_fall_sound(floor, variant).into_clip(),
             Self::WeaponDrop(weapon, floor) => weapon_drop_sound(weapon, floor).into_clip(),
             Self::Phrase(phrase) => phrase_sound(phrase).into_small_clip(),
+            Self::Announcer(announcement) => announcement_sound(announcement).into_small_clip(),
             Self::Menu(sound) => menu_sound(sound).into_small_clip(),
             Self::Footstep(floor) => footstep_sound(floor, variant).into_clip(),
             Self::Cloth => cloth_sound(variant).into_small_clip(),
@@ -233,6 +237,7 @@ impl Cue {
         // Kicks and throws land like fists, whatever somebody carries.
         cues.extend([Self::WeaponHit(Weapon::Fists, Force::Light), Self::WeaponHit(Weapon::Fists, Force::Heavy), Self::Blocked(Weapon::Fists)]);
         cues.extend(Phrase::ALL.map(Self::Phrase));
+        cues.extend(Announcement::ALL.map(Self::Announcer));
         cues.extend([Self::FinalBlow, Self::Heartbeat]);
         cues.extend(Ailment::ALL.map(Self::Ailment));
         cues
