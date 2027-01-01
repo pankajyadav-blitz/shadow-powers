@@ -21,7 +21,8 @@ const HIGHEST_LYING_HAND: f32 = 0.25;
 const MOST_BENT_NECK_DEGREES: f32 = 62.0;
 const LARGEST_QUIET_MOVEMENT: f32 = 0.001;
 const LONGEST_SLIDE: f32 = 1.8;
-const FARTHEST_FROM_THE_FIGHT: f32 = 0.05;
+// The hip bone of the model lies up to this far from the joint the fall steers.
+const FARTHEST_FROM_THE_FIGHT: f32 = 0.07;
 
 struct Fall {
     label: String,
