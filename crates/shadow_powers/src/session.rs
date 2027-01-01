@@ -216,7 +216,7 @@ impl Wifi {
 
     pub fn host(&mut self, profile: PlayerProfile, arena: usize, mode: BattleMode, team_word: &str) -> Result<(), String> {
         self.prepare(team_word);
-        let game = NetGame::host_on_wifi(profile, arena as u8, mode, self.far_address, self.join_key()).map_err(|error| format!("Could not open the game on this Wi-Fi: {error}"))?;
+        let game = NetGame::host_on_wifi(profile, arena as u8, mode, self.far_address, self.join_key()).map_err(|error| format!("This computer does not let the game use the network. Close other copies of the game or restart the computer, then try again. ({error})"))?;
         self.meet_friends_with_the_word(game.port().unwrap_or(GAME_PORT));
         self.game = Some(game);
         Ok(())
@@ -226,7 +226,7 @@ impl Wifi {
         let listed = self.hosts.iter().find(|found| found.address == host);
         let route = listed.map_or_else(|| HostRoute::from(host), FoundHost::route);
         let game = NetGame::join_on_wifi(self.finder.take(), self.far_address, route, profile, self.join_key())
-            .map_err(|error| format!("Could not use this Wi-Fi: {error}"))?;
+            .map_err(|error| format!("This computer does not let the game use the network. Close other copies of the game or restart the computer, then try again. ({error})"))?;
         self.game = Some(game);
         Ok(())
     }
