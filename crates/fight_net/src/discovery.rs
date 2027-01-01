@@ -1,4 +1,3 @@
-use crate::lobby::Lobby;
 use crate::packet::{Announcement, Message, Received, decode, encode};
 use crate::socket::{PacketSocket, UdpPacketSocket};
 use std::io;
@@ -22,8 +21,48 @@ pub struct FoundHost {
     pub is_same_version: bool,
     pub people: u8,
     pub seats: u8,
-    host_key: u64,
-    last_heard: Duration,
+    pub(crate) host_key: u64,
+    pub(crate) last_heard: Duration,
+}
+
+impl FoundHost {
+    pub(crate) fn announced(
+        announcement: Announcement,
+        address: SocketAddr,
+        now: Duration,
+    ) -> Self {
+        Self {
+            name: announcement.host_name,
+            address,
+            is_open: announcement.is_open,
+            is_same_version: true,
+            people: announcement.people,
+            seats: announcement.seats,
+            host_key: announcement.host_key,
+            last_heard: now,
+        }
+    }
+
+    pub(crate) fn of_other_version(address: SocketAddr, now: Duration) -> Self {
+        Self {
+            name: address.ip().to_string(),
+            address,
+            is_open: false,
+            is_same_version: false,
+            people: 0,
+            seats: 0,
+            host_key: 0,
+            last_heard: now,
+        }
+    }
+
+    pub fn is_on_another_wifi(&self) -> bool {
+        self.address.is_ipv6()
+    }
+
+    pub fn is_same_game(&self, other: &Self) -> bool {
+        self.host_key != 0 && self.host_key == other.host_key
+    }
 }
 
 pub struct HostFinder {
@@ -53,30 +92,14 @@ impl HostFinder {
                     message: Message::Announcement(announcement),
                     ..
                 } => {
-                    self.remember(FoundHost {
-                        name: announcement.host_name,
-                        address: SocketAddr::new(from.ip(), announcement.game_port),
-                        is_open: announcement.is_open,
-                        is_same_version: true,
-                        people: announcement.people,
-                        seats: announcement.seats,
-                        host_key: announcement.host_key,
-                        last_heard: now,
-                    });
+                    let address = SocketAddr::new(from.ip(), announcement.game_port);
+                    self.remember(FoundHost::announced(announcement, address, now));
                 }
                 Received::OtherVersion {
                     is_hello: false, ..
                 } => {
-                    self.remember(FoundHost {
-                        name: from.ip().to_string(),
-                        address: SocketAddr::new(from.ip(), GAME_PORT),
-                        is_open: false,
-                        is_same_version: false,
-                        people: 0,
-                        seats: 0,
-                        host_key: 0,
-                        last_heard: now,
-                    });
+                    let address = SocketAddr::new(from.ip(), GAME_PORT);
+                    self.remember(FoundHost::of_other_version(address, now));
                 }
                 _ => {}
             }
@@ -103,17 +126,13 @@ impl HostFinder {
 pub(crate) struct HostAnnouncer {
     socket: UdpPacketSocket,
     targets: Vec<SocketAddr>,
-    announcement: Announcement,
+    game_port: u16,
+    announcement: Option<Announcement>,
     last_announced: Option<Duration>,
 }
 
 impl HostAnnouncer {
-    pub fn new(
-        host_key: u64,
-        host_name: String,
-        game_port: u16,
-        discovery_port: u16,
-    ) -> io::Result<Self> {
+    pub fn new(game_port: u16, discovery_port: u16) -> io::Result<Self> {
         let socket = UdpPacketSocket::open(0)?;
         socket.allow_broadcast()?;
         let targets = broadcast_addresses()
@@ -123,30 +142,18 @@ impl HostAnnouncer {
         Ok(Self {
             socket,
             targets,
-            announcement: Announcement {
-                host_key,
-                host_name,
-                game_port,
-                is_open: true,
-                people: 1,
-                seats: 0,
-            },
+            game_port,
+            announcement: None,
             last_announced: None,
         })
     }
 
     pub fn game_port(&self) -> u16 {
-        self.announcement.game_port
+        self.game_port
     }
 
-    pub fn announce(&mut self, now: Duration, lobby: &Lobby) {
-        let announcement = Announcement {
-            is_open: lobby.has_free_seat(),
-            people: lobby.people().count() as u8,
-            seats: lobby.mode.seat_count() as u8,
-            ..self.announcement.clone()
-        };
-        if announcement == self.announcement
+    pub fn announce(&mut self, now: Duration, announcement: Announcement) {
+        if self.announcement.as_ref() == Some(&announcement)
             && self
                 .last_announced
                 .is_some_and(|at| now.saturating_sub(at) < ANNOUNCE_INTERVAL)
@@ -154,7 +161,7 @@ impl HostAnnouncer {
             return;
         }
         self.last_announced = Some(now);
-        self.announcement = announcement.clone();
+        self.announcement = Some(announcement.clone());
         let bytes = encode(0, &Message::Announcement(announcement));
         for target in &self.targets {
             self.socket.send(*target, &bytes);

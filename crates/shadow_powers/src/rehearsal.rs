@@ -4,7 +4,7 @@ use crate::arena::ArenaStage;
 use crate::menus::{Menu, Screen};
 use crate::progress::Progress;
 use crate::session::{FightRoom, Wifi, WifiGame};
-use fight_net::Occupant;
+use fight_net::{InternetBoard, Occupant};
 use crate::story::STORY_FIGHTS;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -51,6 +51,11 @@ struct Plan {
     seed: u64,
     frames: u32,
     started: std::time::Instant,
+}
+
+/// Tests use a board of their own, so they never reach the public one.
+pub fn open_notice_board(topic: &str) -> InternetBoard {
+    InternetBoard::open_at(&std::env::var("REHEARSAL_BOARD").unwrap_or_else(|_| "http://127.0.0.1:9".into()), topic)
 }
 
 pub fn plugin(app: &mut App) {

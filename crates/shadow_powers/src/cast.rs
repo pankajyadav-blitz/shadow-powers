@@ -82,6 +82,19 @@ pub fn weapon_skill_words(weapon: Weapon) -> (&'static str, &'static str) {
     }
 }
 
+pub fn weapon_weight_words(weapon: Weapon) -> Option<&'static str> {
+    let skill = weapon.skill();
+    if skill.pace_after_a_miss_percent < 100 {
+        Some("Long: keeps opponents away, but weak up close and slow after a miss")
+    } else if skill.walking_pace_percent > 100 {
+        Some("Light: quick feet, get in close with it")
+    } else if skill.walking_pace_percent < 100 {
+        Some("Heavy: strong blows, slow feet")
+    } else {
+        None
+    }
+}
+
 pub fn weapon_model(weapon: Weapon) -> Option<&'static str> {
     Some(match weapon {
         Weapon::Fists => return None,

@@ -23,6 +23,7 @@ pub enum Occupant {
         name: String,
         choice: FighterChoice,
         is_ready: bool,
+        is_host: bool,
         ping_ms: Option<u32>,
     },
     Computer {
@@ -217,6 +218,7 @@ impl Lobby {
                     name: person.name.clone(),
                     choice: person.choice,
                     is_ready: person.is_ready,
+                    is_host: person.number == HOST_PERSON,
                     ping_ms: person.ping_ms,
                 },
                 (None, BattleMode::Duel) => Occupant::Empty,

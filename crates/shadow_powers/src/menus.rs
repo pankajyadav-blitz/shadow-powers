@@ -1,10 +1,10 @@
 use crate::arena::{ARENAS, ArenaStage};
-use crate::cast::{describe_fighter, power_label, protection_label, protection_words, tool_label, weapon_label, weapon_skill_words};
+use crate::cast::{describe_fighter, power_label, protection_label, protection_words, tool_label, weapon_label, weapon_skill_words, weapon_weight_words};
 use crate::effects::Effects;
 use crate::interface::{ACCENT, DIM, Fonts, IsLoaded, LIGHT, PANEL, SOFT, full_screen};
 use crate::particles::Particles;
-use crate::progress::{NAME_LENGTH_MAXIMUM, Progress};
-use crate::session::{FightRoom, Wifi, WifiGame, WifiNews};
+use crate::progress::{NAME_LENGTH_MAXIMUM, Progress, TEAM_WORD_LENGTH_MAXIMUM};
+use crate::session::{FightRoom, Wifi, WifiGame, WifiNews, is_team_word_complete, whom_the_start_waits_for};
 use crate::sounds::{Sound, SoundBoard};
 use crate::story::{OPENING, STORY_FIGHTS, story_opponent};
 use crate::view::{Framing, View};
@@ -305,14 +305,30 @@ fn seat_choice(occupant: &Occupant) -> Option<FighterChoice> {
     }
 }
 
+fn describe_other_wifis(wifi: &Wifi, progress: &Progress) -> String {
+    match &wifi.meeting_point {
+        _ if !is_team_word_complete(&progress.team_word) => "Other Wi-Fis: type a team word first.".into(),
+        None => "Other Wi-Fis: not possible here, because this Wi-Fi has no IPv6.".into(),
+        Some(meeting_point) if !meeting_point.is_reachable() => "Other Wi-Fis: connecting…".into(),
+        Some(_) => format!("Other Wi-Fis: everybody with the team word {} is found.", progress.team_word),
+    }
+}
+
 fn describe_seat(occupant: &Occupant, is_mine: bool) -> String {
     let fighter = |choice: &FighterChoice| describe_fighter(choice.fighter).name;
     match occupant {
         Occupant::Empty => "free place".into(),
         Occupant::Computer { choice, .. } => format!("computer ({})", fighter(choice)),
-        Occupant::Person { name, choice, is_ready, .. } => {
+        Occupant::Person {
+            name, choice, is_ready, is_host, ..
+        } => {
             let name = if is_mine { "You" } else { name };
-            format!("{name} ({}), {}", fighter(choice), if *is_ready { "ready" } else { "choosing" })
+            let state = match (is_host, is_ready) {
+                (true, _) => "starts the fight",
+                (false, true) => "ready",
+                (false, false) => "not ready",
+            };
+            format!("{name} ({}), {state}", fighter(choice))
         }
     }
 }
@@ -347,7 +363,7 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
             Some(Step::Level) => BotLevel::ALL.map(|level| level_label(level).to_string()).to_vec(),
             None => Vec::new(),
         },
-        Screen::WifiMenu => vec!["Create a game".into(), "Join a game".into(), format!("Your name: {}_", progress.player_name)],
+        Screen::WifiMenu => vec!["Create a game".into(), "Join a game".into(), format!("Your name: {}_", progress.player_name), format!("Team word: {}_", progress.team_word)],
         Screen::WifiSearch => {
             let mut rows: Vec<String> = wifi
                 .hosts
@@ -360,7 +376,8 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
                     } else {
                         ""
                     };
-                    format!("{}, {} of {} people  ({}){state}", host.name, host.people, host.seats, host.address.ip())
+                    let place = if host.is_on_another_wifi() { "another Wi-Fi".into() } else { host.address.ip().to_string() };
+                    format!("{}, {} of {} people  ({place}){state}", host.name, host.people, host.seats)
                 })
                 .collect();
             rows.push("Type the address myself".into());
@@ -372,7 +389,11 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
             lobby_actions(wifi)
                 .into_iter()
                 .map(|action| match action {
-                    LobbyAction::Ready if is_ready(game) => "Ready! Waiting for the others".into(),
+                    LobbyAction::Ready if game.is_host() => match whom_the_start_waits_for(game) {
+                        Some(who) => format!("Start the fight (waiting for {who})"),
+                        None => "Start the fight".into(),
+                    },
+                    LobbyAction::Ready if is_ready(game) => "Ready! Your friend starts the fight".into(),
                     LobbyAction::Ready => "I am ready".into(),
                     LobbyAction::ChangeChoices => "Change my choices".into(),
                     LobbyAction::ChangeSides => "Go to the other team".into(),
@@ -477,17 +498,23 @@ fn read_keys(
         menu.deaf_seconds -= around.time.delta_secs();
         return;
     }
-    let is_naming = menu.screen == Screen::WifiMenu && menu.row == 2;
+    let is_naming = menu.screen == Screen::WifiMenu && menu.row >= 2;
+    let is_team_word = is_naming && menu.row == 3;
     let is_typing = is_naming || menu.screen == Screen::WifiAddress;
     for key in typed.read().filter(|key| key.state.is_pressed()) {
         if !is_typing {
             continue;
         }
-        let text = if is_naming { &mut around.progress.player_name } else { &mut menu.typed_address };
-        let length_maximum = if is_naming { NAME_LENGTH_MAXIMUM } else { ADDRESS_LENGTH_MAXIMUM };
+        let (text, length_maximum) = if is_team_word {
+            (&mut around.progress.team_word, TEAM_WORD_LENGTH_MAXIMUM)
+        } else if is_naming {
+            (&mut around.progress.player_name, NAME_LENGTH_MAXIMUM)
+        } else {
+            (&mut menu.typed_address, ADDRESS_LENGTH_MAXIMUM)
+        };
         match &key.logical_key {
             Key::Backspace => drop(text.pop()),
-            Key::Space if is_naming && text.len() < length_maximum => text.push(' '),
+            Key::Space if is_naming && !is_team_word && text.len() < length_maximum => text.push(' '),
             Key::Character(letters) => {
                 let is_allowed = |letter: &char| {
                     if is_naming {
@@ -626,9 +653,13 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
             finish_choosing(menu, around, purpose);
         }
         Screen::WifiMenu => match menu.row {
-            0 => menu.start_choosing(Purpose::CreateWifiGame, true),
+            0 => {
+                around.progress.save();
+                menu.start_choosing(Purpose::CreateWifiGame, true);
+            }
             1 => {
-                around.wifi.search();
+                around.progress.save();
+                around.wifi.search(&around.progress.team_word);
                 menu.go(Screen::WifiSearch);
             }
             _ => around.progress.save(),
@@ -661,7 +692,7 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
                 (LobbyAction::ChangeChoices, _) => menu.start_choosing(Purpose::Lobby, is_host),
                 (LobbyAction::Leave, _) | (_, None) => step_back(menu, around),
                 (LobbyAction::Ready, Some(game)) => {
-                    let wanted = !is_ready(game);
+                    let wanted = if game.is_host() { whom_the_start_waits_for(game).is_none() } else { !is_ready(game) };
                     game.set_ready(wanted);
                 }
                 (LobbyAction::ChangeSides, Some(game)) => {
@@ -697,7 +728,7 @@ fn finish_choosing(menu: &mut Menu, around: &mut Surroundings, purpose: Purpose)
             return;
         }
         Purpose::Computer => return around.start_computer_fight(menu),
-        Purpose::CreateWifiGame => around.wifi.host(my_profile, menu.arena, menu.mode),
+        Purpose::CreateWifiGame => around.wifi.host(my_profile, menu.arena, menu.mode, &around.progress.team_word),
         Purpose::JoinWifiGame(address) => around.wifi.join(address, my_profile),
         Purpose::Lobby => {
             if let Some(game) = &mut around.wifi.game {
@@ -920,6 +951,7 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
             if let Some(Step::Weapon(_)) = menu.step(is_host) {
                 let (skill, words) = weapon_skill_words(Weapon::ALL[menu.row]);
                 details.push(format!("{skill}: {words}"));
+                details.extend(weapon_weight_words(Weapon::ALL[menu.row]).map(str::to_string));
             }
             if menu.is_locked(menu.row, is_host, progress) {
                 details.push("Locked. Beat this guardian in the story to open it.".into());
@@ -929,7 +961,8 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
         Screen::WifiMenu => (
             "Play on Wi-Fi".into(),
             vec![
-                "Up to four friends, every computer on the same Wi-Fi.".into(),
+                "Up to four friends. On the same Wi-Fi the games find each other.".into(),
+                "On different Wi-Fis too, once everybody has typed the same team word (6 letters or more). The game remembers it.".into(),
                 "If Windows asks, allow the game on private networks.".into(),
             ],
             "Arrow keys to choose, Enter to pick, Esc to go back",
@@ -942,9 +975,10 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                 } else if wifi.hosts.is_empty() {
                     "Looking for games on this Wi-Fi…"
                 } else {
-                    "Games found on this Wi-Fi:"
+                    "Games found:"
                 }
                 .into(),
+                describe_other_wifis(wifi, progress),
             ],
             choose,
         ),
@@ -972,6 +1006,7 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                     let people = seats.iter().filter(|seat| matches!(seat, Occupant::Person { .. })).count();
                     if game.is_host() && people < seats.len() {
                         details.push("Your friends pick Join a game.".into());
+                        details.push(describe_other_wifis(wifi, progress));
                         let addresses: Vec<String> = local_addresses()
                             .iter()
                             .map(|address| match game.announced_port() {

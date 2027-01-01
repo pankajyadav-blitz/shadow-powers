@@ -498,6 +498,32 @@ impl ActivePower {
             && victim.height_um < um_from_mm(height_limit_mm)
     }
 
+    /// Another opponent in the way of a power that was meant for the target is hurt once.
+    fn hurt_others_in_the_way(
+        &mut self,
+        scene: &mut PowerScene,
+        damage_milli: i32,
+        push_mm_per_s: i32,
+        is_in_the_way: impl Fn(&Self, &Fighter) -> bool,
+    ) {
+        let caster_spot = scene.fighters[self.caster].spot;
+        for victim in scene.fighters.iter() {
+            if victim.player != self.target
+                && self.is_opponent(victim)
+                && is_in_the_way(self, victim)
+            {
+                self.struck.add(victim.player);
+                scene.hits.push(self.hit_chest(
+                    victim,
+                    damage_milli,
+                    push_mm_per_s,
+                    400,
+                    caster_spot,
+                ));
+            }
+        }
+    }
+
     fn report_impact(&self, scene: &mut PowerScene) {
         scene.events.push(FightEvent::PowerImpact {
             player: self.caster,
@@ -758,6 +784,9 @@ impl ActivePower {
         const FIRST_HIT_MS: i32 = 150;
         const HIT_INTERVAL_MS: i32 = 180;
         const HITS_BEFORE_THROW: i32 = 6;
+        self.hurt_others_in_the_way(scene, 7000, 3600, |tornado, victim| {
+            tornado.is_touching(victim, 800, 2500)
+        });
         let caster_spot = scene.fighters[self.caster].spot;
         let target = &scene.fighters[self.target];
         let can_be_hit = target.can_be_hit();
@@ -829,6 +858,10 @@ impl ActivePower {
             return true;
         }
         let caster_spot = caster.spot;
+        self.hurt_others_in_the_way(scene, 9000, 3400, |step, victim| {
+            step.is_in_strip(victim, -200..1500, 700, 850)
+        });
+        let target = &scene.fighters[self.target];
         if self.is_opponent(target) && self.is_touching(target, 1500, 850) {
             scene
                 .hits
@@ -947,6 +980,12 @@ impl ActivePower {
             return false;
         }
         let caster_spot = caster.spot;
+        let target_spot = scene.fighters[self.target].spot;
+        if target_spot.distance_um(caster_spot) < um_from_mm(BLOOD_DRAIN_REACH_MM) {
+            self.hurt_others_in_the_way(scene, 5000, 1200, |_, victim| {
+                is_between(victim, caster_spot, target_spot)
+            });
+        }
         let target = &scene.fighters[self.target];
         self.spot = target.spot;
         self.height_um = target.height_um + CHEST_HEIGHT_UM;
@@ -1019,6 +1058,15 @@ impl ActivePower {
     fn pull_through_the_void(&mut self, scene: &mut PowerScene) -> bool {
         const PULL_REACH_MM: i32 = 6000;
         const PULLED_TO_UM: i32 = um_from_mm(900);
+        if self.has_hit {
+            let (from, to) = (
+                scene.fighters[self.caster].spot,
+                scene.fighters[self.target].spot,
+            );
+            self.hurt_others_in_the_way(scene, 6000, 2000, |_, victim| {
+                is_between(victim, from, to)
+            });
+        }
         let (caster, target) = pair_of(scene.fighters, self.caster, self.target);
         let (caster_spot, is_caster_stopped) = (caster.spot, caster.is_unable_to_act());
         self.spot = caster_spot;
@@ -1051,6 +1099,18 @@ impl ActivePower {
             .push(self.hit_chest(target, 8000, 0, 500, caster_spot));
         false
     }
+}
+
+fn is_between(victim: &Fighter, from: Ground, to: Ground) -> bool {
+    const HALF_WIDTH_UM: i32 = um_from_mm(450);
+    const JUMPED_OVER_UM: i32 = um_from_mm(1000);
+    let Some(heading) = from.heading_to(to) else {
+        return false;
+    };
+    let way = victim.spot - from;
+    (0..from.distance_um(to)).contains(&heading.along(way))
+        && heading.left().along(way).abs() < HALF_WIDTH_UM
+        && victim.height_um < JUMPED_OVER_UM
 }
 
 fn random_step(random: &mut SeededRandom, spread_um: i32) -> Ground {

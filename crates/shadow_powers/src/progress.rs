@@ -7,11 +7,14 @@ use std::path::PathBuf;
 
 /// Short enough to stand over a fighter's head.
 pub const NAME_LENGTH_MAXIMUM: usize = 6;
+pub const TEAM_WORD_LENGTH_MAXIMUM: usize = 16;
 
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Progress {
     pub fights_won: usize,
     pub player_name: String,
+    /// Friends with the same word find each other from any Wi-Fi.
+    pub team_word: String,
 }
 
 fn save_file() -> Option<PathBuf> {
@@ -31,6 +34,7 @@ impl Progress {
         Self {
             fights_won: (saved["fights_won"].as_u64().unwrap_or(0) as usize).min(STORY_FIGHTS.len()),
             player_name: saved["player_name"].as_str().unwrap_or("Player").chars().take(NAME_LENGTH_MAXIMUM).collect(),
+            team_word: saved["team_word"].as_str().unwrap_or_default().chars().take(TEAM_WORD_LENGTH_MAXIMUM).collect(),
         }
     }
 
@@ -43,7 +47,7 @@ impl Progress {
             .and_then(|()| {
                 std::fs::write(
                     &unfinished_file,
-                    json!({ "fights_won": self.fights_won, "player_name": self.player_name }).to_string(),
+                    json!({ "fights_won": self.fights_won, "player_name": self.player_name, "team_word": self.team_word }).to_string(),
                 )
             })
             .and_then(|()| std::fs::rename(&unfinished_file, &file));
@@ -77,6 +81,7 @@ mod tests {
         let mut progress = Progress {
             fights_won: 1,
             player_name: String::new(),
+            team_word: String::new(),
         };
         assert!(progress.has_fighter(FighterName::Leo) && progress.has_weapon(Weapon::Fists));
         assert!(!progress.has_fighter(FighterName::Kenji) && !progress.has_weapon(Weapon::Nunchaku));

@@ -138,7 +138,11 @@ fn random_buttons_never_break_the_rules() {
         ticks += u64::from(fight.tick());
     }
     println!("1500 matches, {ticks} ticks");
-    assert_eq!(released_powers.len(), FighterName::ALL.len() * 2, "{released_powers:?}");
+    assert_eq!(
+        released_powers.len(),
+        FighterName::ALL.len() * 2,
+        "{released_powers:?}"
+    );
     assert_eq!(visited_states.len(), 15, "{visited_states:?}");
     assert!(released_powers.contains(&format!("{:?}", PowerKind::Tornado)));
     assert!(visited_states.contains(&format!("{:?}", FighterState::Lifted)));

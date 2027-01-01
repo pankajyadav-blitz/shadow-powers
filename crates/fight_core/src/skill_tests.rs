@@ -61,7 +61,7 @@ fn a_spear_hurts_most_at_its_tip() {
         let mut scenario = duel(Weapon::Spear, Weapon::Fists, gap_mm);
         damage_of_first_hit(&mut scenario, Buttons::ATTACK, NONE)
     };
-    assert_eq!(at(1580), at(1000) * 130 / 100);
+    assert_eq!(at(1580), at(1300) * 130 / 100);
 }
 
 #[test]

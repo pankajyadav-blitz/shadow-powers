@@ -1,7 +1,10 @@
 use bevy::prelude::*;
 use fight_core::{Bot, BotLevel, Buttons, FightEvent, FighterChoice, Match, MatchPhase, MatchSetup, PlayerInput, team_of};
-use fight_net::{AdvanceOutcome, BattleMode, FightUpdate, FoundHost, GameVersion, HostFinder, JoinFailure, NetEvent, NetGame, NetStage, PlayerProfile, UdpPacketSocket, random_seed};
-use std::net::SocketAddr;
+use fight_net::{
+    AdvanceOutcome, BattleMode, FightUpdate, FoundHost, GameVersion, HostFinder, InternetBoard, JoinFailure, MeetingPoint, NetEvent, NetGame, NetStage, Occupant,
+    PlayerProfile, TEAM_WORD_LENGTH_MINIMUM, UdpPacketSocket, own_far_address, random_seed,
+};
+use std::net::{Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 const LOCAL_TICK: Duration = Duration::from_nanos(16_666_667);
@@ -163,23 +166,44 @@ pub struct Wifi {
     pub news: WifiNews,
     pub farewell: Option<String>,
     pub is_stalled: bool,
+    /// Where friends on another Wi-Fi reach this computer, if the provider allows it.
+    pub far_address: Option<Ipv6Addr>,
+    pub meeting_point: Option<MeetingPoint<InternetBoard>>,
 }
 
 impl Wifi {
-    pub fn host(&mut self, profile: PlayerProfile, arena: usize, mode: BattleMode) -> Result<(), String> {
-        let game = NetGame::host_on_wifi(profile, arena as u8, mode).map_err(|error| format!("Could not open the game on this Wi-Fi: {error}"))?;
+    fn meet_from_any_wifi(&mut self, team_word: &str) {
+        self.meeting_point = None;
+        self.far_address = own_far_address();
+        if let (Some(own_address), true) = (self.far_address, is_team_word_complete(team_word)) {
+            #[cfg(not(feature = "rehearsal"))]
+            let open_board = InternetBoard::open;
+            #[cfg(feature = "rehearsal")]
+            let open_board = crate::rehearsal::open_notice_board;
+            self.meeting_point = Some(MeetingPoint::on_board(team_word, own_address, open_board));
+        }
+    }
+
+    pub fn host(&mut self, profile: PlayerProfile, arena: usize, mode: BattleMode, team_word: &str) -> Result<(), String> {
+        self.meet_from_any_wifi(team_word);
+        let game = NetGame::host_on_wifi(profile, arena as u8, mode, self.far_address).map_err(|error| format!("Could not open the game on this Wi-Fi: {error}"))?;
         self.game = Some(game);
         Ok(())
     }
 
     pub fn join(&mut self, host: SocketAddr, profile: PlayerProfile) -> Result<(), String> {
-        let game = NetGame::join_on_wifi(host, profile).map_err(|error| format!("Could not use this Wi-Fi: {error}"))?;
+        let joined = match self.far_address {
+            Some(own_address) if host.is_ipv6() => NetGame::join_from_afar(host, profile, own_address),
+            _ => NetGame::join_on_wifi(host, profile),
+        };
+        let game = joined.map_err(|error| format!("Could not use this Wi-Fi: {error}"))?;
         self.game = Some(game);
         self.finder = None;
         Ok(())
     }
 
-    pub fn search(&mut self) {
+    pub fn search(&mut self, team_word: &str) {
+        self.meet_from_any_wifi(team_word);
         self.finder = None;
         self.finder = HostFinder::open().inspect_err(|error| warn!("the Wi-Fi cannot be searched: {error}")).ok();
     }
@@ -189,6 +213,7 @@ impl Wifi {
             game.leave(now);
         }
         self.finder = None;
+        self.meeting_point = None;
         self.hosts.clear();
         self.is_stalled = false;
         self.farewell = None;
@@ -203,9 +228,31 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, (keep_wifi_alive, advance_fight).chain().in_set(SessionSystems));
 }
 
+pub fn is_team_word_complete(team_word: &str) -> bool {
+    team_word.len() >= TEAM_WORD_LENGTH_MINIMUM
+}
+
+/// The one who opened the game starts it, but only when everybody else is there and ready.
+pub fn whom_the_start_waits_for(game: &WifiGame) -> Option<String> {
+    let seats = game.seats();
+    let friends: Vec<(&String, bool)> = seats
+        .iter()
+        .filter_map(|seat| match seat {
+            Occupant::Person {
+                name, is_ready, is_host: false, ..
+            } => Some((name, *is_ready)),
+            _ => None,
+        })
+        .collect();
+    if friends.is_empty() || seats.contains(&Occupant::Empty) {
+        return Some("a friend to join".into());
+    }
+    friends.iter().find(|(_, is_ready)| !is_ready).map(|(name, _)| format!("{name} to be ready"))
+}
+
 fn why_joining_failed(failure: JoinFailure) -> String {
     match failure {
-        JoinFailure::HostNotFound => "That game did not answer. Check that every computer is on the same Wi-Fi and that the firewall allows the game.".into(),
+        JoinFailure::HostNotFound => "That game did not answer. A firewall, or the Wi-Fi itself, may block it. A phone hotspot for everybody always works.".into(),
         JoinFailure::HostIsFull => "That game has no free place.".into(),
         JoinFailure::OtherVersion { .. } => "Your friend has another version of the game. Install the newest one on every computer.".into(),
     }
@@ -213,11 +260,29 @@ fn why_joining_failed(failure: JoinFailure) -> String {
 
 fn keep_wifi_alive(time: Res<Time<Real>>, mut wifi: ResMut<Wifi>, mut room: ResMut<FightRoom>) {
     let now = time.elapsed();
+    let wifi = &mut *wifi;
     if let Some(finder) = &mut wifi.finder {
-        let hosts = finder.poll(now).to_vec();
-        wifi.hosts = hosts;
+        wifi.hosts = finder.poll(now).to_vec();
+    }
+    match (&mut wifi.meeting_point, &mut wifi.game) {
+        (Some(meeting_point), Some(game)) if game.is_host() => meeting_point.host(now, game),
+        (Some(meeting_point), Some(game)) if game.is_joining_from_afar() => meeting_point.keep_asking_to_join(now),
+        (Some(meeting_point), None) => {
+            if wifi.finder.is_none() {
+                wifi.hosts.clear();
+            }
+            for far_host in meeting_point.search(now) {
+                if !wifi.hosts.iter().any(|host| host.is_same_game(far_host)) {
+                    wifi.hosts.push(far_host.clone());
+                }
+            }
+        }
+        _ => {}
     }
     let Some(game) = &mut wifi.game else { return };
+    if game.is_host() && game.stage() != NetStage::Playing && whom_the_start_waits_for(game).is_some() {
+        game.set_ready(false);
+    }
     let mut news = WifiNews::Nothing;
     let mut is_stalled = None;
     let mut farewell = None;

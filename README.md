@@ -1,6 +1,6 @@
 # Shadow Powers
 
-A 3D shadow fighting game in round arenas. Play the story, fight the computer, or play with your friends on the same Wi-Fi: 1 against 1 or 2 against 2, up to four players.
+A 3D shadow fighting game in round arenas. Play the story, fight the computer, or play with your friends on Wi-Fi: 1 against 1 or 2 against 2, up to four players.
 
 16 fighters, each with an own power, super, thrown weapon and protection. 18 weapons, each with an own skill. 9 arenas. Only the keyboard is needed; your fighter always aims at the opponent.
 
@@ -103,6 +103,14 @@ Any fighter can carry any weapon. Choose the one that fits your plan.
 | Katana | First cut | the first hit of every attack does 30 % more damage |
 | Tonfas | Wall | blocking costs almost no health and fills your power |
 
+Reach has a price:
+
+- **Long** (staff, spear, trident, glaive, scythe, greatsword): they keep opponents away, but small pokes hardly stop anybody, blows up close are weaker, and a miss leaves you open for longer.
+- **Light** (daggers, nunchaku, sai, claws, tonfas): your feet are quicker, so you can get inside the reach of a long weapon.
+- **Heavy** (hammer, mace): strong blows, slower feet.
+
+Against a long weapon: block the first blow or dodge it, then walk in and attack. In 2 against 2 stay out of the way of blows meant for your friend: whoever stands in the path of a weapon, a tool or a power is hurt too. Friends never hurt each other.
+
 ## The four newest fighters
 
 | Fighter | Power and super | Throws | Protection |
@@ -119,10 +127,21 @@ A dodge shakes off Otto's time bomb. Keep out of Nyra's reach and the drain stop
 1. All computers join the same Wi-Fi and use the same version of the game.
 2. One player chooses Play with friends on Wi-Fi, then Create a game, and picks 1 against 1 or 2 against 2.
 3. The others choose Join a game and pick it from the list. If the list stays empty, choose Type the address myself and enter the address shown in the lobby.
-4. In the lobby everybody can go to the other team. Computers take the free places in 2 against 2. The fight starts when everybody is ready.
+4. In the lobby everybody can go to the other team. Computers take the free places in 2 against 2. Everybody else presses Ready, then the one who created the game picks Start the fight.
 5. If Windows asks about the network, allow the game. If a friend still cannot join, open PowerShell as administrator on the computer that created the game and run `New-NetFirewallRule -DisplayName "Shadow Powers" -Direction Inbound -Protocol UDP -LocalPort 27800,27801 -RemoteAddress LocalSubnet -Action Allow -Profile Any`.
 
-Office and guest Wi-Fi often stops computers from seeing each other. In that case use a phone hotspot.
+Office and guest Wi-Fi often stops computers from seeing each other. In that case use a phone hotspot, or the team word below.
+
+## Play with a friend on another Wi-Fi
+
+The games find each other here too, without addresses or codes.
+
+1. Everybody opens Play with friends on Wi-Fi and types the same Team word, 6 letters or more. The game remembers it, so this is needed only once.
+2. One creates a game. The others pick Join a game and see it in the list, marked "another Wi-Fi".
+
+This works when both Wi-Fis have IPv6, which many providers give. The game says so when it cannot work. Some company networks block such connections; then use a phone hotspot for everybody.
+
+To find each other, the games leave short notes on the free public service ntfy.sh. The notes are encrypted with your team word, so choose one that strangers would not guess. Without a team word nothing is sent there. The fight itself goes directly between your computers.
 
 ## Build it yourself
 

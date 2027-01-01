@@ -670,9 +670,10 @@ impl Fighter {
     fn wanted_velocity(&self, held: Buttons, gap_um: i32) -> Ground {
         let pace = |near_um_per_s: i32, far_um_per_s: i32| {
             let farness = (gap_um.clamp(NEAR_UM, FAR_UM) - NEAR_UM) / 1000;
-            near_um_per_s
+            let um_per_s = near_um_per_s
                 + (far_um_per_s - near_um_per_s) / 1000 * farness / ((FAR_UM - NEAR_UM) / 1000)
-                    * 1000
+                    * 1000;
+            um_per_s / 100 * self.weapon.skill().walking_pace_percent
         };
         let (near, far) = (NEAR_PACE, FAR_PACE);
         let ahead_um_per_s = if held.contains(Buttons::FORWARD) {
@@ -992,7 +993,15 @@ impl Fighter {
         let spec = strike.kind.spec(self.weapon);
         let impact = spec.timing.impact_frame * CLIP_UNITS_PER_FRAME;
         let travel_before_um = clip_travel_um(spec, strike.clip_position);
-        strike.clip_position += centiticks * spec.speed_percent;
+        let has_missed = spec.uses_weapon
+            && strike.struck == PlayerSet::NOBODY
+            && strike.clip_position >= impact + HIT_CLOSES_AFTER_IMPACT;
+        let pace_percent = if has_missed {
+            self.weapon.skill().pace_after_a_miss_percent
+        } else {
+            100
+        };
+        strike.clip_position += centiticks * spec.speed_percent * pace_percent / 100;
         let gap_um = self.spot.distance_um(everyone[self.target].spot);
         if strike.clip_position < impact {
             self.turn_to_target(everyone, STRIKE_TURN_PERCENT_PER_TICK, centiticks);

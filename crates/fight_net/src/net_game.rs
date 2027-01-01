@@ -3,8 +3,8 @@ use crate::event_ledger::FightUpdate;
 use crate::link::{Link, MatchProgress};
 use crate::lobby::{BattleMode, ComputerFighter, HOST_PERSON, Lobby, Occupant, Person};
 use crate::packet::{
-    LobbyMessage, Message, PlayMessage, Received, RequestMessage, SeatWish, StartMessage, decode,
-    encode, shortened_name,
+    Announcement, LobbyMessage, Message, PlayMessage, Received, RequestMessage, SeatWish,
+    StartMessage, decode, encode, shortened_name,
 };
 use crate::rollback::RollbackSession;
 use crate::socket::{PacketSocket, UdpPacketSocket};
@@ -15,11 +15,17 @@ use fight_core::{Bot, BotLevel, FighterChoice, Match, MatchSetup, PlayerInput};
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 const HELLO_INTERVAL: Duration = Duration::from_millis(100);
 const JOIN_GIVEN_UP_AFTER: Duration = Duration::from_millis(4000);
+/// The friend on the other Wi-Fi still has to type our code.
+const FAR_JOIN_GIVEN_UP_AFTER: Duration = Duration::from_secs(300);
+const KNOCK_INTERVAL: Duration = Duration::from_millis(250);
+/// Means nothing to the game; it makes the own router let the answers of that friend in.
+const KNOCK: &[u8] = b"knock knock";
+const INVITED_FRIENDS_MAXIMUM: usize = 8;
 const LOBBY_INTERVAL: Duration = Duration::from_millis(100);
 const START_INTERVAL: Duration = Duration::from_millis(40);
 const PLAY_INTERVAL: Duration = Duration::from_millis(15);
@@ -133,6 +139,7 @@ struct Round {
 pub struct NetGame<S: PacketSocket> {
     socket: S,
     announcer: Option<HostAnnouncer>,
+    host_key: u64,
     is_host: bool,
     phase: Phase,
     profile: PlayerProfile,
@@ -146,6 +153,8 @@ pub struct NetGame<S: PacketSocket> {
     match_number: u32,
     links: Vec<Link>,
     departed_joiners: VecDeque<u64>,
+    invited_friends: VecDeque<SocketAddr>,
+    last_knock: Option<Duration>,
     round: Option<Round>,
     waiting_since: Option<Duration>,
     is_stalled: bool,
@@ -157,8 +166,17 @@ pub struct NetGame<S: PacketSocket> {
 }
 
 impl NetGame<UdpPacketSocket> {
-    pub fn host_on_wifi(profile: PlayerProfile, arena: u8, mode: BattleMode) -> io::Result<Self> {
-        let socket = UdpPacketSocket::open(GAME_PORT).or_else(|_| UdpPacketSocket::open(0))?;
+    pub fn host_on_wifi(
+        profile: PlayerProfile,
+        arena: u8,
+        mode: BattleMode,
+        far_address: Option<Ipv6Addr>,
+    ) -> io::Result<Self> {
+        let mut socket = UdpPacketSocket::open(GAME_PORT).or_else(|_| UdpPacketSocket::open(0))?;
+        if let Some(far_address) = far_address {
+            // Friends on the same Wi-Fi can still join without it.
+            let _ = socket.reach_afar(far_address, GAME_PORT);
+        }
         Self::host_and_announce(socket, profile, arena, mode, DISCOVERY_PORT)
     }
 
@@ -169,12 +187,7 @@ impl NetGame<UdpPacketSocket> {
         mode: BattleMode,
         discovery_port: u16,
     ) -> io::Result<Self> {
-        let announcer = HostAnnouncer::new(
-            random_seed(),
-            profile.name.clone(),
-            socket.port()?,
-            discovery_port,
-        )?;
+        let announcer = HostAnnouncer::new(socket.port()?, discovery_port)?;
         let mut net_game = Self::host(socket, profile, arena, mode, random_seed());
         net_game.announcer = Some(announcer);
         Ok(net_game)
@@ -187,6 +200,17 @@ impl NetGame<UdpPacketSocket> {
             profile,
             random_seed(),
         ))
+    }
+
+    /// The host has to invite our own far address, otherwise its router keeps us out.
+    pub fn join_from_afar(
+        host: SocketAddr,
+        profile: PlayerProfile,
+        own_address: Ipv6Addr,
+    ) -> io::Result<Self> {
+        let mut socket = UdpPacketSocket::open(0)?;
+        socket.reach_afar(own_address, GAME_PORT)?;
+        Ok(Self::join(socket, host, profile, random_seed()))
     }
 }
 
@@ -219,9 +243,11 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     fn new(socket: S, profile: PlayerProfile, seed: u64) -> Self {
+        let mut random = SeededRandom::new(seed);
         Self {
             socket,
             announcer: None,
+            host_key: random.next_u64(),
             is_host: false,
             phase: Phase::Closed,
             profile,
@@ -235,15 +261,21 @@ impl<S: PacketSocket> NetGame<S> {
             match_number: 0,
             links: Vec::new(),
             departed_joiners: VecDeque::new(),
+            invited_friends: VecDeque::new(),
+            last_knock: None,
             round: None,
             waiting_since: None,
             is_stalled: false,
             events: Vec::new(),
-            random: SeededRandom::new(seed),
+            random,
             last_lobby_sent: None,
             last_start_sent: None,
             last_play_sent: None,
         }
+    }
+
+    pub fn is_joining_from_afar(&self) -> bool {
+        matches!(&self.phase, Phase::Joining(joining) if joining.host.is_ipv6())
     }
 
     pub fn stage(&self) -> NetStage {
@@ -277,6 +309,17 @@ impl<S: PacketSocket> NetGame<S> {
 
     pub fn seats(&self) -> Vec<Occupant> {
         self.up_to_date_lobby().occupants()
+    }
+
+    pub(crate) fn announcement(&self) -> Announcement {
+        Announcement {
+            host_key: self.host_key,
+            host_name: shortened_name(&self.profile.name).into(),
+            game_port: self.announced_port().unwrap_or(GAME_PORT),
+            is_open: self.lobby.has_free_seat(),
+            people: self.lobby.people().count() as u8,
+            seats: self.lobby.mode.seat_count() as u8,
+        }
     }
 
     pub fn announced_port(&self) -> Option<u16> {
@@ -390,6 +433,25 @@ impl<S: PacketSocket> NetGame<S> {
         }
     }
 
+    pub fn invite_from_afar(&mut self, friend: SocketAddr) {
+        if self.is_host && !self.invited_friends.contains(&friend) {
+            self.invited_friends.push_back(friend);
+            if self.invited_friends.len() > INVITED_FRIENDS_MAXIMUM {
+                self.invited_friends.pop_front();
+            }
+            self.last_knock = None;
+        }
+    }
+
+    fn knock_at_invited_friends(&mut self, now: Duration) {
+        if is_due(self.last_knock, now, KNOCK_INTERVAL) {
+            self.last_knock = Some(now);
+            for friend in &self.invited_friends {
+                self.socket.send(*friend, KNOCK);
+            }
+        }
+    }
+
     fn change_lobby(&mut self, change: impl FnOnce(&mut Lobby)) -> bool {
         let before = self.lobby.clone();
         change(&mut self.lobby);
@@ -478,11 +540,13 @@ impl<S: PacketSocket> NetGame<S> {
         self.part_with_silent_links(now);
         self.watch_for_stalls(now);
         self.keep_joining(now);
+        self.knock_at_invited_friends(now);
         self.start_when_everybody_is_ready(now);
         self.send_regular_packets(now);
         self.report_round_progress();
+        let announcement = self.announcement();
         if let Some(announcer) = &mut self.announcer {
-            announcer.announce(now, &self.lobby);
+            announcer.announce(now, announcement);
         }
         std::mem::take(&mut self.events)
     }
@@ -696,7 +760,11 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     fn part_with_silent_links(&mut self, now: Duration) {
-        let lost_after = if matches!(self.phase, Phase::Playing) { LOST_IN_FIGHT_AFTER } else { LOST_IN_LOBBY_AFTER };
+        let lost_after = if matches!(self.phase, Phase::Playing) {
+            LOST_IN_FIGHT_AFTER
+        } else {
+            LOST_IN_LOBBY_AFTER
+        };
         while let Some(index) = self
             .links
             .iter()
@@ -758,7 +826,12 @@ impl<S: PacketSocket> NetGame<S> {
             return;
         };
         let began = *joining.began.get_or_insert(now);
-        if now.saturating_sub(began) >= JOIN_GIVEN_UP_AFTER {
+        let patience = if joining.host.is_ipv6() {
+            FAR_JOIN_GIVEN_UP_AFTER
+        } else {
+            JOIN_GIVEN_UP_AFTER
+        };
+        if now.saturating_sub(began) >= patience {
             return self.fail_to_join(JoinFailure::HostNotFound);
         }
         if is_due(joining.last_hello, now, HELLO_INTERVAL) {

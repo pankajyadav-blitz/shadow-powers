@@ -503,3 +503,64 @@ fn a_friend_can_free_a_held_fighter() {
     assert!(hits_on(&events, 0) > 0);
     assert_eq!(fight.fighters[1].health_milli, 100_000);
 }
+
+/// The fighter aims at the far opponent while the other one stands in between.
+fn hurt_in_the_way(
+    fighter: FighterName,
+    weapon: Weapon,
+    buttons: Buttons,
+    way_mm: (i32, i32),
+    target_mm: i32,
+) -> (Vec<FightEvent>, i32) {
+    let mut fight = team_fight([
+        fighter,
+        FighterName::Leo,
+        FighterName::Leo,
+        FighterName::Leo,
+    ]);
+    fight.fighters[0].weapon = weapon;
+    fight.fighters[0].facing = Heading::EAST;
+    fight.fighters[0].spot = Ground::new(0, 0);
+    fight.fighters[0].energy_milli = FULL_ENERGY_MILLI / 2;
+    fight.fighters[2].spot = Ground::new(-5_000_000, 0);
+    fight.fighters[1].spot = Ground::new(target_mm * 1000, 0);
+    fight.fighters[3].spot = Ground::new(way_mm.0 * 1000, way_mm.1 * 1000);
+    assert_eq!(fight.fighters[0].target, 1);
+    let mut events = Vec::new();
+    run_team(&mut fight, 1, 0, buttons, &mut events);
+    run_team(&mut fight, 150, 0, NONE, &mut events);
+    (events, 100_000 - fight.fighters[3].health_milli)
+}
+
+#[test]
+fn every_strike_and_tool_hurts_an_opponent_in_the_way() {
+    for weapon in Weapon::ALL {
+        for buttons in [Buttons::ATTACK, Buttons::KICK, Buttons::TOOL] {
+            let (_, damage) = hurt_in_the_way(FighterName::Leo, weapon, buttons, (1000, 0), 3000);
+            assert!(damage > 0, "{weapon:?} {buttons:?}");
+        }
+    }
+}
+
+#[test]
+fn every_power_that_crosses_the_ground_hurts_an_opponent_in_the_way() {
+    use crate::powers::PowerKind;
+    // These come down on the target itself or are laid at its feet.
+    let from_above = [
+        PowerKind::LightningStrike,
+        PowerKind::FallingBoulders,
+        PowerKind::PoisonCloud,
+        PowerKind::TimeBomb,
+    ];
+    for fighter in FighterName::ALL {
+        let is_hurt = [(1100, 0), (1700, 0), (2300, 500)].map(|way_mm| {
+            let (events, damage) =
+                hurt_in_the_way(fighter, Weapon::Fists, Buttons::POWER, way_mm, 2600);
+            let is_from_above = events.iter().any(|event| {
+                matches!(event, FightEvent::PowerReleased { power, .. } if from_above.contains(power))
+            });
+            damage > 0 || is_from_above
+        });
+        assert!(is_hurt.contains(&true), "{fighter:?}");
+    }
+}
