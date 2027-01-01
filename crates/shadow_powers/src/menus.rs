@@ -1202,7 +1202,7 @@ fn draw_menu(
                     GlobalZIndex(5),
                 ))
                 .with_children(|screen_area| {
-                    let is_boxed = !matches!(screen, Screen::Title | Screen::Fight);
+                    let is_boxed = !matches!(screen, Screen::Title);
                     let mut panel = screen_area.spawn(Node {
                         flex_direction: FlexDirection::Column,
                         align_items: align,
