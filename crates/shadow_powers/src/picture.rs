@@ -6,7 +6,7 @@ use crate::looks::PICTURE_RANGE;
 use crate::quality::{PictureQuality, QualityLevel};
 use crate::view::View;
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::{CameraOutputMode, CameraUpdateSystems, ImageRenderTarget, MsaaWriteback, RenderTarget};
+use bevy::camera::{CameraOutputMode, CameraUpdateSystems, ImageRenderTarget, MsaaWriteback, NormalizedRenderTarget, RenderTarget};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core2d, Core2dSystems, Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -16,8 +16,9 @@ use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
-use bevy::render::texture::{CachedTexture, TextureCache};
-use bevy::render::view::{ExtractedView, ViewTarget};
+use bevy::render::render_asset::{RenderAssets, prepare_assets};
+use bevy::render::texture::{CachedTexture, GpuImage, OutputColorAttachment, TextureCache};
+use bevy::render::view::{ExtractedView, ViewTarget, ViewTargetAttachments, prepare_view_attachments, prepare_view_targets};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 
 const GLOW_FORMAT: TextureFormat = TextureFormat::Rg11b10Ufloat;
@@ -84,7 +85,17 @@ pub fn plugin(app: &mut App) {
         .init_resource::<SpecializedRenderPipelines<PicturePipelines>>()
         .add_systems(RenderStartup, prepare_pipelines)
         .add_systems(ExtractSchedule, receive_look)
-        .add_systems(Render, prepare_textures.in_set(RenderSystems::PrepareResources))
+        .add_systems(
+            Render,
+            (
+                register_world_picture
+                    .in_set(RenderSystems::PrepareViews)
+                    .after(prepare_assets::<GpuImage>)
+                    .after(prepare_view_attachments)
+                    .before(prepare_view_targets),
+                prepare_textures.in_set(RenderSystems::PrepareResources),
+            ),
+        )
         .add_systems(Core3d, gather_glow.in_set(Core3dSystems::PostProcess))
         .add_systems(Core2d, finish_picture.in_set(Core2dSystems::PostProcess));
 }
@@ -310,6 +321,15 @@ fn receive_look(
     };
 }
 
+/// Bevy leaves out a camera that skips its output unless the target is known, so the world would stay black.
+fn register_world_picture(views: Res<PictureViews>, cameras: Query<&ExtractedCamera>, images: Res<RenderAssets<GpuImage>>, mut attachments: ResMut<ViewTargetAttachments>) {
+    let Some(target) = views.world.and_then(|world| cameras.get(world).ok()?.target.as_ref()) else { return };
+    let NormalizedRenderTarget::Image(picture) = target else { return };
+    if let Some(picture) = images.get(&picture.handle) {
+        attachments.insert(target.clone(), OutputColorAttachment::new(picture.texture_view.clone(), picture.view_format()));
+    }
+}
+
 fn prepare_textures(
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -320,7 +340,6 @@ fn prepare_textures(
     cameras: Query<&ExtractedCamera>,
 ) {
     uniform.0.write_buffer(&device, &queue);
-    eprintln!("PROBE textures {:?} {:?}", views.world, views.world.map(|world| cameras.get(world).map(|camera| camera.physical_target_size)));
     let Some((world, size)) = views.world.and_then(|world| cameras.get(world).ok()?.physical_target_size.map(|size| (world, size))) else {
         return;
     };
@@ -400,7 +419,6 @@ fn gather_glow(
     mut context: RenderContext,
 ) {
     let (target, textures) = view.into_inner();
-    eprintln!("PROBE gather");
     let (Some(pipelines), Some(uniform)) = (pipelines, uniform.0.binding()) else { return };
     let passes = [PicturePass::Gather, PicturePass::Shrink, PicturePass::Spread, PicturePass::CatchSun, PicturePass::StretchSun];
     let ready = passes.map(|pass| cache.get_render_pipeline(special.specialize(&cache, &pipelines, pass)));
@@ -438,7 +456,6 @@ fn finish_picture(
     mut context: RenderContext,
 ) {
     let is_window = views.window == Some(window.entity());
-    eprintln!("PROBE window {is_window} pipelines {} uniform {} world {:?} in {} worlds", pipelines.is_some(), uniform.0.binding().is_some(), views.world, worlds.iter().len());
     let (target, window_view) = window.into_inner();
     let (Some(pipelines), Some(uniform), Some((world, textures, msaa))) = (pipelines, uniform.0.binding(), views.world.and_then(|world| worlds.get(world).ok())) else {
         return;

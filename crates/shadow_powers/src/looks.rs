@@ -1,4 +1,4 @@
-use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::{MeshAttributeCompressionFlags, MeshCompressionArgs, MeshVertexBufferLayoutRef};
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
@@ -247,5 +247,28 @@ impl Material for CanvasMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.cull_mode = None;
         Ok(())
+    }
+}
+
+/// Places stay as they are: Bevy loses the box that packed places need once a mesh lives only on the graphics card.
+pub fn packed_mesh_parts() -> MeshCompressionArgs {
+    let mut parts = MeshCompressionArgs::regular();
+    parts.compress_attributes.remove(MeshAttributeCompressionFlags::COMPRESS_POSITION);
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::PrimitiveTopology;
+
+    #[test]
+    fn a_packed_mesh_keeps_its_size_on_the_graphics_card() {
+        let places = vec![[-1.0, 0.0, 2.0], [3.0, 1.0, 2.0], [0.0, 5.0, 4.0]];
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places);
+        mesh.compress_mesh(&packed_mesh_parts()).expect("a plain mesh can be packed");
+        let sent = mesh.take_gpu_data().expect("the mesh was not sent before");
+        assert_eq!(sent.final_aabb.map(|size| (size.min.to_array(), size.max.to_array())), Some(([-1.0, 0.0, 2.0], [3.0, 5.0, 4.0])));
     }
 }

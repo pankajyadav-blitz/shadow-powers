@@ -1,8 +1,6 @@
 use crate::bundled_assets::{bundled_bytes, bundled_path};
 use crate::canvas::{Canvas, light, paint};
-use crate::looks::{
-    ArenaLayerMaterial, FLOOR_LIGHT_COUNT_MAXIMUM, FloorLook, FloorMaterial, LIMB_COUNT_MAXIMUM, LIMBS_PER_WARRIOR, LayerLook, MistLook, MistMaterial, WARRIOR_COUNT_MAXIMUM,
-};
+use crate::looks::{packed_mesh_parts, ArenaLayerMaterial, FLOOR_LIGHT_COUNT_MAXIMUM, FloorLook, FloorMaterial, LIMB_COUNT_MAXIMUM, LIMBS_PER_WARRIOR, LayerLook, MistLook, MistMaterial, WARRIOR_COUNT_MAXIMUM};
 use crate::compact_pictures::{PackedPicture, PicturePacking, packed_picture};
 use crate::painted_textures::{PaintedTextures, Sprite};
 use crate::particles::Particles;
@@ -10,13 +8,13 @@ use crate::quality::{PictureQuality, QualityLevel};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::{GltfAssetLabel, GltfLoaderSettings};
-use bevy::mesh::MeshCompressionArgs;
 use bevy::prelude::*;
 use bevy::render::render_resource::WgpuFeatures;
-use bevy::render::renderer::RenderDevice;
+use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 use serde_json::Value;
+use wgpu_types::DeviceType;
 
 const FLOOR_BRIGHTNESS: f32 = 0.95;
 /// The share of a flash that is left in the next frame.
@@ -385,12 +383,16 @@ fn hang_mist(mut commands: Commands, textures: Res<PaintedTextures>, mut meshes:
     }
 }
 
-fn packing_for(level: QualityLevel, device: Option<&RenderDevice>) -> PicturePacking {
-    let is_compact = device.is_some_and(|device| device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC));
+/// A graphics card reads packed pictures for free; a computer without one would unpack them again for every point it draws.
+fn packing_for(level: QualityLevel, device: Option<&RenderDevice>, graphics_card: Option<&RenderAdapterInfo>) -> PicturePacking {
+    let has_graphics_card = graphics_card.is_some_and(|card| card.device_type != DeviceType::Cpu);
+    let is_compact = device.is_some_and(|device| device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC))
+        && (has_graphics_card || cfg!(feature = "rehearsal") && std::env::var("REHEARSAL_PACKED").is_ok());
     PicturePacking {
         is_compact,
         is_half_size: level.is_simple() || (!is_compact && level != QualityLevel::High),
         sharpness_on_slopes: match level {
+            _ if !has_graphics_card => 1,
             QualityLevel::Low => 2,
             QualityLevel::Medium => 4,
             QualityLevel::High => 8,
@@ -398,8 +400,8 @@ fn packing_for(level: QualityLevel, device: Option<&RenderDevice>) -> PicturePac
     }
 }
 
-fn order_arena(mut stage: ResMut<ArenaStage>, assets: Res<AssetServer>, quality: Res<PictureQuality>, device: Option<Res<RenderDevice>>) {
-    let packing = packing_for(quality.level, device.as_deref());
+fn order_arena(mut stage: ResMut<ArenaStage>, assets: Res<AssetServer>, quality: Res<PictureQuality>, device: Option<Res<RenderDevice>>, graphics_card: Option<Res<RenderAdapterInfo>>) {
+    let packing = packing_for(quality.level, device.as_deref(), graphics_card.as_deref());
     let is_coming = stage.delivery.as_ref().is_some_and(|delivery| delivery.arena == stage.chosen && delivery.packing == packing);
     if stage.built == Some(stage.chosen) && stage.packing == Some(packing) {
         stage.delivery = None;
@@ -413,7 +415,7 @@ fn order_arena(mut stage: ResMut<ArenaStage>, assets: Res<AssetServer>, quality:
                 .load_builder()
                 .with_settings(|settings: &mut GltfLoaderSettings| {
                     settings.load_meshes = RenderAssetUsages::RENDER_WORLD;
-                    settings.mesh_compression = Some(MeshCompressionArgs::regular());
+                    settings.mesh_compression = Some(packed_mesh_parts());
                 })
                 .load(ground),
             pictures: default(),

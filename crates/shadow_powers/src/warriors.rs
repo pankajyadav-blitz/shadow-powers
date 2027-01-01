@@ -4,14 +4,14 @@ use crate::canvas::{Canvas, light, paint};
 use crate::cast::{describe_fighter, slot_colors, weapon_model};
 use crate::figures::{draw_chain_links, draw_whip_lash};
 use crate::finishes::Finishes;
-use crate::looks::{BodyLook, WARRIOR_COUNT_MAXIMUM, GlowLook, GlowShellMaterial, ShadowBodyMaterial};
+use crate::looks::{packed_mesh_parts, BodyLook, WARRIOR_COUNT_MAXIMUM, GlowLook, GlowShellMaterial, ShadowBodyMaterial};
 use crate::quality::{PictureQuality, QualityLevel};
 use crate::session::{FightRoom, Session};
 use crate::sides::{Role, role_of};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
 use bevy::math::Vec3Swizzles;
-use bevy::mesh::{MeshCompressionArgs, VertexAttributeValues};
+use bevy::mesh::VertexAttributeValues;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -328,7 +328,7 @@ fn dress_model(
         if library.outlined.insert(mesh.0.id()) {
             let mut body = meshes.get_mut(&mesh.0).expect("mesh is loaded with its scene");
             add_outline_normals(&mut body);
-            if let Err(errors) = body.compress_mesh(&MeshCompressionArgs::regular()) {
+            if let Err(errors) = body.compress_mesh(&packed_mesh_parts()) {
                 warn!("a model stays large in memory: {errors:?}");
             }
             body.asset_usage = RenderAssetUsages::RENDER_WORLD;
