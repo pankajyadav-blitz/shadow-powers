@@ -70,6 +70,7 @@ Everything else is inside the one file. The game needs a graphics card or built-
 | Esc | Pause or leave |
 | F7 | Music and sounds of the arena: full, medium, quiet, off |
 | F8 | All sounds: full, medium, quiet, off |
+| F10 | Picture quality: high, medium, low or automatic. Automatic starts on high and steps down when the computer is too slow |
 | F11 | Full screen or window; the game remembers your choice |
 
 Keys work together, for example D and Q to circle while you block.
