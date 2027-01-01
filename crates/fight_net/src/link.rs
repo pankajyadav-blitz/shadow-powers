@@ -1,5 +1,8 @@
-use crate::packet::{InputStream, Message, PingStamp, PlayMessage, encode};
+use crate::packet::{
+    InputStream, Message, PingStamp, PlayMessage, SealedPacket, decode_message, encode_message,
+};
 use crate::rollback::RollbackSession;
+use crate::secret_channel::SecretChannel;
 use crate::socket::PacketSocket;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -8,7 +11,7 @@ const PING_MS_MAXIMUM: u32 = 3000;
 
 pub struct Link {
     pub address: SocketAddr,
-    pub connection: u64,
+    channel: SecretChannel,
     pub joiner_key: u64,
     pub person: u32,
     pub last_heard: Duration,
@@ -33,14 +36,14 @@ pub struct MatchProgress {
 impl Link {
     pub fn new(
         address: SocketAddr,
-        connection: u64,
+        channel: SecretChannel,
         joiner_key: u64,
         person: u32,
         now: Duration,
     ) -> Self {
         Self {
             address,
-            connection,
+            channel,
             joiner_key,
             person,
             last_heard: now,
@@ -53,8 +56,28 @@ impl Link {
         }
     }
 
-    pub fn send(&self, socket: &mut impl PacketSocket, message: &Message) {
-        socket.send(self.address, &encode(self.connection, message));
+    pub fn is_from(&self, address: SocketAddr, connection: u64) -> bool {
+        self.address == address && self.channel.connection() == connection
+    }
+
+    /// The same guest has shaken hands once more, because it did not hear our welcome.
+    pub fn start_again(&mut self, address: SocketAddr, channel: SecretChannel, now: Duration) {
+        self.address = address;
+        self.channel = channel;
+        self.last_heard = now;
+        self.newest_request = 0;
+    }
+
+    pub fn send(&mut self, socket: &mut impl PacketSocket, message: &Message) {
+        if let Some(packet) = self.channel.seal(&encode_message(message)) {
+            socket.send(self.address, &packet);
+        }
+    }
+
+    pub fn open(&mut self, now: Duration, packet: &SealedPacket) -> Option<Message> {
+        let message = self.channel.open(packet)?;
+        self.last_heard = now;
+        decode_message(&message)
     }
 
     pub fn silence(&self, now: Duration) -> Duration {
@@ -110,8 +133,8 @@ impl MatchProgress {
     }
 
     pub fn seen_ticks_ahead(&self, session: &RollbackSession) -> i16 {
-        (session.current().tick() as i32 - self.newest_tick_there as i32)
-            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+        (i64::from(session.current().tick()) - i64::from(self.newest_tick_there))
+            .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
     }
 
     pub fn unreceived_streams(&self, session: &RollbackSession) -> Vec<InputStream> {

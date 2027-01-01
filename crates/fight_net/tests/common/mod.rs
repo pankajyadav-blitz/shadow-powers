@@ -29,6 +29,14 @@ struct Network {
     sent: u64,
     in_flight: BTreeMap<(Duration, u64), (SocketAddr, SocketAddr, Vec<u8>)>,
     silent_until: BTreeMap<SocketAddr, Duration>,
+    record: Option<Vec<Packet>>,
+}
+
+#[derive(Clone)]
+pub struct Packet {
+    pub from: SocketAddr,
+    pub to: SocketAddr,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -49,6 +57,7 @@ impl SimulatedNetwork {
             sent: 0,
             in_flight: BTreeMap::new(),
             silent_until: BTreeMap::new(),
+            record: None,
         })))
     }
 
@@ -57,6 +66,24 @@ impl SimulatedNetwork {
             address,
             network: self.clone(),
         }
+    }
+
+    /// Everything that is sent from now on, as somebody who listens to the Wi-Fi hears it.
+    pub fn start_record(&self) {
+        self.0.borrow_mut().record = Some(Vec::new());
+    }
+
+    pub fn take_record(&self) -> Vec<Packet> {
+        self.0.borrow_mut().record.take().unwrap_or_default()
+    }
+
+    pub fn inject(&self, packet: Packet) {
+        let network = &mut *self.0.borrow_mut();
+        network.sent += 1;
+        network.in_flight.insert(
+            (network.now, network.sent),
+            (packet.from, packet.to, packet.bytes),
+        );
     }
 
     pub fn now(&self) -> Duration {
@@ -96,6 +123,13 @@ impl PacketSocket for SimulatedSocket {
     fn send(&mut self, to: SocketAddr, bytes: &[u8]) {
         let network = &mut *self.network.0.borrow_mut();
         let conditions = network.conditions;
+        if let Some(record) = &mut network.record {
+            record.push(Packet {
+                from: self.address,
+                to,
+                bytes: bytes.to_vec(),
+            });
+        }
         let is_silent = |address| {
             network
                 .silent_until
@@ -142,6 +176,48 @@ impl PacketSocket for SimulatedSocket {
             .in_flight
             .remove(&key)
             .map(|(from, _, bytes)| (from, bytes))
+    }
+}
+
+const FIREWALL_FORGETS_AFTER: Duration = Duration::from_secs(30);
+
+/// Drops every packet from addresses nobody inside has written to, like desktop firewalls and routers do.
+pub struct SocketBehindFirewall {
+    socket: SimulatedSocket,
+    conversations: BTreeMap<SocketAddr, Duration>,
+}
+
+impl SocketBehindFirewall {
+    pub fn new(socket: SimulatedSocket) -> Self {
+        Self {
+            socket,
+            conversations: BTreeMap::new(),
+        }
+    }
+}
+
+impl PacketSocket for SocketBehindFirewall {
+    fn send(&mut self, to: SocketAddr, bytes: &[u8]) {
+        assert!(
+            bytes.len() <= 1200,
+            "{} bytes could be split on the way",
+            bytes.len()
+        );
+        self.conversations.insert(to, self.socket.network.now());
+        self.socket.send(to, bytes);
+    }
+
+    fn receive(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
+        loop {
+            let (from, bytes) = self.socket.receive()?;
+            let now = self.socket.network.now();
+            if let Some(last_packet) = self.conversations.get_mut(&from)
+                && now.saturating_sub(*last_packet) < FIREWALL_FORGETS_AFTER
+            {
+                *last_packet = now;
+                return Some((from, bytes));
+            }
+        }
     }
 }
 

@@ -4,22 +4,23 @@ mod common;
 use common::{Machine, random_profile};
 use fight_core::random::SeededRandom;
 use fight_net::{
-    BattleMode, FoundHost, HostFinder, JoinFailure, NetEvent, NetGame, NetStage, UdpPacketSocket,
+    BattleMode, FoundHost, HostFinder, JoinFailure, Neighbourhood, NetEvent, NetGame, NetStage,
+    PlayerProfile, UdpPacketSocket, random_seed,
 };
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{SocketAddr, UdpSocket};
 use std::thread;
 use std::time::Duration;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 const FRAME_ON_A_REAL_CLOCK: Duration = Duration::from_millis(1);
 
-fn free_port() -> u16 {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-    socket.local_addr().unwrap().port()
-}
-
 fn local(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+fn join(host: SocketAddr, profile: PlayerProfile) -> NetGame<UdpPacketSocket> {
+    let socket = UdpPacketSocket::open(0).unwrap();
+    NetGame::join(socket, host.into(), profile, None, random_seed())
 }
 
 // Game time passes frame by frame, so that a busy machine cannot starve one player into a lost connection.
@@ -35,14 +36,23 @@ struct LanParty {
 impl LanParty {
     fn new(mode: BattleMode) -> Self {
         let mut random = SeededRandom::new(3);
-        let discovery_port = free_port();
-        let finder = HostFinder::open_on(discovery_port).unwrap();
+        let finder_socket = UdpPacketSocket::open(0).unwrap();
+        let finder_address = local(finder_socket.port().unwrap());
         let host_socket = UdpPacketSocket::open(0).unwrap();
         let host_port = host_socket.port().unwrap();
         let profile = random_profile("Pankaj's PC", &mut random);
-        let host =
-            NetGame::host_and_announce(host_socket, profile, 1, mode, discovery_port).unwrap();
-        assert_eq!(host.announced_port(), Some(host_port));
+        let knocking_at = |address| Neighbourhood::of_addresses(Vec::new(), vec![address]);
+        let finder = HostFinder::with(finder_socket, knocking_at(local(host_port)));
+        let host = NetGame::host_among(
+            host_socket,
+            knocking_at(finder_address),
+            profile,
+            1,
+            mode,
+            None,
+        )
+        .unwrap();
+        assert_eq!(host.port(), Some(host_port));
         Self {
             now: Duration::ZERO,
             machines: vec![Machine::new(host, 1)],
@@ -55,7 +65,7 @@ impl LanParty {
 
     fn add_guest(&mut self, number: usize) {
         let profile = random_profile(&format!("Friend {number}"), &mut self.random);
-        let guest = NetGame::join_on_wifi(local(self.host_port), profile).unwrap();
+        let guest = join(local(self.host_port), profile);
         self.machines.push(Machine::new(guest, number as u64));
     }
 
@@ -175,6 +185,7 @@ fn packet_of_another_version(kind: u8) -> Vec<u8> {
     bytes.extend(99u16.to_le_bytes());
     bytes.extend(5u32.to_le_bytes());
     bytes.push(kind);
+    bytes.extend([0; 25]);
     let seal = bytes.iter().fold(0x811C_9DC5u32, |seal, byte| {
         (seal ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
     });
@@ -189,11 +200,10 @@ fn different_versions_get_a_clear_answer() {
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
     let mut random = SeededRandom::new(3);
-    let mut joiner = NetGame::join_on_wifi(
+    let mut joiner = join(
         old_game.local_addr().unwrap(),
         random_profile("New", &mut random),
-    )
-    .unwrap();
+    );
     joiner.poll(Duration::ZERO);
     let mut buffer = [0; 1500];
     let (_, joiner_address) = old_game.recv_from(&mut buffer).unwrap();
@@ -214,6 +224,7 @@ fn different_versions_get_a_clear_answer() {
         random_profile("New", &mut random),
         0,
         BattleMode::Teams,
+        None,
         1,
     );
     old_game
@@ -231,10 +242,9 @@ fn different_versions_get_a_clear_answer() {
 fn a_closed_port_on_the_other_side_is_not_fatal() {
     let mut random = SeededRandom::new(3);
     let closed_port = UdpSocket::bind(local(0)).unwrap().local_addr().unwrap();
-    let mut joiner =
-        NetGame::join_on_wifi(closed_port, random_profile("Lonely", &mut random)).unwrap();
+    let mut joiner = join(closed_port, random_profile("Lonely", &mut random));
     let mut events = Vec::new();
-    for frame in 0..300 {
+    for frame in 0..400 {
         events.extend(joiner.poll(FRAME * frame));
     }
     assert_eq!(events, [NetEvent::JoinFailed(JoinFailure::HostNotFound)]);

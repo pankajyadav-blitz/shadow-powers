@@ -1,11 +1,12 @@
 use crate::arena::{ARENAS, ArenaStage};
 use crate::cast::{describe_fighter, power_label, protection_label, protection_words, tool_label, weapon_label, weapon_skill_words, weapon_weight_words};
+use crate::credits::{CREDITS, save_licenses};
 use crate::effects::Effects;
 use crate::interface::{ACCENT, DIM, Fonts, IsLoaded, LIGHT, PANEL, SOFT, full_screen};
 use crate::particles::Particles;
 use crate::progress::{NAME_LENGTH_MAXIMUM, Progress, TEAM_WORD_LENGTH_MAXIMUM};
 use crate::session::{FightRoom, Wifi, WifiGame, WifiNews, is_team_word_complete, whom_the_start_waits_for};
-use crate::sounds::{Sound, SoundBoard};
+use crate::sounds::{MenuSound, SoundBoard};
 use crate::story::{OPENING, STORY_FIGHTS, story_opponent};
 use crate::view::{Framing, View};
 use crate::warriors::{Presence, WarriorOrder, WarriorStage};
@@ -13,8 +14,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use fight_core::players::TEAM_COUNT;
 use fight_core::{BotLevel, FighterChoice, FighterName, PLAYERS_MAXIMUM, Weapon, team_of};
-use fight_net::discovery::GAME_PORT;
-use fight_net::{BattleMode, NetStage, Occupant, PlayerProfile, local_addresses};
+use fight_net::{BattleMode, GAME_PORT, NetStage, Occupant, PlayerProfile, local_addresses};
 use std::f32::consts::FRAC_PI_2;
 use std::net::{IpAddr, SocketAddr};
 use std::ops::Range;
@@ -69,6 +69,7 @@ pub enum Screen {
     WifiAddress,
     Lobby,
     Notice(String),
+    Credits { saved: String },
     Fight,
     Result,
 }
@@ -309,8 +310,9 @@ fn seat_choice(occupant: &Occupant) -> Option<FighterChoice> {
 fn describe_other_wifis(wifi: &Wifi, progress: &Progress) -> String {
     match &wifi.meeting_point {
         _ if !is_team_word_complete(&progress.team_word) => "Other Wi-Fis: type a team word first.".into(),
-        None => "Other Wi-Fis: not possible here, because this Wi-Fi has no IPv6.".into(),
+        None => "Other Wi-Fis: cannot be searched.".into(),
         Some(meeting_point) if !meeting_point.is_reachable() => "Other Wi-Fis: connecting…".into(),
+        Some(_) if wifi.far_address.is_none() => format!("Friends in this building with the team word {} are found. Other Wi-Fis: not possible here, because this one has no IPv6.", progress.team_word),
         Some(_) => format!("Other Wi-Fis: everybody with the team word {} is found.", progress.team_word),
     }
 }
@@ -337,7 +339,7 @@ fn describe_seat(occupant: &Occupant, is_mine: bool) -> String {
 fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> Vec<String> {
     let is_host = is_hosting(wifi);
     match &menu.screen {
-        Screen::Title => ["Story", "Fight the computer", "Play with friends on Wi-Fi", "Quit"].map(String::from).to_vec(),
+        Screen::Title => ["Story", "Fight the computer", "Play with friends on Wi-Fi", "Credits", "Quit"].map(String::from).to_vec(),
         Screen::StoryMap => STORY_FIGHTS
             .iter()
             .enumerate()
@@ -375,6 +377,8 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
                         ", another version"
                     } else if !host.is_open {
                         ", full"
+                    } else if host.needs_word {
+                        ", team word"
                     } else {
                         ""
                     };
@@ -405,7 +409,7 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
                 })
                 .collect()
         }
-        Screen::Notice(_) => vec!["Back".into()],
+        Screen::Notice(_) | Screen::Credits { .. } => vec!["Back".into()],
         Screen::Result => match menu.purpose {
             Purpose::Story(_) if room.session.as_ref().is_some_and(|session| session.is_won()) => vec!["Continue the story".into()],
             Purpose::Story(_) | Purpose::Computer => vec!["Fight again".into(), "Change fighters".into(), "Main menu".into()],
@@ -573,15 +577,18 @@ fn read_keys(
         };
     match press {
         Press::Pick => {
-            around.sounds.play(Sound::MenuPick);
+            around.sounds.play_menu(MenuSound::Pick);
             pick(&mut menu, &mut around, &mut exit);
         }
-        Press::Back => step_back(&mut menu, &mut around),
+        Press::Back => {
+            around.sounds.play_menu(MenuSound::Back);
+            step_back(&mut menu, &mut around);
+        }
         _ if rows > 1 && row != menu.row as isize => {
             menu.row = row.rem_euclid(rows as isize) as usize;
             menu.try_on(is_host);
             menu.is_changed = true;
-            around.sounds.play(Sound::MenuMove);
+            around.sounds.play_menu(MenuSound::Move);
         }
         _ => {}
     }
@@ -627,6 +634,7 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
             }
             1 => menu.start_choosing(Purpose::Computer, false),
             2 => menu.go(Screen::WifiMenu),
+            3 => menu.go(Screen::Credits { saved: save_licenses() }),
             _ => drop(exit.write(AppExit::Success)),
         },
         Screen::StoryMap if menu.row <= around.progress.fights_won => menu.start_choosing(Purpose::Story(menu.row), false),
@@ -709,7 +717,7 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
                 (LobbyAction::ChangeComputerLevel, Some(game)) => set_next_computer_level(game),
             }
         }
-        Screen::Notice(_) => step_back(menu, around),
+        Screen::Notice(_) | Screen::Credits { .. } => step_back(menu, around),
         Screen::Result => pick_after_fight(menu, around),
         Screen::Fight => {}
     }
@@ -780,7 +788,7 @@ fn pick_after_fight(menu: &mut Menu, around: &mut Surroundings) {
 fn step_back(menu: &mut Menu, around: &mut Surroundings) {
     let now = around.time.elapsed();
     match menu.screen.clone() {
-        Screen::Title => menu.row = 3,
+        Screen::Title => menu.row = 4,
         Screen::Choosing { purpose, step } if step > 0 => {
             menu.go(Screen::Choosing { purpose, step: step - 1 });
             menu.row = menu.chosen_row(is_hosting(&around.wifi));
@@ -979,7 +987,7 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
             vec![
                 "Up to four friends. On the same Wi-Fi the games find each other.".into(),
                 "On different Wi-Fis too, once everybody has typed the same team word (6 letters or more). The game remembers it.".into(),
-                "If Windows asks, allow the game on private networks.".into(),
+                "With a team word nobody else can join your games. If Windows asks about the network, allow the game.".into(),
             ],
             "Arrow keys to choose, Enter to pick, Esc to go back",
         ),
@@ -1025,7 +1033,7 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                         details.push(describe_other_wifis(wifi, progress));
                         let addresses: Vec<String> = local_addresses()
                             .iter()
-                            .map(|address| match game.announced_port() {
+                            .map(|address| match game.port() {
                                 Some(port) if port != GAME_PORT => format!("{address}:{port}"),
                                 _ => address.to_string(),
                             })
@@ -1033,11 +1041,19 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                         details.push(format!("Your address: {}", addresses.join("  or  ")));
                     }
                 }
+                if game.is_protected_by_word() {
+                    details.push("Only friends with the team word can join.".into());
+                }
                 details.push(format!("Arena: {}", ARENAS[usize::from(game.arena()).min(ARENAS.len() - 1)].name));
             }
             ("Lobby".into(), details, choose)
         }
         Screen::Notice(reason) => ("Notice".into(), vec![reason.clone()], "J or Enter to go back"),
+        Screen::Credits { saved } => (
+            "Credits".into(),
+            CREDITS.into_iter().map(String::from).chain([saved.clone()]).collect(),
+            "J or Enter to go back",
+        ),
         Screen::Result => {
             let Some(session) = &room.session else { return Default::default() };
             let is_won = session.is_won();

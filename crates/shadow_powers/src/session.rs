@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 use fight_core::{Bot, BotLevel, Buttons, FightEvent, FighterChoice, Match, MatchPhase, MatchSetup, PlayerInput, team_of};
 use fight_net::{
-    AdvanceOutcome, BattleMode, FightUpdate, FoundHost, GameVersion, HostFinder, InternetBoard, JoinFailure, MeetingPoint, NetEvent, NetGame, NetStage, Occupant,
-    PlayerProfile, TEAM_WORD_LENGTH_MINIMUM, UdpPacketSocket, own_far_address, random_seed,
+    AdvanceOutcome, BattleMode, FightUpdate, FoundHost, GAME_PORT, GameVersion, HostFinder, HostRoute, InternetBoard, JoinFailure, JoinKey, MeetingPoint, NetEvent, NetGame,
+    NetStage, Occupant, PlayerProfile, TEAM_WORD_LENGTH_MINIMUM, TeamSecret, UdpPacketSocket, meeting_addresses, own_far_address, random_seed,
 };
 use std::net::{Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -189,43 +189,53 @@ pub struct Wifi {
     /// Where friends on another Wi-Fi reach this computer, if the provider allows it.
     pub far_address: Option<Ipv6Addr>,
     pub meeting_point: Option<MeetingPoint<InternetBoard>>,
+    team_secret: Option<TeamSecret>,
 }
 
 impl Wifi {
-    fn meet_from_any_wifi(&mut self, team_word: &str) {
+    fn prepare(&mut self, team_word: &str) {
         self.meeting_point = None;
+        self.finder = None;
         self.far_address = own_far_address();
-        if let (Some(own_address), true) = (self.far_address, is_team_word_complete(team_word)) {
+        self.team_secret = is_team_word_complete(team_word).then(|| TeamSecret::from_word(team_word));
+    }
+
+    fn join_key(&self) -> Option<JoinKey> {
+        self.team_secret.as_ref().map(TeamSecret::join_key)
+    }
+
+    fn meet_friends_with_the_word(&mut self, port: u16) {
+        if let Some(secret) = &self.team_secret {
             #[cfg(not(feature = "rehearsal"))]
             let open_board = InternetBoard::open;
             #[cfg(feature = "rehearsal")]
             let open_board = crate::rehearsal::open_notice_board;
-            self.meeting_point = Some(MeetingPoint::on_board(team_word, own_address, open_board));
+            self.meeting_point = Some(MeetingPoint::on_board(secret, meeting_addresses(self.far_address, port), open_board));
         }
     }
 
     pub fn host(&mut self, profile: PlayerProfile, arena: usize, mode: BattleMode, team_word: &str) -> Result<(), String> {
-        self.meet_from_any_wifi(team_word);
-        let game = NetGame::host_on_wifi(profile, arena as u8, mode, self.far_address).map_err(|error| format!("Could not open the game on this Wi-Fi: {error}"))?;
+        self.prepare(team_word);
+        let game = NetGame::host_on_wifi(profile, arena as u8, mode, self.far_address, self.join_key()).map_err(|error| format!("This computer does not let the game use the network. Close other copies of the game or restart the computer, then try again. ({error})"))?;
+        self.meet_friends_with_the_word(game.port().unwrap_or(GAME_PORT));
         self.game = Some(game);
         Ok(())
     }
 
     pub fn join(&mut self, host: SocketAddr, profile: PlayerProfile) -> Result<(), String> {
-        let joined = match self.far_address {
-            Some(own_address) if host.is_ipv6() => NetGame::join_from_afar(host, profile, own_address),
-            _ => NetGame::join_on_wifi(host, profile),
-        };
-        let game = joined.map_err(|error| format!("Could not use this Wi-Fi: {error}"))?;
+        let listed = self.hosts.iter().find(|found| found.address == host);
+        let route = listed.map_or_else(|| HostRoute::from(host), FoundHost::route);
+        let game = NetGame::join_on_wifi(self.finder.take(), self.far_address, route, profile, self.join_key())
+            .map_err(|error| format!("This computer does not let the game use the network. Close other copies of the game or restart the computer, then try again. ({error})"))?;
         self.game = Some(game);
-        self.finder = None;
         Ok(())
     }
 
     pub fn search(&mut self, team_word: &str) {
-        self.meet_from_any_wifi(team_word);
-        self.finder = None;
-        self.finder = HostFinder::open().inspect_err(|error| warn!("the Wi-Fi cannot be searched: {error}")).ok();
+        self.prepare(team_word);
+        self.finder = HostFinder::open(self.far_address).inspect_err(|error| warn!("the Wi-Fi cannot be searched: {error}")).ok();
+        let port = self.finder.as_ref().and_then(|finder| finder.port().ok());
+        self.meet_friends_with_the_word(port.unwrap_or(GAME_PORT));
     }
 
     pub fn leave(&mut self, now: Duration) {
@@ -272,8 +282,10 @@ pub fn whom_the_start_waits_for(game: &WifiGame) -> Option<String> {
 
 fn why_joining_failed(failure: JoinFailure) -> String {
     match failure {
-        JoinFailure::HostNotFound => "That game did not answer. A firewall, or the Wi-Fi itself, may block it. A phone hotspot for everybody always works.".into(),
+        JoinFailure::HostNotFound => "That game did not answer. Guest and office Wi-Fis often keep computers apart, and an older version of the game can stay silent too. A phone hotspot for everybody helps.".into(),
         JoinFailure::HostIsFull => "That game has no free place.".into(),
+        JoinFailure::TeamWordNeeded => "That game is only for friends with the team word. Type the same Team word as your friend, then join again.".into(),
+        JoinFailure::WrongTeamWord => "Your team word is not the one of that game. Type the same Team word as your friend, then join again.".into(),
         JoinFailure::OtherVersion { .. } => "Your friend has another version of the game. Install the newest one on every computer.".into(),
     }
 }
@@ -292,6 +304,9 @@ fn keep_wifi_alive(time: Res<Time<Real>>, mut wifi: ResMut<Wifi>, mut room: ResM
                 wifi.hosts.clear();
             }
             for far_host in meeting_point.search(now) {
+                if let Some(finder) = &mut wifi.finder {
+                    finder.also_ask(far_host);
+                }
                 if !wifi.hosts.iter().any(|host| host.is_same_game(far_host)) {
                     wifi.hosts.push(far_host.clone());
                 }

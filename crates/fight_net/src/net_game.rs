@@ -1,13 +1,18 @@
-use crate::discovery::{DISCOVERY_PORT, GAME_PORT, HostAnnouncer};
+use crate::discovery::HostFinder;
 use crate::event_ledger::FightUpdate;
+use crate::handshake::{FinishOutcome, FrontDoor, ProvenGuest};
+use crate::joining::{HostRoute, Joined, Joining};
 use crate::link::{Link, MatchProgress};
 use crate::lobby::{BattleMode, ComputerFighter, HOST_PERSON, Lobby, Occupant, Person};
+use crate::neighbourhood::Neighbourhood;
 use crate::packet::{
-    Announcement, LobbyMessage, Message, PlayMessage, Received, RequestMessage, SeatWish,
-    StartMessage, decode, encode, shortened_name,
+    Announcement, Cookie, Greeting, Hello, Introduction, LobbyMessage, Message, PlayMessage,
+    Received, Refusal, RequestMessage, SealedPacket, SeatWish, StartMessage, decode, encode,
+    shortened_name,
 };
 use crate::rollback::RollbackSession;
 use crate::socket::{PacketSocket, UdpPacketSocket};
+use crate::team_word::JoinKey;
 use crate::version::GameVersion;
 use fight_core::random::SeededRandom;
 use fight_core::units::TICKS_PER_SECOND;
@@ -18,14 +23,9 @@ use std::io;
 use std::net::{Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
-const HELLO_INTERVAL: Duration = Duration::from_millis(100);
-const JOIN_GIVEN_UP_AFTER: Duration = Duration::from_millis(4000);
-/// The friend on the other Wi-Fi still has to type our code.
-const FAR_JOIN_GIVEN_UP_AFTER: Duration = Duration::from_secs(300);
-const KNOCK_INTERVAL: Duration = Duration::from_millis(250);
-/// Means nothing to the game; it makes the own router let the answers of that friend in.
-const KNOCK: &[u8] = b"knock knock";
-const INVITED_FRIENDS_MAXIMUM: usize = 8;
+/// The own router and firewall only let friends in whom we have written to.
+const INVITE_INTERVAL: Duration = Duration::from_millis(250);
+const INVITED_ADDRESSES_MAXIMUM: usize = 32;
 const LOBBY_INTERVAL: Duration = Duration::from_millis(100);
 const START_INTERVAL: Duration = Duration::from_millis(40);
 const PLAY_INTERVAL: Duration = Duration::from_millis(15);
@@ -56,6 +56,8 @@ pub enum NetStage {
 pub enum JoinFailure {
     HostNotFound,
     HostIsFull,
+    TeamWordNeeded,
+    WrongTeamWord,
     OtherVersion {
         ours: GameVersion,
         theirs: GameVersion,
@@ -115,15 +117,8 @@ enum Departure {
     Lost,
 }
 
-struct Joining {
-    host: SocketAddr,
-    joiner_key: u64,
-    began: Option<Duration>,
-    last_hello: Option<Duration>,
-}
-
 enum Phase {
-    Joining(Joining),
+    Joining(Box<Joining>),
     InLobby,
     Playing,
     Closed,
@@ -138,9 +133,13 @@ struct Round {
 
 pub struct NetGame<S: PacketSocket> {
     socket: S,
-    announcer: Option<HostAnnouncer>,
+    port: Option<u16>,
+    neighbourhood: Option<Neighbourhood>,
+    /// Only the host has one.
+    front_door: Option<FrontDoor>,
     host_key: u64,
     is_host: bool,
+    needs_word: bool,
     phase: Phase,
     profile: PlayerProfile,
     is_ready: bool,
@@ -153,8 +152,8 @@ pub struct NetGame<S: PacketSocket> {
     match_number: u32,
     links: Vec<Link>,
     departed_joiners: VecDeque<u64>,
-    invited_friends: VecDeque<SocketAddr>,
-    last_knock: Option<Duration>,
+    invited_addresses: VecDeque<SocketAddr>,
+    last_invited: Option<Duration>,
     round: Option<Round>,
     waiting_since: Option<Duration>,
     is_stalled: bool,
@@ -171,51 +170,52 @@ impl NetGame<UdpPacketSocket> {
         arena: u8,
         mode: BattleMode,
         far_address: Option<Ipv6Addr>,
+        join_key: Option<JoinKey>,
     ) -> io::Result<Self> {
-        let mut socket = UdpPacketSocket::open(GAME_PORT).or_else(|_| UdpPacketSocket::open(0))?;
-        if let Some(far_address) = far_address {
-            // Friends on the same Wi-Fi can still join without it.
-            let _ = socket.reach_afar(far_address, GAME_PORT);
-        }
-        Self::host_and_announce(socket, profile, arena, mode, DISCOVERY_PORT)
+        let socket = UdpPacketSocket::open_for_game(far_address)?;
+        let neighbourhood = Neighbourhood::of_this_computer(socket.port()?);
+        Self::host_among(socket, neighbourhood, profile, arena, mode, join_key)
     }
 
-    pub fn host_and_announce(
+    pub fn host_among(
         socket: UdpPacketSocket,
+        neighbourhood: Neighbourhood,
         profile: PlayerProfile,
         arena: u8,
         mode: BattleMode,
-        discovery_port: u16,
+        join_key: Option<JoinKey>,
     ) -> io::Result<Self> {
-        let announcer = HostAnnouncer::new(socket.port()?, discovery_port)?;
-        let mut net_game = Self::host(socket, profile, arena, mode, random_seed());
-        net_game.announcer = Some(announcer);
+        let port = socket.port()?;
+        let mut net_game = Self::host(socket, profile, arena, mode, join_key, random_seed());
+        net_game.port = Some(port);
+        net_game.search_for_friends(neighbourhood);
         Ok(net_game)
     }
 
-    pub fn join_on_wifi(host: SocketAddr, profile: PlayerProfile) -> io::Result<Self> {
-        Ok(Self::join(
-            UdpPacketSocket::open(0)?,
-            host,
-            profile,
-            random_seed(),
-        ))
-    }
-
-    /// The host has to invite our own far address, otherwise its router keeps us out.
-    pub fn join_from_afar(
-        host: SocketAddr,
+    pub fn join_on_wifi(
+        finder: Option<HostFinder>,
+        far_address: Option<Ipv6Addr>,
+        route: HostRoute,
         profile: PlayerProfile,
-        own_address: Ipv6Addr,
+        join_key: Option<JoinKey>,
     ) -> io::Result<Self> {
-        let mut socket = UdpPacketSocket::open(0)?;
-        socket.reach_afar(own_address, GAME_PORT)?;
-        Ok(Self::join(socket, host, profile, random_seed()))
+        let socket = match finder {
+            Some(finder) => finder.into_socket(),
+            None => UdpPacketSocket::open_for_game(far_address)?,
+        };
+        Ok(Self::join(socket, route, profile, join_key, random_seed()))
     }
 }
 
 impl<S: PacketSocket> NetGame<S> {
-    pub fn host(socket: S, profile: PlayerProfile, arena: u8, mode: BattleMode, seed: u64) -> Self {
+    pub fn host(
+        socket: S,
+        profile: PlayerProfile,
+        arena: u8,
+        mode: BattleMode,
+        join_key: Option<JoinKey>,
+        seed: u64,
+    ) -> Self {
         let host = Person {
             number: HOST_PERSON,
             name: shortened_name(&profile.name).into(),
@@ -223,32 +223,54 @@ impl<S: PacketSocket> NetGame<S> {
             is_ready: false,
             ping_ms: None,
         };
-        Self {
-            is_host: true,
-            phase: Phase::InLobby,
-            lobby: Lobby::hosted_by(host, mode, arena),
-            ..Self::new(socket, profile, seed)
-        }
+        let mut net_game = Self::new(socket, profile, seed);
+        net_game.is_host = true;
+        net_game.needs_word = join_key.is_some();
+        net_game.front_door = Some(FrontDoor::new(net_game.host_key, join_key));
+        net_game.phase = Phase::InLobby;
+        net_game.lobby = Lobby::hosted_by(host, mode, arena);
+        net_game
     }
 
-    pub fn join(socket: S, host: SocketAddr, profile: PlayerProfile, seed: u64) -> Self {
+    /// The host has to write to us first or soon, otherwise its firewall or router keeps us out.
+    pub fn join(
+        socket: S,
+        route: HostRoute,
+        profile: PlayerProfile,
+        join_key: Option<JoinKey>,
+        seed: u64,
+    ) -> Self {
         let mut net_game = Self::new(socket, profile, seed);
-        net_game.phase = Phase::Joining(Joining {
-            host,
-            joiner_key: net_game.random.next_u64(),
-            began: None,
-            last_hello: None,
-        });
+        let introduction = Introduction {
+            // Numbers from the same source as the public ones could be worked out by others.
+            joiner_key: random_seed(),
+            name: shortened_name(&net_game.profile.name).into(),
+            choice: net_game.profile.choice,
+        };
+        let attempt = net_game.random.next_u64();
+        net_game.phase = Phase::Joining(Box::new(Joining::new(
+            route,
+            join_key,
+            introduction,
+            attempt,
+        )));
         net_game
+    }
+
+    pub fn search_for_friends(&mut self, neighbourhood: Neighbourhood) {
+        self.neighbourhood = Some(neighbourhood);
     }
 
     fn new(socket: S, profile: PlayerProfile, seed: u64) -> Self {
         let mut random = SeededRandom::new(seed);
         Self {
             socket,
-            announcer: None,
-            host_key: random.next_u64(),
+            port: None,
+            neighbourhood: None,
+            front_door: None,
+            host_key: random.next_u64() | 1,
             is_host: false,
+            needs_word: false,
             phase: Phase::Closed,
             profile,
             is_ready: false,
@@ -261,8 +283,8 @@ impl<S: PacketSocket> NetGame<S> {
             match_number: 0,
             links: Vec::new(),
             departed_joiners: VecDeque::new(),
-            invited_friends: VecDeque::new(),
-            last_knock: None,
+            invited_addresses: VecDeque::new(),
+            last_invited: None,
             round: None,
             waiting_since: None,
             is_stalled: false,
@@ -275,7 +297,7 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     pub fn is_joining_from_afar(&self) -> bool {
-        matches!(&self.phase, Phase::Joining(joining) if joining.host.is_ipv6())
+        matches!(&self.phase, Phase::Joining(joining) if joining.is_from_afar())
     }
 
     pub fn stage(&self) -> NetStage {
@@ -290,6 +312,11 @@ impl<S: PacketSocket> NetGame<S> {
 
     pub fn is_host(&self) -> bool {
         self.is_host
+    }
+
+    /// Whether everybody here has proven to know the team word, which also keeps out anybody in between.
+    pub fn is_protected_by_word(&self) -> bool {
+        self.needs_word
     }
 
     pub fn mode(&self) -> BattleMode {
@@ -312,18 +339,23 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     pub(crate) fn announcement(&self) -> Announcement {
+        self.announcement_with(Cookie::default())
+    }
+
+    fn announcement_with(&self, cookie: Cookie) -> Announcement {
         Announcement {
             host_key: self.host_key,
             host_name: shortened_name(&self.profile.name).into(),
-            game_port: self.announced_port().unwrap_or(GAME_PORT),
             is_open: self.lobby.has_free_seat(),
             people: self.lobby.people().count() as u8,
             seats: self.lobby.mode.seat_count() as u8,
+            needs_word: self.needs_word,
+            cookie,
         }
     }
 
-    pub fn announced_port(&self) -> Option<u16> {
-        self.announcer.as_ref().map(HostAnnouncer::game_port)
+    pub fn port(&self) -> Option<u16> {
+        self.port
     }
 
     pub fn current_match(&self) -> Option<&Match> {
@@ -433,23 +465,51 @@ impl<S: PacketSocket> NetGame<S> {
         }
     }
 
-    pub fn invite_from_afar(&mut self, friend: SocketAddr) {
-        if self.is_host && !self.invited_friends.contains(&friend) {
-            self.invited_friends.push_back(friend);
-            if self.invited_friends.len() > INVITED_FRIENDS_MAXIMUM {
-                self.invited_friends.pop_front();
+    pub fn invite(&mut self, addresses: &[SocketAddr]) {
+        for address in addresses {
+            if self.invited_addresses.contains(address) {
+                continue;
             }
-            self.last_knock = None;
+            self.invited_addresses.push_back(*address);
+            if self.invited_addresses.len() > INVITED_ADDRESSES_MAXIMUM {
+                self.invited_addresses.pop_front();
+            }
+            self.last_invited = None;
         }
     }
 
-    fn knock_at_invited_friends(&mut self, now: Duration) {
-        if is_due(self.last_knock, now, KNOCK_INTERVAL) {
-            self.last_knock = Some(now);
-            for friend in &self.invited_friends {
-                self.socket.send(*friend, KNOCK);
-            }
+    fn look_for_friends(&mut self, now: Duration) {
+        if !self.is_host {
+            return;
         }
+        if !self.lobby.has_free_seat() {
+            if let Some(neighbourhood) = &mut self.neighbourhood {
+                neighbourhood.rest();
+            }
+            return;
+        }
+        let mut targets = self
+            .neighbourhood
+            .as_mut()
+            .map(|neighbourhood| neighbourhood.due(now))
+            .unwrap_or_default();
+        if is_due(self.last_invited, now, INVITE_INTERVAL) {
+            self.last_invited = Some(now);
+            targets.extend(&self.invited_addresses);
+        }
+        for target in targets {
+            let announcement = self.encoded_announcement(now, target);
+            self.socket.send(target, &announcement);
+        }
+    }
+
+    fn encoded_announcement(&self, now: Duration, target: SocketAddr) -> Vec<u8> {
+        let cookie = self
+            .front_door
+            .as_ref()
+            .map(|door| door.cookie_for(now, target))
+            .unwrap_or_default();
+        encode(&Greeting::Announcement(self.announcement_with(cookie)))
     }
 
     fn change_lobby(&mut self, change: impl FnOnce(&mut Lobby)) -> bool {
@@ -505,6 +565,11 @@ impl<S: PacketSocket> NetGame<S> {
         for _ in 0..FAREWELLS_SENT {
             self.send_play(now);
             self.send_to_all(&Message::Leave);
+            if let Phase::Joining(joining) = &mut self.phase
+                && let Some((host, farewell)) = joining.say_goodbye()
+            {
+                self.socket.send(host, &farewell);
+            }
         }
         self.close();
     }
@@ -540,14 +605,10 @@ impl<S: PacketSocket> NetGame<S> {
         self.part_with_silent_links(now);
         self.watch_for_stalls(now);
         self.keep_joining(now);
-        self.knock_at_invited_friends(now);
+        self.look_for_friends(now);
         self.start_when_everybody_is_ready(now);
         self.send_regular_packets(now);
         self.report_round_progress();
-        let announcement = self.announcement();
-        if let Some(announcer) = &mut self.announcer {
-            announcer.announce(now, announcement);
-        }
         std::mem::take(&mut self.events)
     }
 
@@ -570,103 +631,184 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     fn read_packet(&mut self, now: Duration, from: SocketAddr, bytes: &[u8]) {
-        let awaited_joiner_key = match &self.phase {
-            Phase::Joining(joining) if joining.host == from => Some(joining.joiner_key),
-            _ => None,
-        };
         match decode(bytes) {
             Received::Foreign => {}
             Received::OtherVersion { version, is_hello } => {
-                if self.is_host && is_hello {
-                    self.refuse(from, 0);
-                } else if awaited_joiner_key.is_some() {
-                    self.fail_to_join(JoinFailure::OtherVersion {
-                        ours: GameVersion::current(),
-                        theirs: version,
-                    });
+                if let Phase::Joining(joining) = &self.phase {
+                    if let Some(failure) = joining.hear_other_version(from, version) {
+                        self.fail_to_join(failure);
+                    }
+                } else if is_hello && self.may_answer_question(now, from) {
+                    self.refuse(from, 0, Refusal::IsFull, bytes.len());
                 }
             }
-            Received::Packet {
-                connection,
-                message,
-            } => match message {
-                Message::Hello {
-                    joiner_key,
-                    name,
-                    choice,
-                } => {
-                    if self.is_host {
-                        self.greet(now, from, joiner_key, PlayerProfile { name, choice });
+            Received::Greeting(greeting) => {
+                if let Phase::Joining(joining) = &mut self.phase {
+                    if let Some(failure) = joining.hear(from, greeting) {
+                        self.fail_to_join(failure);
                     }
+                } else {
+                    self.answer_the_door(now, from, greeting, bytes.len());
                 }
-                Message::Welcome {
-                    joiner_key,
-                    person,
-                    lobby,
-                } => {
-                    if awaited_joiner_key == Some(joiner_key) {
-                        self.person = person;
-                        self.links
-                            .push(Link::new(from, connection, joiner_key, HOST_PERSON, now));
-                        self.phase = Phase::InLobby;
-                        self.read_lobby(lobby);
-                        self.publish();
-                    }
-                }
-                Message::Refused { joiner_key } => {
-                    if awaited_joiner_key == Some(joiner_key) {
-                        self.fail_to_join(JoinFailure::HostIsFull);
-                    }
-                }
-                _ => {
-                    let sender = self
-                        .links
-                        .iter()
-                        .position(|link| link.address == from && link.connection == connection);
-                    if let Some(index) = sender {
-                        self.read_linked_message(now, index, message);
-                    }
-                }
-            },
+            }
+            Received::Sealed(packet) => self.read_sealed(now, from, &packet),
         }
     }
 
-    fn refuse(&mut self, joiner: SocketAddr, joiner_key: u64) {
-        self.socket
-            .send(joiner, &encode(0, &Message::Refused { joiner_key }));
+    fn may_answer_question(&mut self, now: Duration, from: SocketAddr) -> bool {
+        self.front_door
+            .as_mut()
+            .is_some_and(|door| door.may_answer_question(now, from))
     }
 
-    fn greet(&mut self, now: Duration, from: SocketAddr, joiner_key: u64, profile: PlayerProfile) {
+    fn answer_the_door(
+        &mut self,
+        now: Duration,
+        from: SocketAddr,
+        greeting: Greeting,
+        question_bytes: usize,
+    ) {
+        match greeting {
+            Greeting::Knock => self.introduce_room(now, from, question_bytes),
+            Greeting::Hello(hello) => self.hear_hello(now, from, &hello, question_bytes),
+            Greeting::Finish { connection, sealed } => {
+                let Some(door) = &mut self.front_door else {
+                    return;
+                };
+                match door.finish(from, connection, &sealed) {
+                    FinishOutcome::Ignored => {}
+                    FinishOutcome::WrongTeamWord { attempt } => {
+                        self.refuse(from, attempt, Refusal::WrongTeamWord, question_bytes);
+                    }
+                    FinishOutcome::Proven(guest) => {
+                        self.let_in(now, from, *guest, question_bytes);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn introduce_room(&mut self, now: Duration, from: SocketAddr, question_bytes: usize) {
+        if self.may_answer_question(now, from) {
+            let announcement = self.encoded_announcement(now, from);
+            self.answer(from, &announcement, question_bytes);
+        }
+    }
+
+    fn hear_hello(
+        &mut self,
+        now: Duration,
+        from: SocketAddr,
+        hello: &Hello,
+        question_bytes: usize,
+    ) {
+        let Some(door) = &mut self.front_door else {
+            return;
+        };
+        if !door.is_cookie_right(now, from, &hello.cookie) {
+            return self.introduce_room(now, from, question_bytes);
+        }
+        if !door.may_answer_hello(now, from) {
+            return;
+        }
+        let is_known = self.links.iter().any(|link| link.address == from);
+        if !is_known && !self.lobby.has_free_seat() {
+            return self.refuse(from, hello.attempt, Refusal::IsFull, question_bytes);
+        }
+        let connection = self.random.next_u64();
+        if let Some(reply) = door.reply_to(now, from, hello, connection) {
+            self.answer(from, &encode(&Greeting::Reply(reply)), question_bytes);
+        }
+    }
+
+    fn read_sealed(&mut self, now: Duration, from: SocketAddr, packet: &SealedPacket) {
+        if let Phase::Joining(joining) = &mut self.phase {
+            if let Some((person, lobby)) = joining.open_welcome(from, packet) {
+                self.step_inside(now, person, lobby);
+            }
+            return;
+        }
+        let sender = self
+            .links
+            .iter()
+            .position(|link| link.is_from(from, packet.connection));
+        if let Some(index) = sender
+            && let Some(message) = self.links[index].open(now, packet)
+        {
+            self.read_linked_message(now, index, message);
+        }
+    }
+
+    fn step_inside(&mut self, now: Duration, person: u32, lobby: LobbyMessage) {
+        let Phase::Joining(joining) = std::mem::replace(&mut self.phase, Phase::InLobby) else {
+            return;
+        };
+        let Some(Joined {
+            host,
+            channel,
+            needs_word,
+        }) = joining.into_joined()
+        else {
+            return;
+        };
+        self.person = person;
+        self.needs_word = needs_word;
+        self.links
+            .push(Link::new(host, channel, 0, HOST_PERSON, now));
+        self.read_lobby(lobby);
+        self.publish();
+    }
+
+    fn answer(&mut self, to: SocketAddr, answer: &[u8], question_bytes: usize) {
+        if answer.len() <= question_bytes {
+            self.socket.send(to, answer);
+        }
+    }
+
+    fn refuse(&mut self, to: SocketAddr, attempt: u64, reason: Refusal, question_bytes: usize) {
+        let refusal = encode(&Greeting::Refused { attempt, reason });
+        self.answer(to, &refusal, question_bytes);
+    }
+
+    fn let_in(
+        &mut self,
+        now: Duration,
+        from: SocketAddr,
+        guest: ProvenGuest,
+        question_bytes: usize,
+    ) {
+        let Introduction {
+            joiner_key,
+            name,
+            choice,
+        } = guest.introduction;
         if let Some(link) = self
             .links
             .iter_mut()
-            .find(|link| link.address == from && link.joiner_key == joiner_key)
+            .find(|link| link.joiner_key == joiner_key)
         {
-            link.last_heard = now;
-            return;
+            link.start_again(from, guest.channel, now);
+            return self.publish();
         }
-        // A hello that was overtaken by its own farewell must not take a seat again.
+        // A handshake that was overtaken by its own farewell must not take a seat again.
         if self.departed_joiners.contains(&joiner_key) {
             return;
         }
         let number = self.newest_person + 1;
         let Some(seat) = self.lobby.welcome(Person {
             number,
-            name: profile.name.clone(),
-            choice: profile.choice,
+            name: name.clone(),
+            choice,
             is_ready: false,
             ping_ms: None,
         }) else {
-            return self.refuse(from, joiner_key);
+            return self.refuse(from, guest.attempt, Refusal::IsFull, question_bytes);
         };
         self.newest_person = number;
-        let connection = self.random.next_u64() | 1;
         self.links
-            .push(Link::new(from, connection, joiner_key, number, now));
-        self.events.push(NetEvent::PlayerJoined {
-            seat,
-            name: profile.name,
-        });
+            .push(Link::new(from, guest.channel, joiner_key, number, now));
+        self.events.push(NetEvent::PlayerJoined { seat, name });
         self.events.push(NetEvent::LobbyChanged);
         self.publish();
     }
@@ -678,7 +820,6 @@ impl<S: PacketSocket> NetGame<S> {
 
     fn read_linked_message(&mut self, now: Duration, index: usize, message: Message) {
         let link = &mut self.links[index];
-        link.last_heard = now;
         match message {
             Message::Lobby(lobby) if !self.is_host => {
                 link.note_ping(now, lobby.ping);
@@ -825,23 +966,13 @@ impl<S: PacketSocket> NetGame<S> {
         let Phase::Joining(joining) = &mut self.phase else {
             return;
         };
-        let began = *joining.began.get_or_insert(now);
-        let patience = if joining.host.is_ipv6() {
-            FAR_JOIN_GIVEN_UP_AFTER
-        } else {
-            JOIN_GIVEN_UP_AFTER
-        };
-        if now.saturating_sub(began) >= patience {
-            return self.fail_to_join(JoinFailure::HostNotFound);
-        }
-        if is_due(joining.last_hello, now, HELLO_INTERVAL) {
-            joining.last_hello = Some(now);
-            let hello = Message::Hello {
-                joiner_key: joining.joiner_key,
-                name: self.profile.name.clone(),
-                choice: self.profile.choice,
-            };
-            self.socket.send(joining.host, &encode(0, &hello));
+        match joining.keep_asking(now) {
+            Ok(packets) => {
+                for (address, packet) in packets {
+                    self.socket.send(address, &packet);
+                }
+            }
+            Err(failure) => self.fail_to_join(failure),
         }
     }
 
@@ -959,7 +1090,7 @@ impl<S: PacketSocket> NetGame<S> {
 
     fn send_lobby(&mut self, now: Duration) {
         let lobby = Box::new(self.up_to_date_lobby());
-        for link in &self.links {
+        for link in &mut self.links {
             let message = LobbyMessage {
                 revision: self.own_revision,
                 lobby: lobby.clone(),
@@ -970,7 +1101,6 @@ impl<S: PacketSocket> NetGame<S> {
                 Message::Lobby(message)
             } else {
                 Message::Welcome {
-                    joiner_key: link.joiner_key,
                     person: link.person,
                     lobby: message,
                 }
@@ -980,7 +1110,7 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     fn send_request(&mut self, now: Duration) {
-        for link in &self.links {
+        for link in &mut self.links {
             let request = RequestMessage {
                 revision: self.own_revision,
                 latest_match: self.match_number,
@@ -996,7 +1126,7 @@ impl<S: PacketSocket> NetGame<S> {
     fn send_start(&mut self, now: Duration) {
         self.last_start_sent = Some(now);
         let Some(round) = &self.round else { return };
-        for link in &self.links {
+        for link in &mut self.links {
             let Some(progress) = &link.progress else {
                 continue;
             };
@@ -1039,7 +1169,7 @@ impl<S: PacketSocket> NetGame<S> {
     }
 
     fn send_to_all(&mut self, message: &Message) {
-        for link in &self.links {
+        for link in &mut self.links {
             link.send(&mut self.socket, message);
         }
     }
@@ -1049,6 +1179,6 @@ pub fn random_seed() -> u64 {
     RandomState::new().hash_one("fight")
 }
 
-fn is_due(last: Option<Duration>, now: Duration, interval: Duration) -> bool {
+pub(crate) fn is_due(last: Option<Duration>, now: Duration, interval: Duration) -> bool {
     last.is_none_or(|last| now.saturating_sub(last) >= interval)
 }
