@@ -181,7 +181,7 @@ pub fn packed_picture(mut picture: Image, packing: PicturePacking) -> PackedPict
     };
     picture.texture_descriptor.mip_level_count = copies;
     if packing.is_compact {
-        picture.texture_descriptor.format = TextureFormat::Bc7RgbaUnormSrgb;
+        picture.texture_descriptor.format = if picture.texture_descriptor.format.is_srgb() { TextureFormat::Bc7RgbaUnormSrgb } else { TextureFormat::Bc7RgbaUnorm };
     }
     picture.asset_usage = RenderAssetUsages::RENDER_WORLD;
     picture.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {

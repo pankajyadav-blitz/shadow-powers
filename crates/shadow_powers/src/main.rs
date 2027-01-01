@@ -8,6 +8,7 @@ mod cast;
 mod compact_pictures;
 mod credits;
 mod effects;
+mod fighter_surfaces;
 mod figures;
 mod finishes;
 mod full_screen;
@@ -91,7 +92,7 @@ fn main() {
             session::plugin,
             view::plugin,
             arena::plugin,
-            warriors::plugin,
+            (fighter_surfaces::plugin, warriors::plugin),
             (effects::plugin, finishes::plugin),
             menus::plugin,
             hud::plugin,

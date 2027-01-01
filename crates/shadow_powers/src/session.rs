@@ -1,4 +1,5 @@
 use crate::arena::ArenaStage;
+use crate::fighter_surfaces::Wardrobe;
 use crate::warriors::WarriorLibrary;
 use bevy::prelude::*;
 use fight_core::{Bot, BotLevel, Buttons, FightEvent, FighterChoice, Match, MatchPhase, MatchSetup, PlayerInput, team_of};
@@ -377,6 +378,7 @@ fn advance_fight(
     assets: Res<AssetServer>,
     arena: Res<ArenaStage>,
     library: Res<WarriorLibrary>,
+    wardrobe: Res<Wardrobe>,
     mut wifi: ResMut<Wifi>,
     mut room: ResMut<FightRoom>,
 ) {
@@ -391,7 +393,7 @@ fn advance_fight(
             session.pressed |= button;
         }
     }
-    let is_everything_visible = arena.is_ready() && library.is_ready(&assets);
+    let is_everything_visible = arena.is_ready() && library.is_ready(&assets) && wardrobe.is_ready();
     if session.is_paused || (!session.is_on_wifi && !is_everything_visible) {
         session.pressed = Buttons::NONE;
         return;

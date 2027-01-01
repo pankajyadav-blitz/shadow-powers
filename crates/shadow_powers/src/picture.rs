@@ -4,6 +4,7 @@
 use crate::arena::{ArenaStage, Grading};
 use crate::looks::PICTURE_RANGE;
 use crate::quality::{PictureQuality, QualityLevel};
+use crate::warriors::WarriorStage;
 use crate::view::View;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{CameraOutputMode, CameraUpdateSystems, ImageRenderTarget, MsaaWriteback, NormalizedRenderTarget, RenderTarget};
@@ -42,10 +43,13 @@ struct WorldSize {
     format: TextureFormat,
 }
 
-fn world_size(level: QualityLevel) -> WorldSize {
+/// Four fighters take longer to draw, so the world behind the words gets fewer points.
+const SHARE_WITH_FOUR_FIGHTERS: f32 = 0.78;
+
+fn world_size(level: QualityLevel, is_crowded: bool) -> WorldSize {
     let (share, pixels_maximum, samples, format) = match level {
         QualityLevel::Low => (0.72, 1280.0 * 720.0, Msaa::Off, TextureFormat::Rgba8UnormSrgb),
-        QualityLevel::Medium => (1.0, 2560.0 * 1440.0, Msaa::Sample4, TextureFormat::Rgba8UnormSrgb),
+        QualityLevel::Medium => (if is_crowded { SHARE_WITH_FOUR_FIGHTERS } else { 1.0 }, 2560.0 * 1440.0, Msaa::Sample4, TextureFormat::Rgba8UnormSrgb),
         QualityLevel::High => (1.0, 3840.0 * 2160.0, Msaa::Sample4, TextureFormat::Rgba16Float),
     };
     WorldSize {
@@ -120,6 +124,7 @@ pub fn world_camera() -> impl Bundle {
 
 fn fit_world_to_window(
     quality: Res<PictureQuality>,
+    warriors: Res<WarriorStage>,
     window: Single<Ref<Window>>,
     mut images: ResMut<Assets<Image>>,
     camera: Single<(&mut RenderTarget, &mut Msaa), With<WorldCamera>>,
@@ -130,7 +135,7 @@ fn fit_world_to_window(
         pixels_maximum,
         samples,
         format,
-    } = world_size(quality.level);
+    } = world_size(quality.level, warriors.orders.iter().flatten().count() > 2);
     let window_size = window.physical_size().max(UVec2::ONE).as_vec2();
     let scale = share.min((pixels_maximum / window_size.element_product()).sqrt());
     let size = (window_size * scale).round().as_uvec2().max(UVec2::splat(64));

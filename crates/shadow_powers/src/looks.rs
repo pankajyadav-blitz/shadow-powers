@@ -1,7 +1,7 @@
 use bevy::mesh::{MeshAttributeCompressionFlags, MeshCompressionArgs, MeshVertexBufferLayoutRef};
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
 
 pub const WARRIOR_COUNT_MAXIMUM: usize = 4;
@@ -16,8 +16,6 @@ pub fn plugin(app: &mut App) {
     app.add_plugins((
         MaterialPlugin::<ArenaLayerMaterial>::default(),
         MaterialPlugin::<FloorMaterial>::default(),
-        MaterialPlugin::<ShadowBodyMaterial>::default(),
-        MaterialPlugin::<GlowShellMaterial>::default(),
         MaterialPlugin::<MistMaterial>::default(),
         MaterialPlugin::<CanvasMaterial>::default(),
     ));
@@ -55,6 +53,10 @@ pub struct ArenaLayerMaterial {
 }
 
 impl Material for ArenaLayerMaterial {
+    fn enable_shadows() -> bool {
+        false
+    }
+
     fn fragment_shader() -> ShaderRef {
         "embedded://shaders/arena_layer.wesl".into()
     }
@@ -111,80 +113,12 @@ pub struct FloorMaterial {
 }
 
 impl Material for FloorMaterial {
+    fn enable_shadows() -> bool {
+        false
+    }
+
     fn fragment_shader() -> ShaderRef {
         "embedded://shaders/floor.wesl".into()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
-pub struct BodyLook {
-    pub edge_light: LinearRgba,
-    pub interior: LinearRgba,
-    pub sun: Vec3,
-    pub sheen: f32,
-    pub sun_color: Vec3,
-    pub flash_place: Vec3,
-    pub flash_color: LinearRgba,
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
-pub struct ShadowBodyMaterial {
-    #[uniform(0)]
-    pub look: BodyLook,
-}
-
-impl Material for ShadowBodyMaterial {
-    fn fragment_shader() -> ShaderRef {
-        "embedded://shaders/shadow_body.wesl".into()
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
-pub struct GlowLook {
-    pub color: LinearRgba,
-    pub width: f32,
-    pub depth_push: f32,
-    pub unused_a: f32,
-    pub unused_b: f32,
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
-pub struct GlowShellMaterial {
-    #[uniform(0)]
-    pub look: GlowLook,
-}
-
-impl Material for GlowShellMaterial {
-    fn vertex_shader() -> ShaderRef {
-        "embedded://shaders/glow_shell.wesl".into()
-    }
-
-    fn fragment_shader() -> ShaderRef {
-        "embedded://shaders/glow_shell.wesl".into()
-    }
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = Some(Face::Front);
-        Ok(())
     }
 }
 
@@ -207,6 +141,10 @@ pub struct MistMaterial {
 }
 
 impl Material for MistMaterial {
+    fn enable_shadows() -> bool {
+        false
+    }
+
     fn fragment_shader() -> ShaderRef {
         "embedded://shaders/mist.wesl".into()
     }
@@ -234,6 +172,10 @@ pub struct CanvasMaterial {
 }
 
 impl Material for CanvasMaterial {
+    fn enable_shadows() -> bool {
+        false
+    }
+
     fn fragment_shader() -> ShaderRef {
         "embedded://shaders/canvas.wesl".into()
     }

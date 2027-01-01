@@ -3,6 +3,9 @@ use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 const INK: LinearRgba = LinearRgba::rgb(0.006, 0.006, 0.01);
+const CHAIN_STEEL: LinearRgba = LinearRgba::rgb(0.24, 0.245, 0.26);
+const SNAKE_SKIN: LinearRgba = LinearRgba::rgb(0.03, 0.09, 0.045);
+const LASH_LEATHER: LinearRgba = LinearRgba::rgb(0.11, 0.05, 0.022);
 
 /// A bird made of shadow with a glowing edge: two beating wings, a body and a tail.
 pub fn draw_crow(canvas: &mut Canvas, place: Vec3, along: Vec3, wing_beat: f32, size: f32, color: LinearRgba, strength: f32) {
@@ -78,8 +81,8 @@ pub fn draw_chain(canvas: &mut Canvas, from: Vec3, to: Vec3, slack: f32, color: 
     for step in 0..count {
         let (start, end) = (point(step), point(step + 1));
         let width = if step % 2 == 0 { 0.026 } else { 0.011 };
-        canvas.streak(start, end, width * 1.9, light(color, 0.3));
-        canvas.streak(start, end, width, paint(INK, 1.0));
+        canvas.streak(start, end, width * 1.6, light(color, 0.15));
+        canvas.streak(start, end, width, paint(CHAIN_STEEL, 1.0));
     }
 }
 
@@ -89,34 +92,35 @@ pub fn draw_whip_lash(canvas: &mut Canvas, points: &[Vec3], color: LinearRgba) {
         let last = (points.len() - 1) as f32;
         points.iter().enumerate().map(|(index, point)| (*point, thick + (thin - thick) * index as f32 / last, shade)).collect()
     };
-    canvas.ribbon(&line(0.034, 0.016, light(color, 0.32)));
-    canvas.ribbon(&line(0.016, 0.005, paint(INK, 1.0)));
+    canvas.ribbon(&line(0.026, 0.012, light(color, 0.16)));
+    canvas.ribbon(&line(0.016, 0.005, paint(LASH_LEATHER, 1.0)));
+    canvas.ribbon(&line(0.005, 0.0015, paint(LASH_LEATHER * 2.4, 1.0)));
 }
 
 /// Iron links along these points, with a pointed weight at the end.
 pub fn draw_chain_links(canvas: &mut Canvas, points: &[Vec3], color: LinearRgba) {
-    const LINKS_PER_PART: usize = 2;
-    let glow: Vec<_> = points.iter().map(|point| (*point, 0.034, light(color, 0.28))).collect();
+    const LCHAIN_STEELS_PER_PART: usize = 2;
+    let glow: Vec<_> = points.iter().map(|point| (*point, 0.028, light(color, 0.14))).collect();
     canvas.ribbon(&glow);
     for (index, pair) in points.windows(2).enumerate() {
-        for link in 0..LINKS_PER_PART {
-            let [start, end] = [link, link + 1].map(|step| pair[0].lerp(pair[1], step as f32 / LINKS_PER_PART as f32));
+        for link in 0..LCHAIN_STEELS_PER_PART {
+            let [start, end] = [link, link + 1].map(|step| pair[0].lerp(pair[1], step as f32 / LCHAIN_STEELS_PER_PART as f32));
             let overlap = (end - start) * 0.15;
-            if (index * LINKS_PER_PART + link).is_multiple_of(2) {
+            if (index * LCHAIN_STEELS_PER_PART + link).is_multiple_of(2) {
                 let side = (end - start).cross(canvas.eye - start).normalize_or_zero() * 0.014;
                 let (from, to) = (start - overlap, end + overlap);
                 for [near, far] in [[from, from.midpoint(to) + side], [from.midpoint(to) + side, to], [from, from.midpoint(to) - side], [from.midpoint(to) - side, to]] {
-                    canvas.ribbon(&[(near, 0.006, paint(INK, 1.0)), (far, 0.006, paint(INK, 1.0))]);
+                    canvas.ribbon(&[(near, 0.006, paint(CHAIN_STEEL, 1.0)), (far, 0.006, paint(CHAIN_STEEL, 1.0))]);
                 }
             } else {
-                canvas.ribbon(&[(start - overlap, 0.008, paint(INK, 1.0)), (end + overlap, 0.008, paint(INK, 1.0))]);
+                canvas.ribbon(&[(start - overlap, 0.008, paint(CHAIN_STEEL, 1.0)), (end + overlap, 0.008, paint(CHAIN_STEEL, 1.0))]);
             }
         }
     }
     if let [.., before, tip] = *points {
         let along = (tip - before).normalize_or(Vec3::NEG_Y) * 0.05;
-        canvas.ribbon(&[(tip - along, 0.014, light(color, 0.5)), (tip, 0.045, light(color, 0.5)), (tip + along * 1.6, 0.008, light(color, 0.5))]);
-        canvas.ribbon(&[(tip - along, 0.008, paint(INK, 1.0)), (tip, 0.03, paint(INK, 1.0)), (tip + along * 1.6, 0.0, paint(INK, 1.0))]);
+        canvas.ribbon(&[(tip - along, 0.014, light(color, 0.2)), (tip, 0.045, light(color, 0.2)), (tip + along * 1.6, 0.008, light(color, 0.2))]);
+        canvas.ribbon(&[(tip - along, 0.008, paint(CHAIN_STEEL, 1.0)), (tip, 0.03, paint(CHAIN_STEEL, 1.0)), (tip + along * 1.6, 0.0, paint(CHAIN_STEEL, 1.0))]);
     }
 }
 
@@ -125,7 +129,7 @@ pub fn draw_snake(canvas: &mut Canvas, root: Vec3, head: Vec3, wave: f32, color:
     let way = head - root;
     let aside = way.cross(Vec3::Y).normalize_or(Vec3::X);
     let body = |share: f32| root + way * share.powf(1.4) + Vec3::Y * (share * PI).sin() * 0.45 + aside * (share * 9.0 + wave).sin() * 0.1 * (1.0 - share * 0.6);
-    for (width, shade) in [(1.8, light(color, 0.45 * strength)), (1.0, paint(INK, strength))] {
+    for (width, shade) in [(1.8, light(color, 0.45 * strength)), (1.0, paint(SNAKE_SKIN, strength))] {
         let skin: Vec<_> = (0..=14)
             .map(|step| {
                 let share = step as f32 / 14.0;
@@ -149,10 +153,10 @@ pub fn draw_cage(canvas: &mut Canvas, floor: Vec3, reach: f32, share: f32, color
     for bar in 0..9 {
         let (root, tip) = (foot(bar as f32), foot(bar as f32) + Vec3::Y * top);
         canvas.streak(root, tip, 0.06, light(color, 0.4 * strength));
-        canvas.streak(root, tip, 0.03, paint(INK, strength));
+        canvas.streak(root, tip, 0.03, paint(CHAIN_STEEL, strength));
     }
     for height in [0.35, 0.95] {
-        let hoop: Vec<_> = (0..=36).map(|step| (foot(step as f32 / 4.0) + Vec3::Y * top * height, 0.022, paint(INK, strength))).collect();
+        let hoop: Vec<_> = (0..=36).map(|step| (foot(step as f32 / 4.0) + Vec3::Y * top * height, 0.022, paint(CHAIN_STEEL, strength))).collect();
         canvas.ribbon(&hoop);
     }
 }
