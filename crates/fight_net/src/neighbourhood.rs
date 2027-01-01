@@ -1,4 +1,4 @@
-use crate::far_friend::is_reachable_from_afar;
+use crate::far_friend::{is_reachable_from_afar, main_address};
 use crate::packet::MEETING_ADDRESSES_MAXIMUM;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ops::RangeInclusive;
@@ -10,32 +10,41 @@ pub const GAME_PORT: u16 = 27_800;
 pub const GAME_PORTS: RangeInclusive<u16> = GAME_PORT..=27_803;
 
 const SHOUT_INTERVAL: Duration = Duration::from_secs(1);
-const QUICK_ROUND: Duration = Duration::from_millis(1500);
+const QUICK_ROUND: Duration = Duration::from_secs(2);
 const QUICK_ROUNDS_FOR: Duration = Duration::from_secs(10);
 /// Firewalls wait at least 30 seconds for an answer, so this keeps every door open for friends who start later.
 const SLOW_ROUND: Duration = Duration::from_secs(10);
+/// Linux holds a knock for three seconds when nobody has the address, and only a few hundred of them at once.
+const NEAR_KNOCKS_PER_SECOND: f32 = 130.0;
+const WIDE_KNOCKS_PER_SECOND: f32 = 40.0;
 const KNOCKS_AT_ONCE_MAXIMUM: f32 = 24.0;
 const SMALL_NETWORK_PREFIX: u32 = 24;
 const WIDE_NETWORK_PREFIX: u32 = 22;
 
+/// Somebody whose first port is taken by another copy is found there.
+const SECOND_PORT: u16 = 27_801;
+
 /// Goes round a list of addresses evenly instead of in one burst.
 struct Round {
     addresses: Vec<SocketAddr>,
+    knocks_per_second_maximum: f32,
     next: usize,
     due_knocks: f32,
 }
 
 impl Round {
-    fn of(addresses: Vec<SocketAddr>) -> Self {
+    fn of(addresses: Vec<SocketAddr>, knocks_per_second_maximum: f32) -> Self {
         Self {
             addresses,
+            knocks_per_second_maximum,
             next: 0,
             due_knocks: 0.0,
         }
     }
 
     fn go_on(&mut self, passed: Duration, round: Duration, targets: &mut Vec<SocketAddr>) {
-        let pace = self.addresses.len() as f32 / round.as_secs_f32();
+        let whole_round = self.addresses.len() as f32 / round.as_secs_f32();
+        let pace = whole_round.min(self.knocks_per_second_maximum);
         let due_knocks = self.due_knocks + passed.as_secs_f32() * pace;
         self.due_knocks = due_knocks.min(KNOCKS_AT_ONCE_MAXIMUM);
         while self.due_knocks >= 1.0 {
@@ -58,52 +67,34 @@ pub struct Neighbourhood {
 
 impl Neighbourhood {
     pub fn of_this_computer(own_port: u16) -> Self {
-        let cards: Vec<Card> = network_cards();
-        let own: Vec<Ipv4Addr> = cards.iter().map(|card| card.address).collect();
-        let mut shouted_at = vec![Ipv4Addr::BROADCAST];
-        let (mut near, mut wide) = (Vec::new(), Vec::new());
-        for card in &cards {
-            shouted_at.push(card.broadcast);
-            for address in card.neighbours() {
-                if own.contains(&address) || near.contains(&address) || wide.contains(&address) {
-                    continue;
-                }
-                if network_of(address, SMALL_NETWORK_PREFIX)
-                    == network_of(card.address, SMALL_NETWORK_PREFIX)
-                {
-                    near.push(address);
-                } else {
-                    wide.push(address);
-                }
-            }
-        }
+        let cards = network_cards();
+        let (near, wide) = neighbours_of(&cards);
         let at_every_port = |address: Ipv4Addr| GAME_PORTS.map(move |port| (address, port).into());
         let own_copies = at_every_port(Ipv4Addr::LOCALHOST)
             .filter(|address: &SocketAddr| address.port() != own_port);
-        let at_game_port = |addresses: Vec<Ipv4Addr>| {
-            addresses
-                .into_iter()
-                .map(|address| (address, GAME_PORT).into())
-                .collect()
-        };
+        let broadcasts = cards.iter().map(|card| card.broadcast);
+        let shouted_at = std::iter::once(Ipv4Addr::BROADCAST)
+            .chain(broadcasts)
+            .flat_map(at_every_port)
+            .chain(own_copies)
+            .collect();
+        let at_port = |port| move |address: &Ipv4Addr| SocketAddr::from((*address, port));
+        let wide = wide
+            .iter()
+            .map(at_port(GAME_PORT))
+            .chain(near.iter().map(at_port(SECOND_PORT)))
+            .collect();
         Self {
-            wide: Round::of(at_game_port(wide)),
-            ..Self::of_addresses(
-                shouted_at
-                    .into_iter()
-                    .flat_map(at_every_port)
-                    .chain(own_copies)
-                    .collect(),
-                at_game_port(near),
-            )
+            wide: Round::of(wide, WIDE_KNOCKS_PER_SECOND),
+            ..Self::of_addresses(shouted_at, near.iter().map(at_port(GAME_PORT)).collect())
         }
     }
 
     pub fn of_addresses(shouted_at: Vec<SocketAddr>, near: Vec<SocketAddr>) -> Self {
         Self {
             shouted_at,
-            near: Round::of(near),
-            wide: Round::of(Vec::new()),
+            near: Round::of(near, NEAR_KNOCKS_PER_SECOND),
+            wide: Round::of(Vec::new(), WIDE_KNOCKS_PER_SECOND),
             began: None,
             last_step: Duration::ZERO,
             last_shout: None,
@@ -141,6 +132,33 @@ impl Neighbourhood {
     }
 }
 
+/// Who is probably on the same Wi-Fi, and who could be behind the other cards: WSL, VPN, virtual machines.
+fn neighbours_of(cards: &[Card]) -> (Vec<Ipv4Addr>, Vec<Ipv4Addr>) {
+    let (mut near, mut wide) = (Vec::new(), Vec::new());
+    for (place, card) in cards.iter().enumerate() {
+        let is_likely = place == 0 || (place == 1 && is_home_address(card.address));
+        for address in card.neighbours() {
+            let is_own = cards.iter().any(|card| card.address == address);
+            if is_own || near.contains(&address) || wide.contains(&address) {
+                continue;
+            }
+            let is_close = network_of(address, SMALL_NETWORK_PREFIX)
+                == network_of(card.address, SMALL_NETWORK_PREFIX);
+            if is_likely && is_close {
+                near.push(address);
+            } else {
+                wide.push(address);
+            }
+        }
+    }
+    (near, wide)
+}
+
+fn is_home_address(address: Ipv4Addr) -> bool {
+    matches!(address.octets(), [192, 168, ..])
+}
+
+#[derive(Debug)]
 struct Card {
     address: Ipv4Addr,
     broadcast: Ipv4Addr,
@@ -173,8 +191,10 @@ fn network_of(address: Ipv4Addr, prefix: u32) -> u32 {
     address.to_bits() & u32::MAX.checked_shl(32 - prefix).unwrap_or(0)
 }
 
+/// The one that leads to the internet comes first.
 fn network_cards() -> Vec<Card> {
-    if_addrs::get_if_addrs()
+    let main_address = main_address();
+    let mut cards: Vec<Card> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|card| !card.is_loopback() && card.is_oper_up())
@@ -187,13 +207,16 @@ fn network_cards() -> Vec<Card> {
             }),
             if_addrs::IfAddr::V6(_) => None,
         })
-        .collect()
+        .collect();
+    cards.sort_by_key(|card| {
+        let is_main = main_address == Some(IpAddr::V4(card.address));
+        (!is_main, !is_home_address(card.address))
+    });
+    cards
 }
 
 pub fn local_addresses() -> Vec<Ipv4Addr> {
-    let mut addresses: Vec<Ipv4Addr> = network_cards().iter().map(|card| card.address).collect();
-    addresses.sort_by_key(|address| !matches!(address.octets(), [192, 168, ..]));
-    addresses
+    network_cards().iter().map(|card| card.address).collect()
 }
 
 /// Where friends may find this computer: inside the same building, and from afar if the provider allows it.
@@ -245,6 +268,39 @@ mod tests {
     }
 
     #[test]
+    fn every_network_card_is_searched_and_the_likely_ones_first() {
+        let cards = [
+            card([10, 8, 0, 2], 24),
+            card([192, 168, 1, 7], 24),
+            card([172, 29, 16, 1], 20),
+        ];
+        let (near, wide) = neighbours_of(&cards);
+        assert_eq!((near.len(), wide.len()), (253 * 2, 254));
+        assert!(near.contains(&Ipv4Addr::new(192, 168, 1, 20)));
+        assert!(wide.contains(&Ipv4Addr::new(172, 29, 16, 9)));
+        assert!(
+            near.iter()
+                .chain(&wide)
+                .all(|address| { cards.iter().all(|card| card.address != *address) })
+        );
+    }
+
+    #[test]
+    fn many_neighbours_are_still_asked_slowly() {
+        let many =
+            (1..3000u32).map(|number| SocketAddr::from((Ipv4Addr::from_bits(number), GAME_PORT)));
+        let mut neighbourhood = Neighbourhood::of_addresses(Vec::new(), many.collect());
+        let knocks: usize = (0..600)
+            .map(|number| {
+                neighbourhood
+                    .due(Duration::from_micros(16_667) * number)
+                    .len()
+            })
+            .sum();
+        assert!(knocks <= 1310, "{knocks} knocks in ten seconds");
+    }
+
+    #[test]
     fn the_first_rounds_are_quick_but_without_bursts() {
         let near: Vec<SocketAddr> = (1..255)
             .map(|host| ([10, 0, 0, host], GAME_PORT).into())
@@ -252,13 +308,13 @@ mod tests {
         let mut neighbourhood = Neighbourhood::of_addresses(Vec::new(), near.clone());
         let frame = Duration::from_micros(16_667);
         let mut knocked = Vec::new();
-        for number in 0..92 {
+        for number in 0..122 {
             let due = neighbourhood.due(frame * number);
             assert!(due.len() <= 3, "{}", due.len());
             knocked.extend(due);
         }
         assert!(near.iter().all(|address| knocked.contains(address)));
-        let later: usize = (92..3692)
+        let later: usize = (122..3722)
             .map(|number| neighbourhood.due(frame * number).len())
             .sum();
         assert!(later < 254 * 11, "{later} knocks in the next minute");

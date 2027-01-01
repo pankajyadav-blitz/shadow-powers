@@ -12,8 +12,8 @@ Up to four computers play together. One opens the game (the host), the others jo
 
 Desktop firewalls drop packets nobody asked for, but let answers through. So both sides speak first, always from port 27800 to port 27800:
 
-- A searching guest knocks, and a host with a free place announces its game, at every address of their own network. The first rounds take 1.5 seconds each; after ten seconds a round takes 10 seconds, which keeps the firewall open for friends who start later. The packets are spread out evenly.
-- This covers private networks with up to 1022 addresses. In larger ones only the 254 nearest addresses are tried, and in public address ranges none. Broadcasts go out as well, once a second.
+- A searching guest knocks, and a host with a free place announces its game, at every address of their own network. The first rounds take 2 seconds each; after ten seconds a round takes 10 seconds, which keeps the firewall open for friends who start later. The packets are spread out evenly.
+- This covers private networks with up to 1022 addresses. In larger ones only the 254 nearest addresses are tried, and in public address ranges none. Broadcasts go out as well, once a second. With several network cards the one that leads to the internet and a home network come first; WSL, VPN and virtual machines are searched more slowly, and so is port 27801 of the neighbours. In total a game never knocks at more than 170 addresses a second.
 - As soon as one side hears the other, the game is in the list. The guest joins from the port it searched with. Nobody is searched for once the room is full.
 - With a **team word** the games also leave encrypted notes on ntfy.sh with their addresses (IPv6, and those inside the building). Both then write to each other directly. This helps in large networks and between two Wi-Fis that have IPv6.
 
