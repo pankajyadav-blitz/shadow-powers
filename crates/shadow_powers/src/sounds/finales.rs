@@ -44,7 +44,7 @@ pub fn stages_of(winner: FighterName) -> &'static [(f32, Stage)] {
         Veer => &[(0.05, OPENING), (1.85, Lands(0.15))],
         Ishani => &[(0.24, OPENING), (0.36, LAST), (1.72, Lands(0.15))],
         Morgan => &[(0.0, OPENING), (1.6, Lands(0.2))],
-        Kaal => &[(0.05, OPENING), (1.22, LAST), (1.52, Lands(0.5))],
+        Kaal => &[(0.05, OPENING), (1.22, LAST), (1.6, Lands(0.5))],
         Zara => &[(0.03, OPENING), (1.72, Lands(0.2))],
         Bagha => &[(0.02, OPENING), (0.06, BLOW), (0.36, Lands(0.6)), (0.52, BLOW), (0.76, BLOW), (0.98, BLOW), (1.28, Lands(0.3))],
         Nyra => &[(0.08, OPENING), (1.24, Lands(0.15)), (1.78, Lands(0.2))],
