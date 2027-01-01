@@ -23,7 +23,7 @@ const HIPS_SWAY: f32 = 0.06;
 const EXHAUSTED_LEAN: f32 = 0.09;
 const EXHAUSTED_DIP: f32 = 0.03;
 const HANGING_HANDS: f32 = 0.07;
-const WEIGHT_INTO_STEP: f32 = 0.3;
+const WEIGHT_INTO_STEP: f32 = 0.12;
 const KNEES_GIVE: f32 = 0.25;
 const SPARED_LEG_SHIFT: f32 = 0.045;
 // How much of full exhaustion a fighter with no health left shows.

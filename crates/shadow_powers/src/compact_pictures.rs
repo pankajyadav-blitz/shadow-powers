@@ -8,6 +8,7 @@ use bevy::render::render_resource::{Extent3d, TextureFormat};
 const BLOCK_SIDE: usize = 4;
 const BLOCK_BYTES: usize = 16;
 const AXIS_STEPS: usize = 3;
+const ROWS_WORTH_A_THREAD: usize = 32;
 /// How much of the second end colour each index takes, in 64ths.
 const INDEX_SHARES: [u32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
 
@@ -68,11 +69,22 @@ impl Pixels {
     }
 
     fn write_blocks(&self, packed: &mut Vec<u8>) {
-        for row in 0..self.height.div_ceil(BLOCK_SIDE) {
-            for column in 0..self.width.div_ceil(BLOCK_SIDE) {
-                packed.extend(packed_block(&self.block(column, row)));
+        let row_bytes = self.width.div_ceil(BLOCK_SIDE) * BLOCK_BYTES;
+        let row_count = self.height.div_ceil(BLOCK_SIDE);
+        let first_byte = packed.len();
+        packed.resize(first_byte + row_bytes * row_count, 0);
+        let free_cores = std::thread::available_parallelism().map_or(1, |cores| cores.get().saturating_sub(1).max(1));
+        let rows_per_core = row_count.div_ceil(free_cores).max(ROWS_WORTH_A_THREAD);
+        std::thread::scope(|threads| {
+            for (part, part_bytes) in packed[first_byte..].chunks_mut(row_bytes * rows_per_core).enumerate() {
+                threads.spawn(move || {
+                    for (index, block) in part_bytes.chunks_exact_mut(BLOCK_BYTES).enumerate() {
+                        let blocks_per_row = row_bytes / BLOCK_BYTES;
+                        block.copy_from_slice(&packed_block(&self.block(index % blocks_per_row, part * rows_per_core + index / blocks_per_row)));
+                    }
+                });
             }
-        }
+        });
     }
 }
 

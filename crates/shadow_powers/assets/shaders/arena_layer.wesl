@@ -27,6 +27,10 @@ const LIQUID_TILE: f32 = 26.0;
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv = vec2(in.uv.x, in.uv.y * look.height_share);
     let painted = textureSample(picture, picture_sampler, uv);
+    @if(ONE_SAMPLE)
+    if painted.a < 0.5 && look.cover > 0.95 {
+        discard;
+    }
     let shine = max(painted.r, max(painted.g, painted.b));
     let boost = 1.0 + look.highlight_boost * smoothstep(0.78, 1.0, shine) * smoothstep(0.35, 0.8, painted.g);
     var color = painted.rgb * boost;

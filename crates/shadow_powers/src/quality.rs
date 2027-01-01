@@ -1,3 +1,4 @@
+use crate::arena::ArenaStage;
 use crate::interface::{Fonts, IsLoaded, LIGHT, PANEL};
 use crate::progress::Progress;
 use crate::session::FightRoom;
@@ -199,6 +200,7 @@ fn watch_speed(
     time: Res<Time<Real>>,
     fonts: Res<Fonts>,
     room: Res<FightRoom>,
+    arena: Res<ArenaStage>,
     window: Single<&Window>,
     monitors: Query<&Monitor>,
     mut quality: ResMut<PictureQuality>,
@@ -219,7 +221,7 @@ fn watch_speed(
         speed.steady_seconds = 0.0;
     }
     let seconds = time.delta_secs();
-    if !is_fighting || !window.focused || room.is_paused() {
+    if !is_fighting || !arena.is_ready() || !window.focused || room.is_paused() {
         speed.warm_up_seconds = 0.0;
         (speed.measured_seconds, speed.frame_count) = (0.0, 0);
         return;

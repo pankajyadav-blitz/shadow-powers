@@ -70,6 +70,9 @@ impl Material for ArenaLayerMaterial {
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.cull_mode = None;
+        if let (1, Some(fragment)) = (descriptor.multisample.count, &mut descriptor.fragment) {
+            fragment.shader_defs.push("ONE_SAMPLE".into());
+        }
         Ok(())
     }
 }
