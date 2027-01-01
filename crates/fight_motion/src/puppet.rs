@@ -80,6 +80,14 @@ const FIST_FROM_BODY: f32 = 0.08;
 const THROWN_FROM_TOP_SECONDS: f32 = 0.42;
 const THROWN_FROM_TOP_GAP: f32 = 0.15;
 const WEARY_BELOW_HEALTH: f32 = 45.0;
+// A health of 25 and of about 11.
+const LIMPS_ABOVE_WEARINESS: f32 = 0.42;
+const LIMPS_FULLY_AT_WEARINESS: f32 = 0.85;
+const WEARY_LIMP: f32 = 0.6;
+const GAZE_RATE: f32 = 18.0;
+// How far the head turns aside and nods, for each metre ahead.
+const WIDEST_GAZE: f32 = 2.1;
+const STEEPEST_GAZE: f32 = 0.75;
 // Hips below this lie already, such as after a throw.
 const LYING_HIPS: f32 = 0.5;
 // While friends of the beaten fighter still stand, the finish hurries.
@@ -247,6 +255,7 @@ pub struct Puppet {
     duck: Pursuit<f32>,
     victory: Pursuit<f32>,
     weariness: Pursuit<f32>,
+    gaze: Pursuit<Vec3>,
     grounded: Pursuit<f32>,
     planted: Pursuit<f32>,
     looking: Pursuit<f32>,
@@ -320,6 +329,7 @@ impl Puppet {
             duck: Pursuit::default(),
             victory: Pursuit::default(),
             weariness: Pursuit::default(),
+            gaze: Pursuit::default(),
             grounded: Pursuit::default(),
             planted: Pursuit::default(),
             looking: Pursuit::default(),
@@ -544,11 +554,12 @@ impl Puppet {
         let keeps_stance = view.strike.is_some_and(|strike| !uses_whole_body_clip(strike.spec, Clip::of_strike(strike.spec)));
         let is_stepping = view.is_grounded && (matches!(view.state, FighterState::Stand | FighterState::Stunned | FighterState::Tossing) || keeps_stance);
         let from_world = Quat::from_rotation_y(-self.heading.position);
+        let weary_limp = WEARY_LIMP * smooth((self.weariness.position - LIMPS_ABOVE_WEARINESS) / (LIMPS_FULLY_AT_WEARINESS - LIMPS_ABOVE_WEARINESS));
         let movement = Movement {
             velocity: from_world * view.velocity,
             travelled: from_world * (moved * LEVEL),
             is_stepping,
-            is_limping: view.is_limping,
+            limp: if view.is_limping { 1.0 } else { weary_limp },
             is_slowed: view.is_slowed,
             pose_scale: self.body.pose_scale,
             run: self.moves.run,
@@ -795,15 +806,18 @@ impl Puppet {
         self.soft.follow(&mut pose, SOFTNESS_RATE, timing.seconds);
 
         let look_at = if self.is_presenting {
-            self.personality().emote.moment(self.guard_seconds).look_point(&pose)
+            let look_at = self.personality().emote.moment(self.guard_seconds).look_point(&pose);
+            look_at.with_z(look_at.z.max(0.5))
         } else {
-            encounter.as_ref().map_or(vec3(0.0, 1.4, 3.0), |encounter| to_pose(encounter.points.head, self.root))
+            let opponent_head = encounter.as_ref().map_or(vec3(0.0, 1.4, 3.0), |encounter| to_pose(encounter.points.head, self.root));
+            let head = pose[Joint::Head];
+            head + self.gaze.follow(natural_gaze(opponent_head - head), GAZE_RATE, timing.seconds)
         };
         let flip_looseness = (tip_angle(flip_turn) / TAU * 8.0).min(1.0);
         self.body.apply_pose(
             &pose,
             &PoseOptions {
-                look_at: look_at.with_z(look_at.z.max(0.5)),
+                look_at,
                 look_weight: self.looking.position,
                 grounded_weight: self.grounded.position * (1.0 - flip_looseness),
                 planted_weight: self.planted.position * (1.0 - self.gait.run_share()),
@@ -886,7 +900,7 @@ impl Puppet {
         let grounding_rate = if view.state == FighterState::GettingUp { 6.0 } else { 18.0 };
         self.grounded.follow(weight(!action.is_loose() && view.state != FighterState::Dodging), grounding_rate, seconds);
         self.planted.follow(weight(stands_on_feet(view)), 18.0, seconds);
-        let sees = !is_down && !action.is_loose() && tip_angle(self.tipped) < HIDDEN_TIP;
+        let sees = !is_down && !is_closing && view.state != FighterState::Held && !action.is_loose() && tip_angle(self.tipped) < HIDDEN_TIP;
         self.looking.follow(weight(sees), if tip_angle(self.tipped) < 0.001 { 12.0 } else { 40.0 }, seconds);
         let holds_with_both = !self.is_presenting && !is_closing && matches!(view.state, FighterState::Stand | FighterState::Stunned | FighterState::Strike);
         self.both_hands.follow(weight(holds_with_both) * (1.0 - smooth(self.gait.arms_run_share() * 2.5)), 32.0, seconds);
@@ -1371,6 +1385,14 @@ fn grab_gap(thrower: &FighterView, held: &FighterView) -> f32 {
 fn rests_on_the_ground(state: FighterState) -> bool {
     use FighterState::*;
     matches!(state, Fallen | Lifted | Held | GettingUp | Dodging)
+}
+
+// The way to look, no farther aside, up or down than a neck turns.
+fn natural_gaze(toward: Vec3) -> Vec3 {
+    let ahead = toward.z.max(0.5);
+    let level = vec3(toward.x.clamp(-WIDEST_GAZE * ahead, WIDEST_GAZE * ahead), 0.0, ahead);
+    let steepest = STEEPEST_GAZE * level.length();
+    level.with_y(toward.y.clamp(-steepest, steepest)).normalize()
 }
 
 fn stands_on_feet(view: &FighterView) -> bool {

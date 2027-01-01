@@ -33,6 +33,9 @@ const LEAN_PER_SPEED_GAINED: f32 = 0.05;
 const LARGEST_LEAN: f32 = 0.24;
 const LIMP_DIP: f32 = 0.075;
 const LIMP_TILT: f32 = 0.13;
+// The hurt left leg carries the body for a smaller share of the step, the right leg for a larger one.
+const LIMP_STANCE_SHARE: f32 = 0.08;
+const LIMP_EARLY_STEP: f32 = 0.06;
 const EXHAUSTION_RATE: f32 = 7.0;
 const DRAGGED_FEET: f32 = 0.5;
 const WEIGHT_OVER_FOOT: f32 = 0.028;
@@ -48,7 +51,7 @@ pub struct Gait {
     pub phase: f32,
     // Level and at most 1 long; shorter while the direction changes.
     pub direction: Vec3,
-    // Half the way a foot moves while it stands, in the pose space.
+    // Half the way a foot of a healthy leg moves while it stands, in the pose space.
     pub reach: f32,
     pub walk: Walk,
     // How much of the recorded run is shown. Nobody runs backward like that.
@@ -57,7 +60,8 @@ pub struct Gait {
     hips_turn: Pursuit<f32>,
     is_backing_away: bool,
     momentum: Vec3,
-    lean: Pursuit<Vec3>,
+    // Into the first step, and back again when the fighter stops.
+    pub lean: Pursuit<Vec3>,
     pub limp: f32,
     // 1 while something slows the fighter down: heavy feet and a hanging guard.
     pub exhaustion: f32,
@@ -68,7 +72,7 @@ pub struct Movement {
     pub velocity: Vec3,
     pub travelled: Vec3,
     pub is_stepping: bool,
-    pub is_limping: bool,
+    pub limp: f32,
     pub is_slowed: bool,
     pub pose_scale: f32,
     pub run: RunCycle,
@@ -85,7 +89,7 @@ impl Gait {
         }
         approach(&mut self.weight, smooth(speed / FULL_STEPS_ABOVE_SPEED), WEIGHT_RATE);
         approach(&mut self.running, smooth((speed - RUN_STARTS_AT_SPEED) / (FULL_RUN_AT_SPEED - RUN_STARTS_AT_SPEED)), WEIGHT_RATE);
-        approach(&mut self.limp, if movement.is_limping { 1.0 } else { 0.0 }, WEIGHT_RATE);
+        approach(&mut self.limp, movement.limp, WEIGHT_RATE);
         approach(&mut self.exhaustion, if movement.is_slowed { 1.0 } else { 0.0 }, EXHAUSTION_RATE);
         if speed > 0.2 {
             self.direction += (heading - self.direction) * approach_share(DIRECTION_RATE, seconds);
@@ -124,11 +128,11 @@ impl Gait {
     }
 
     pub fn is_swinging(&self, side: Side) -> bool {
-        self.weight > 0.25 && self.cycle(side) >= self.planted_share
+        self.weight > 0.25 && self.cycle(side) >= self.planted(side)
     }
 
     pub fn lift(&self, side: Side) -> f32 {
-        let swing_progress = ((self.cycle(side) - self.planted_share) / (1.0 - self.planted_share)).max(0.0);
+        let swing_progress = ((self.cycle(side) - self.planted(side)) / (1.0 - self.planted(side))).max(0.0);
         (swing_progress * PI).sin() * self.walk.lift * self.weight
     }
 
@@ -142,7 +146,15 @@ impl Gait {
     }
 
     fn cycle(&self, side: Side) -> f32 {
-        (self.phase + if side == Side::Left { 0.0 } else { 0.5 }).rem_euclid(1.0)
+        (self.phase + if side == Side::Left { 0.0 } else { 0.5 + LIMP_EARLY_STEP * self.walking_limp() }).rem_euclid(1.0)
+    }
+
+    fn planted(&self, side: Side) -> f32 {
+        self.planted_share - side.outward() * LIMP_STANCE_SHARE * self.walking_limp()
+    }
+
+    fn walking_limp(&self) -> f32 {
+        self.limp * (1.0 - self.run_share)
     }
 }
 
@@ -155,21 +167,24 @@ pub fn pose_steps(pose: &mut Pose, moves: &MoveLibrary, gait: &Gait) {
     }
     let angle = gait.phase * TAU;
     let middle = (pose[Joint::LeftAnkle] + pose[Joint::RightAnkle]) / 2.0;
-    let limping_leg = smooth(1.0 - (gait.cycle(Side::Left) / gait.planted_share - 0.5).abs() * 2.0) * gait.limp;
+    let carried_share = |side: Side| gait.cycle(side) / gait.planted(side);
+    let limping_leg = smooth(1.0 - (carried_share(Side::Left) - 0.5).abs() * 2.0) * gait.limp;
     let dip = LIMP_DIP * limping_leg + 0.02 + reach * 0.12 + (angle * 2.0 + 0.5).cos() * walk.bob;
     lower_body(pose, dip * weight, 0.0);
     lean_body(pose, (Vec3::Z * walk.lean + direction * 0.05 + Vec3::X * (LIMP_TILT * limping_leg)) * weight);
     // The hips pass over the foot that carries the weight, and the chest leans against them.
-    let over_left = ((gait.cycle(Side::Left) / gait.planted_share).min(1.0) * PI).sin() - ((gait.cycle(Side::Right) / gait.planted_share).min(1.0) * PI).sin();
+    let over_left = (carried_share(Side::Left).min(1.0) * PI).sin() - (carried_share(Side::Right).min(1.0) * PI).sin();
     let carried = over_left * (1.0 - gait.run_share() * 0.6) * weight;
     shift_above_feet(pose, Vec3::X * (WEIGHT_OVER_FOOT * carried));
     lean_body(pose, Vec3::NEG_X * (CHEST_AGAINST_HIPS * carried));
     for side in Side::BOTH {
-        let cycle = gait.cycle(side);
-        let swung = ((cycle - gait.planted_share) / (1.0 - gait.planted_share)).max(0.0);
-        let is_planted = cycle < gait.planted_share;
-        let along = if is_planted { 1.0 - cycle / gait.planted_share * 2.0 } else { -(swung * PI).cos() };
-        let heel_share = if is_planted { (cycle / gait.planted_share - HEEL_RISES_AFTER) / (1.0 - HEEL_RISES_AFTER) } else { 1.0 - swung * 1.7 };
+        let (cycle, planted) = (gait.cycle(side), gait.planted(side));
+        let swung = ((cycle - planted) / (1.0 - planted)).max(0.0);
+        let is_planted = cycle < planted;
+        // A shorter stance covers less ground, so the foot stays where it stands.
+        let reach = reach * planted / gait.planted_share;
+        let along = if is_planted { 1.0 - cycle / planted * 2.0 } else { -(swung * PI).cos() };
+        let heel_share = if is_planted { (cycle / planted - HEEL_RISES_AFTER) / (1.0 - HEEL_RISES_AFTER) } else { 1.0 - swung * 1.7 };
         let heel_rise = heel_share.max(0.0) * HEEL_RISE * weight;
         let gathered = direction * ((middle - pose[side.ankle()]).dot(direction) * 0.8);
         let offset = (direction * (along * reach) + gathered) * weight;
@@ -197,7 +212,7 @@ pub fn pose_steps(pose: &mut Pose, moves: &MoveLibrary, gait: &Gait) {
 fn pose_run(moves: &MoveLibrary, gait: &Gait) -> Pose {
     let seconds = moves.duration_seconds(Clip::Run) + 1.0 / CLIP_FRAMES_PER_SECOND;
     let recorded_share = |side: Side| {
-        let (cycle, planted) = (gait.cycle(side), gait.planted_share);
+        let (cycle, planted) = (gait.cycle(side), gait.planted(side));
         if cycle < planted {
             cycle / planted * moves.run.planted_share
         } else {
