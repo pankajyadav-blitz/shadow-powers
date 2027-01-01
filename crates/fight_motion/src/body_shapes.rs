@@ -94,6 +94,8 @@ pub static LIMP: Shape = Shape { trunk: [0.0, 1.0, 0.2], head: [0.0, 0.8, 0.6], 
 pub static ARCHED: Shape = Shape { trunk: [0.0, 1.0, -0.3], head: [0.0, 0.8, -0.55], arms: [[[0.85, -0.25, -0.35], [0.6, 0.35, 0.4]], [[0.75, -0.5, -0.4], [0.7, -0.1, 0.5]]], legs: both([[0.12, -1.0, 0.0], [0.05, -1.0, -0.3]]) };
 pub static DOUBLED: Shape = Shape { trunk: [0.0, 0.7, 0.75], head: [0.0, 0.45, 1.0], arms: both([[0.3, -0.75, 0.55], [-0.5, -0.15, 0.75]]), legs: both([[0.12, -0.9, 0.5], [0.05, -1.0, -0.25]]) };
 pub static STIFF: Shape = Shape { trunk: [0.0, 1.0, 0.0], head: [0.0, 1.0, 0.0], arms: [[[0.5, -0.8, 0.3], [0.2, 0.2, 1.0]], [[0.45, -0.9, 0.1], [0.4, -0.6, 0.7]]], legs: both([[0.14, -1.0, 0.04], [0.06, -1.0, -0.04]]) };
+// Legs close together, so that a body toppling sideways does not stand on the lower foot.
+pub static BOARD: Shape = Shape { trunk: [0.0, 1.0, 0.0], head: [0.0, 1.0, 0.0], arms: [[[0.2, -1.0, 0.1], [0.1, -0.6, 0.8]], [[0.25, -1.0, 0.1], [0.1, -0.9, 0.4]]], legs: both([[0.0, -1.0, 0.03], [0.0, -1.0, -0.03]]) };
 pub static KNEELING: Shape = Shape { trunk: [0.05, 1.0, 0.1], head: [0.1, 0.75, 0.6], arms: both([[0.2, -1.0, 0.12], [0.08, -1.0, 0.3]]), legs: both(KNEELING_LEG) };
 pub static KNEELING_BOWED: Shape = Shape { trunk: [0.0, 0.6, 0.8], head: [0.0, 0.25, 1.0], arms: both([[0.3, -0.85, 0.45], [0.15, -0.9, 0.35]]), legs: both([[0.18, -0.85, 0.5], [0.04, -0.15, -1.0]]) };
 pub static KNEELING_CHAINED: Shape = Shape { trunk: [0.0, 1.0, 0.25], head: [0.0, 0.7, 0.7], arms: both([[0.85, -0.45, -0.25], [0.8, -0.6, -0.05]]), legs: both(KNEELING_LEG) };

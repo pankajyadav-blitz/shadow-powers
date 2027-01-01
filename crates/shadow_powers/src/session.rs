@@ -1,3 +1,5 @@
+use crate::arena::ArenaStage;
+use crate::warriors::WarriorLibrary;
 use bevy::prelude::*;
 use fight_core::{Bot, BotLevel, Buttons, FightEvent, FighterChoice, Match, MatchPhase, MatchSetup, PlayerInput, team_of};
 use fight_net::{
@@ -369,7 +371,15 @@ fn held_buttons(keys: &ButtonInput<KeyCode>) -> Buttons {
         .fold(Buttons::NONE, |held, (_, button)| held | button)
 }
 
-fn advance_fight(time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mut wifi: ResMut<Wifi>, mut room: ResMut<FightRoom>) {
+fn advance_fight(
+    time: Res<Time<Real>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    assets: Res<AssetServer>,
+    arena: Res<ArenaStage>,
+    library: Res<WarriorLibrary>,
+    mut wifi: ResMut<Wifi>,
+    mut room: ResMut<FightRoom>,
+) {
     let room = &mut *room;
     room.moments.clear();
     #[cfg(feature = "rehearsal")]
@@ -381,7 +391,8 @@ fn advance_fight(time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mut wif
             session.pressed |= button;
         }
     }
-    if session.is_paused {
+    let is_everything_visible = arena.is_ready() && library.is_ready(&assets);
+    if session.is_paused || (!session.is_on_wifi && !is_everything_visible) {
         session.pressed = Buttons::NONE;
         return;
     }

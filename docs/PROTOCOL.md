@@ -4,7 +4,7 @@ Up to four computers play together. One opens the game (the host), the others jo
 
 ## Ports
 
-- One port for everything, for host and guest, near and far: **UDP 27800**. Further copies on the same computer take 27801, 27802 or 27803. If all four are taken, the system chooses one, and the game still works when the host can be found.
+- One port for everything, for host and guest, near and far: **UDP 27800**. Further copies on the same computer take 27801, 27802 or 27803. If all four are taken, the system chooses one. Behind a firewall such a host may not appear in the list; the lobby then shows the address with its port, and a friend can type both.
 - 27783 to 27875 are unassigned in the [IANA registry](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml) (checked on 2027-01-01). Unassigned is not the same as reserved for us; only a registration would do that. The ports lie below the ranges that systems give out by themselves and below the range WSL keeps on Windows.
 - Packets have at most 1200 bytes, so they are never split on the way.
 

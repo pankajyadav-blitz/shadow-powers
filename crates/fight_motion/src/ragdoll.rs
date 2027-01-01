@@ -163,9 +163,10 @@ impl Ragdoll {
         self.guide.shift(offset);
     }
 
-    // The fight moved the fighter; the body stays where it is in the world.
+    // The fight moved the fighter. A falling body stays where it is in the world, a lying one slides along.
     pub fn stay_behind(&mut self, moved: Vec3) {
-        self.shift(-moved);
+        let slides_along = self.resting.as_ref().map_or(0.0, |resting| smooth(resting.seconds / RESTING_STARTS_SECONDS));
+        self.shift(-moved * (1.0 - slides_along));
     }
 
     pub fn update(&mut self, seconds: f32, flight_height: f32) -> Pose {

@@ -34,9 +34,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         NetGame::host_on_wifi(profile, 0, mode, None, join_key)?
     } else {
         let mut finder = HostFinder::open(None)?;
-        let route = match wish(3).parse::<IpAddr>() {
-            Ok(address) => HostRoute::from(SocketAddr::new(address, GAME_PORT)),
-            Err(_) => find_host(&mut finder, began)?.route(),
+        let typed_address = wish(3).parse::<SocketAddr>().ok().or_else(|| {
+            let address = wish(3).parse::<IpAddr>().ok()?;
+            Some(SocketAddr::new(address, GAME_PORT))
+        });
+        let route = match typed_address {
+            Some(address) => HostRoute::from(address),
+            None => find_host(&mut finder, began)?.route(),
         };
         NetGame::join_on_wifi(Some(finder), None, route, profile, join_key)?
     };
@@ -69,6 +73,7 @@ fn play(
     began: Instant,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let joining_since = Instant::now();
+    println!("port {:?}", game.port());
     let mut bot = None;
     let mut next_tick = Duration::ZERO;
     while began.elapsed() < GIVEN_UP_AFTER * 2 {

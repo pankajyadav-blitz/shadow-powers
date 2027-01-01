@@ -54,7 +54,7 @@ enum Step {
     Asking(Box<GuestHandshake>),
     Finishing {
         finish: Vec<u8>,
-        channel: SecretChannel,
+        channel: Box<SecretChannel>,
     },
 }
 
@@ -241,7 +241,10 @@ impl Joining {
         }
         self.last_asked = None;
         if let Some((finish, channel)) = handshake.finish(reply.connection, &self.introduction) {
-            doorstep.step = Step::Finishing { finish, channel };
+            doorstep.step = Step::Finishing {
+                finish,
+                channel: Box::new(channel),
+            };
             self.may_have_seat = true;
             self.doorstep = Some(doorstep);
         }
@@ -280,7 +283,7 @@ impl Joining {
         };
         Some(Joined {
             host: doorstep.host,
-            channel,
+            channel: *channel,
             needs_word: doorstep.needs_word,
         })
     }
