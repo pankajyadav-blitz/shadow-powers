@@ -1,3 +1,5 @@
+use std::f32::consts::PI;
+
 use fight_core::FighterState;
 use glam::{Quat, Vec3, vec3};
 
@@ -22,6 +24,11 @@ const EXHAUSTED_LEAN: f32 = 0.09;
 const EXHAUSTED_DIP: f32 = 0.03;
 const HANGING_HANDS: f32 = 0.07;
 const SPARED_LEG_SHIFT: f32 = 0.045;
+// How much of full exhaustion a fighter with no health left shows.
+const WEARY_SHARE: f32 = 0.75;
+const NEW_GRIP_EVERY_SECONDS: f32 = 3.7;
+const NEW_GRIP_SECONDS: f32 = 0.6;
+const NEW_GRIP_DIP: f32 = 0.03;
 const LIGHT_BLOW: f32 = 0.7;
 const HEAVY_BLOW: f32 = 1.15;
 const HEAVY_DIP: f32 = 0.13;
@@ -44,15 +51,18 @@ pub fn enliven(pose: &mut Pose, moves: &MoveLibrary, moment: &Moment) {
     }
     match &moment.strike {
         Some(strike) => throw_weight_into_blow(pose, moves, strike),
-        None if moment.state == FighterState::Stand => breathe_and_sway(pose, &moment.gait, moment.guard_seconds),
+        None if moment.state == FighterState::Stand => {
+            breathe_and_sway(pose, &moment.gait, moment.weariness, moment.guard_seconds);
+            take_new_grip(pose, moment);
+        }
         None => {}
     }
 }
 
-fn breathe_and_sway(pose: &mut Pose, gait: &Gait, clock: f32) {
+fn breathe_and_sway(pose: &mut Pose, gait: &Gait, weariness: f32, clock: f32) {
     let calm = 1.0 - gait.run_share();
     let standing = 1.0 - gait.weight;
-    let exhaustion = gait.exhaustion;
+    let exhaustion = gait.exhaustion.max(weariness * WEARY_SHARE);
     let aside = (clock * WEIGHT_SHIFT_SPEED).sin() * WEIGHT_SHIFT_METRES - gait.limp * SPARED_LEG_SHIFT;
     shift_above_feet(pose, Vec3::X * (aside * standing));
     turn_hips_on_feet(pose, (clock * WEIGHT_SHIFT_SPEED * 0.61 + 1.0).sin() * HIPS_SWAY * standing);
@@ -69,6 +79,23 @@ fn breathe_and_sway(pose: &mut Pose, gait: &Gait, clock: f32) {
         pose[side.elbow()] += shoulder_moves + hanging * 0.4;
         for joint in [side.wrist(), side.hand()] {
             pose[joint] += shoulder_moves * 0.6 + hanging;
+        }
+    }
+}
+
+// Every few seconds the hands loosen and close again, now one, now the other.
+fn take_new_grip(pose: &mut Pose, moment: &Moment) {
+    let calm = (1.0 - moment.gait.weight) * (1.0 - moment.block.max(moment.parry)) * (1.0 - moment.victory);
+    let holds_with_both = moment.style.second_grip_below().is_some();
+    for side in Side::BOTH {
+        let clock = 0.5 + moment.guard_seconds / NEW_GRIP_EVERY_SECONDS + side.index() as f32 * if holds_with_both { 0.0 } else { 0.43 };
+        let since = clock.fract() * NEW_GRIP_EVERY_SECONDS;
+        let loosened = (since / NEW_GRIP_SECONDS * PI).sin() * smooth((NEW_GRIP_SECONDS - since) / 0.1);
+        if since < NEW_GRIP_SECONDS {
+            let offset = vec3(0.0, -NEW_GRIP_DIP, NEW_GRIP_DIP * 0.5) * (loosened * loosened * calm);
+            pose[side.elbow()] += offset * 0.4;
+            pose[side.wrist()] += offset;
+            pose[side.hand()] += offset;
         }
     }
 }

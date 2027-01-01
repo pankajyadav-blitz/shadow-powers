@@ -37,6 +37,7 @@ const CERTAIN_BEND_METRES: f32 = 0.03;
 // Sines of the angles. A leg that points further sideways has no front for its knee.
 const WIDEST_LEG: f32 = 0.65;
 const MOST_BACKWARD_KNEE: f32 = 0.02;
+const FOOT_THICKNESS: f32 = 0.025;
 const BODY_THICKNESS: f32 = 0.05;
 const ELBOW_GUIDE: f32 = 0.15;
 const FOOT_SOLE_BELOW_TOE: f32 = 0.01;
@@ -632,10 +633,13 @@ impl FighterBody {
     }
 
     // How far the body must rise until hips, head, shoulders, elbows and knees rest on the ground instead of in it.
-    pub fn missing_height(&self, root_height: f32) -> f32 {
+    // A carried body swings its feet low past the thrower, so they do not count there.
+    pub fn missing_height(&self, root_height: f32, is_carried: bool) -> f32 {
         let [left, right] = &self.sides;
         let thick = [self.pelvis, self.head, left.upper_arm, right.upper_arm, left.forearm, right.forearm, left.calf, right.calf];
-        thick.iter().map(|&bone| BODY_THICKNESS - self.bone_positions[bone].y - root_height).fold(0.0, f32::max)
+        let thin = [left.foot, right.foot];
+        let missing = |bones: &[usize], thickness: f32| bones.iter().map(|&bone| thickness - self.bone_positions[bone].y - root_height).fold(0.0, f32::max);
+        missing(&thick, BODY_THICKNESS).max(if is_carried { 0.0 } else { missing(&thin, FOOT_THICKNESS) })
     }
 
     // How deep the middle of an elbow or knee is in the ground.

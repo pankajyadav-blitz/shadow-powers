@@ -5,8 +5,10 @@ mod arena;
 mod bundled_assets;
 mod canvas;
 mod cast;
+mod credits;
 mod effects;
 mod figures;
+mod finishes;
 mod full_screen;
 mod hud;
 mod interface;
@@ -71,7 +73,7 @@ fn main() {
             view::plugin,
             arena::plugin,
             warriors::plugin,
-            effects::plugin,
+            (effects::plugin, finishes::plugin),
             menus::plugin,
             hud::plugin,
             tags::plugin,

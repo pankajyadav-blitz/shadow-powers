@@ -43,7 +43,7 @@ const WATCHED_BONES: [&str; 11] = [
     "Bip01_L_Foot", "Bip01_R_Foot", "Bip01_L_Toe0",
 ];
 
-fn model_of(name: FighterName) -> &'static str {
+pub fn model_of(name: FighterName) -> &'static str {
     let model = match name {
         FighterName::Leo => "leo",
         FighterName::Kai => "kai",
@@ -75,12 +75,12 @@ fn model_of(name: FighterName) -> &'static str {
     if asset_file(&format!("warriors/{model}.glb")).exists() { model } else { "leo" }
 }
 
-struct PlacedBones {
-    positions: Vec<Vec3>,
+pub struct PlacedBones {
+    pub positions: Vec<Vec3>,
     turns: Vec<Quat>,
 }
 
-fn place_bones(puppet: &Puppet) -> PlacedBones {
+pub fn place_bones(puppet: &Puppet) -> PlacedBones {
     let (skeleton, frame) = (puppet.body.skeleton(), puppet.frame());
     let bone_count = skeleton.bones().len();
     let mut placed = PlacedBones { positions: vec![Vec3::ZERO; bone_count], turns: vec![Quat::IDENTITY; bone_count] };
@@ -334,7 +334,7 @@ impl Watcher {
 
     fn check_weapon(&mut self, puppet: &Puppet, view: &FighterView, context: &dyn Fn() -> String, findings: &mut Findings) {
         let style = puppet.weapon.style;
-        if let Some(weapon) = puppet.frame().weapons[0] {
+        if let Some(weapon) = puppet.frame().weapons[0].filter(|_| !puppet.weapon.is_dropped()) {
             let gap = weapon.translation.distance(puppet.points().hands[1]);
             findings.note("weapon away from the hand", gap, || format!("{:?} {}", view.state, context()));
         }

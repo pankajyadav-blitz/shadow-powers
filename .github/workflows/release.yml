@@ -11,6 +11,7 @@ on:
         default: false
 permissions:
   contents: write
+  actions: read
 env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
@@ -20,11 +21,45 @@ jobs:
     runs-on: windows-latest
     env:
       RUSTFLAGS: -C target-feature=+crt-static
+      HAS_SIGNING: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p shadow_powers
       - run: cp target/release/shadow_powers.exe ShadowPowers-windows.exe
+      - if: env.HAS_SIGNING == 'true'
+        id: version
+        shell: pwsh
+        run: |
+          $written = (Get-Item ShadowPowers-windows.exe).VersionInfo.ProductVersion
+          $expected = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq 'shadow_powers' }).version
+          if ($written -ne $expected) { throw "The file says version $written, Cargo.toml says $expected. Update icon/windows.rc and windows.res." }
+          "version=$written" >> $env:GITHUB_OUTPUT
+      - if: env.HAS_SIGNING == 'true'
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShadowPowers-unsigned
+          path: ShadowPowers-windows.exe
+          if-no-files-found: error
+      - if: env.HAS_SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+          wait-for-completion-timeout-in-seconds: 14400
+          output-artifact-directory: signed
+      - if: env.HAS_SIGNING == 'true'
+        shell: pwsh
+        run: |
+          $signature = Get-AuthenticodeSignature signed/ShadowPowers-windows.exe
+          if ($signature.Status -ne 'Valid') { throw "The signature is not good: $($signature.StatusMessage)" }
+          Move-Item signed/ShadowPowers-windows.exe ShadowPowers-windows.exe -Force
       - run: gh release upload "${{ inputs.tag }}" ShadowPowers-windows.exe --clobber
   linux:
     runs-on: ubuntu-22.04
@@ -35,7 +70,7 @@ jobs:
       - run: cargo test --release -p fight_core -p fight_net -p shadow_powers
       - run: cargo build --release -p shadow_powers
       - run: strip -o ShadowPowers-linux target/release/shadow_powers
-      - run: gh release upload "${{ inputs.tag }}" ShadowPowers-linux --clobber
+      - run: gh release upload "${{ inputs.tag }}" ShadowPowers-linux THIRD-PARTY-LICENSES.txt --clobber
   mac:
     runs-on: macos-latest
     steps:
