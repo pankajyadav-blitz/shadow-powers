@@ -14,8 +14,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use fight_core::players::TEAM_COUNT;
 use fight_core::{BotLevel, FighterChoice, FighterName, PLAYERS_MAXIMUM, Weapon, team_of};
-use fight_net::discovery::GAME_PORT;
-use fight_net::{BattleMode, NetStage, Occupant, PlayerProfile, local_addresses};
+use fight_net::{BattleMode, GAME_PORT, NetStage, Occupant, PlayerProfile, local_addresses};
 use std::f32::consts::FRAC_PI_2;
 use std::net::{IpAddr, SocketAddr};
 use std::ops::Range;
@@ -311,8 +310,9 @@ fn seat_choice(occupant: &Occupant) -> Option<FighterChoice> {
 fn describe_other_wifis(wifi: &Wifi, progress: &Progress) -> String {
     match &wifi.meeting_point {
         _ if !is_team_word_complete(&progress.team_word) => "Other Wi-Fis: type a team word first.".into(),
-        None => "Other Wi-Fis: not possible here, because this Wi-Fi has no IPv6.".into(),
+        None => "Other Wi-Fis: cannot be searched.".into(),
         Some(meeting_point) if !meeting_point.is_reachable() => "Other Wi-Fis: connecting…".into(),
+        Some(_) if wifi.far_address.is_none() => format!("Friends in this building with the team word {} are found. Other Wi-Fis: not possible here, because this one has no IPv6.", progress.team_word),
         Some(_) => format!("Other Wi-Fis: everybody with the team word {} is found.", progress.team_word),
     }
 }
@@ -377,6 +377,8 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
                         ", another version"
                     } else if !host.is_open {
                         ", full"
+                    } else if host.needs_word {
+                        ", team word"
                     } else {
                         ""
                     };
@@ -985,7 +987,7 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
             vec![
                 "Up to four friends. On the same Wi-Fi the games find each other.".into(),
                 "On different Wi-Fis too, once everybody has typed the same team word (6 letters or more). The game remembers it.".into(),
-                "If Windows asks, allow the game on private networks.".into(),
+                "With a team word nobody else can join your games. If Windows asks about the network, allow the game.".into(),
             ],
             "Arrow keys to choose, Enter to pick, Esc to go back",
         ),
@@ -1031,13 +1033,16 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
                         details.push(describe_other_wifis(wifi, progress));
                         let addresses: Vec<String> = local_addresses()
                             .iter()
-                            .map(|address| match game.announced_port() {
+                            .map(|address| match game.port() {
                                 Some(port) if port != GAME_PORT => format!("{address}:{port}"),
                                 _ => address.to_string(),
                             })
                             .collect();
                         details.push(format!("Your address: {}", addresses.join("  or  ")));
                     }
+                }
+                if game.is_protected_by_word() {
+                    details.push("Only friends with the team word can join.".into());
                 }
                 details.push(format!("Arena: {}", ARENAS[usize::from(game.arena()).min(ARENAS.len() - 1)].name));
             }

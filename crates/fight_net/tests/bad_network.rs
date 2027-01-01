@@ -94,6 +94,7 @@ impl Party {
             random_profile("Host", &mut random),
             2,
             mode,
+            None,
             random.next_u64(),
         );
         let mut party = Self {
@@ -112,8 +113,9 @@ impl Party {
         self.addresses_given += 1;
         let guest = NetGame::join(
             self.network.socket(address(self.addresses_given)),
-            address(1),
+            address(1).into(),
             random_profile(&format!("Guest {}", self.addresses_given), &mut self.random),
+            None,
             self.random.next_u64(),
         );
         self.machines
@@ -1153,13 +1155,14 @@ fn joining_nobody_fails_clearly() {
     let mut joiner = Machine::new(
         NetGame::join(
             network.socket(address(2)),
-            address(1),
+            address(1).into(),
             random_profile("Lonely", &mut random),
+            None,
             1,
         ),
         1,
     );
-    while network.now() < Duration::from_secs(5) {
+    while network.now() < Duration::from_secs(7) {
         network.pass_time(FRAME);
         joiner.run_frame(network.now());
     }
