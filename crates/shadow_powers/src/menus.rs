@@ -17,6 +17,7 @@ use fight_net::discovery::GAME_PORT;
 use fight_net::{BattleMode, NetStage, Occupant, PlayerProfile, local_addresses};
 use std::f32::consts::FRAC_PI_2;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::Range;
 
 const FIGHTING_TIPS: [&str; 7] = [
     "Head hits hurt most, leg hits hurt less but slow the opponent down.",
@@ -349,7 +350,8 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
                     "Locked"
                 };
                 format!(
-                    "{mark}   {}{}",
+                    "{}   {mark}   {}{}",
+                    index + 1,
                     describe_fighter(fight.opponent).name,
                     if fight.is_guardian { ", guardian" } else { "" }
                 )
@@ -900,6 +902,16 @@ fn arrange_stage(menu: Res<Menu>, room: Res<FightRoom>, wifi: Res<Wifi>, mut sta
     }
 }
 
+/// The story is longer than the screen is high.
+fn rows_shown(screen: &Screen, row_count: usize, chosen: usize) -> Range<usize> {
+    const STORY_ROWS_SHOWN: usize = 12;
+    if !matches!(screen, Screen::StoryMap) {
+        return 0..row_count;
+    }
+    let first = chosen.saturating_sub(STORY_ROWS_SHOWN / 2).min(row_count.saturating_sub(STORY_ROWS_SHOWN));
+    first..(first + STORY_ROWS_SHOWN).min(row_count)
+}
+
 fn columns_of(screen: &Screen, row_count: usize) -> u16 {
     match (screen, row_count) {
         (Screen::Choosing { .. }, 13..) => 3,
@@ -922,7 +934,11 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
             };
             (
                 "The Last Lantern".into(),
-                vec![format!("{}, {} level", ARENAS[fight.arena].name, level_label(fight.level)), next.into()],
+                vec![
+                    format!("Fight {} of {}, won {}", menu.row + 1, STORY_FIGHTS.len(), progress.fights_won),
+                    format!("{}, {} level", ARENAS[fight.arena].name, level_label(fight.level)),
+                    next.into(),
+                ],
                 choose,
             )
         }
@@ -1194,7 +1210,7 @@ fn draw_menu(
                             ..default()
                         })
                         .with_children(|list| {
-                            for (index, row) in rows.iter().enumerate() {
+                            for index in rows_shown(screen, rows.len(), menu.row) {
                                 let is_chosen = index == menu.row;
                                 let is_locked = menu.is_locked(index, is_host, &progress) || (matches!(screen, Screen::StoryMap) && index > progress.fights_won);
                                 let color = if is_locked {
@@ -1204,7 +1220,13 @@ fn draw_menu(
                                 } else {
                                     SOFT
                                 };
-                                let size = if rows.len() > 12 { 2.9 } else { 3.6 };
+                                let size = if rows.len() > 24 {
+                                    2.7
+                                } else if rows.len() > 12 {
+                                    2.9
+                                } else {
+                                    3.6
+                                };
                                 list.spawn((
                                     Node {
                                         padding: UiRect::axes(vw(1.2), vh(0.5)),
@@ -1214,7 +1236,7 @@ fn draw_menu(
                                     BackgroundColor(if is_chosen { ACCENT.with_alpha(0.3) } else { PANEL.with_alpha(0.34) }),
                                     BorderColor::all(if is_chosen { ACCENT } else { Color::NONE }),
                                 ))
-                                .with_child(fonts.words(row.clone(), size, color));
+                                .with_child(fonts.words(rows[index].clone(), size, color));
                             }
                         });
                         page.spawn(fonts.words(hint, 2.4, SOFT));
