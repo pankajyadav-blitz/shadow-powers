@@ -4,7 +4,7 @@ use std::sync::Arc;
 use fight_core::{FighterName, FighterState, HitZone, StrikeKind, Weapon};
 use glam::{Quat, Vec3, vec3};
 
-use crate::body::{FighterBody, PoseOptions, Region};
+use crate::body::{FighterBody, PoseOptions, Region, Suddenness};
 use crate::choreography::{Airborne, Moment, compose_pose, join_hands};
 use crate::cloth::{ClothMotion, ClothStrip, strips_worn_by};
 use crate::error::MotionError;
@@ -738,6 +738,16 @@ impl Puppet {
             self.hold_opponent(grips, root_turn);
         }
         self.body.keep_knees_forward();
+        let suddenness = match view.state {
+            FighterState::Stunned | FighterState::Fallen if self.since_new_action < NEW_ACTION_SECONDS => Suddenness::Interrupted,
+            _ if self.since_new_action < NEW_ACTION_SECONDS => Suddenness::NewAction,
+            FighterState::Strike | FighterState::Tossing | FighterState::Dodging | FighterState::Throwing | FighterState::Held | FighterState::Protecting => Suddenness::Intended,
+            _ => Suddenness::Unexpected,
+        };
+        let has_moved_an_arm = self.body.pace_limbs(root_turn, self.above_fight, self.above_fight - self.root.y, self.footwork.planted_feet(), suddenness, timing.seconds);
+        if has_moved_an_arm {
+            self.hold_above_ground(root_turn);
+        }
         self.body.notice_limb_lines(root_turn, timing.seconds);
         self.holds_with_second_hand = self.both_hands.position > 0.98 && self.second_hand_gap(root_turn).is_some_and(|gap| gap.length() < LARGEST_LOOSE_GRIP);
         self.keep_joints_above_ground(timing.seconds);

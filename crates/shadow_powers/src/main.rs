@@ -15,6 +15,7 @@ mod progress;
 mod rehearsal;
 mod session;
 mod sounds;
+mod trouble;
 mod story;
 mod view;
 mod ward_effects;
@@ -26,6 +27,7 @@ use bevy::winit::{UpdateMode, WinitSettings};
 use std::time::Duration;
 
 fn main() {
+    trouble::show_trouble_in_a_window();
     let window = Window {
         title: "Shadow Powers".into(),
         resolution: WindowResolution::new(1280, 720),

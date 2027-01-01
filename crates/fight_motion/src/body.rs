@@ -6,6 +6,7 @@ use glam::{Mat3, Quat, Vec3};
 use crate::error::MotionError;
 use crate::filters::smooth;
 use crate::joints::{Joint, Pose, Side};
+use crate::limb_pace::{Haste, LARGEST_ASKED_CHANGE, LimbPace, LimbRoom, UNSEEN_CHANGE};
 use crate::limb_reach::{LEG_LENGTH, bend_limb, softly_reached};
 use crate::settling::{LimbTurn, MotionLimits};
 use crate::skeleton::Skeleton;
@@ -26,6 +27,7 @@ const FOLDED_ARM: f32 = 0.24;
 const CLOSEST_GRIP: f32 = 0.28;
 const LED_AROUND_WITHIN: f32 = 0.38;
 const LED_AROUND_BY: f32 = 0.3;
+const LONGEST_SHOWN_STRETCH: f32 = 0.995;
 const CLOSEST_ANKLE: f32 = 0.36;
 const SWIVEL_RATE: f32 = 28.0;
 const SWIVEL_ACCELERATION: f32 = 280.0;
@@ -62,6 +64,16 @@ const REGION_COUNT: usize = 14;
 const TRUNK: [Region; 4] = [Region::Pelvis, Region::Middle, Region::Chest, Region::Head];
 
 // What the rest of the body follows from.
+// How a frame may ask limbs for a jump.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Suddenness {
+    // A blow or a roll is as fast as it wants.
+    Intended,
+    Unexpected,
+    NewAction,
+    Interrupted,
+}
+
 #[derive(Clone, Copy)]
 pub struct BodyShape {
     pub pelvis: Vec3,
@@ -154,6 +166,7 @@ pub struct FighterBody {
     bends: [LimbBend; 4],
     // Both arms, then both legs.
     limb_lines: [Option<LimbLine>; 4],
+    paces: [LimbPace; 4],
     pub pelvis_position: Vec3,
     pub bone_positions: Vec<Vec3>,
     pub bone_turns: Vec<Quat>,
@@ -275,6 +288,7 @@ impl FighterBody {
             regions: [Quat::IDENTITY; REGION_COUNT],
             bends: [LimbBend::default(); 4],
             limb_lines: [None; 4],
+            paces: [LimbPace::default(); 4],
             pelvis_position: pelvis_bone.world_translation,
             bone_positions: bones.iter().map(|bone| bone.world_translation).collect(),
             bone_turns: bones.iter().map(|bone| bone.world_rotation).collect(),
@@ -513,6 +527,58 @@ impl FighterBody {
         }
     }
 
+    // Keeps elbows, hands, knees and feet from changing their speed at once. A planted foot stays where it is.
+    // Tells whether an arm is shown elsewhere than asked.
+    pub fn pace_limbs(&mut self, root_turn: Quat, above_fight: f32, floor: f32, planted: [bool; 2], suddenness: Suddenness, seconds: f32) -> bool {
+        let mut has_moved_an_arm = false;
+        let placed = |point: Vec3| root_turn * point + Vec3::Y * above_fight;
+        let leftward = root_turn * self.region(Region::Pelvis) * Vec3::X;
+        for side in Side::BOTH {
+            let index = side.index();
+            let bones = &self.sides[index];
+            let [shoulder, elbow, hip, knee, ankle] = [bones.upper_arm, bones.forearm, bones.thigh, bones.calf, bones.foot].map(|bone| placed(self.bone_positions[bone]));
+            let arm = [elbow, placed(self.grip_position(side))];
+            let leg = [knee, ankle];
+            let (haste, allowed_change) = match suddenness {
+                Suddenness::Interrupted => (Haste::Surprised, Some(0.0)),
+                Suddenness::NewAction => (Haste::Surprised, Some(UNSEEN_CHANGE)),
+                Suddenness::Unexpected => (Haste::Calm, Some(LARGEST_ASKED_CHANGE)),
+                Suddenness::Intended => (Haste::Hurried, None),
+            };
+            for (limb, asked) in [(index, arm), (2 + index, leg)] {
+                let pace = &self.paces[limb];
+                if (haste == Haste::Calm && pace.has_to_rush(asked, seconds)) || allowed_change.is_some_and(|allowed| pace.has_to_jump(asked, allowed, seconds)) {
+                    self.paces[limb].start_catching_up();
+                }
+            }
+            let ankle_on_ground = floor + self.toe_height + ankle.y - placed(self.toe_position(side)).y;
+            let arm_room = LimbRoom { upper: self.upper_arm_length, lower: self.grip_from_elbow[index].length(), shortest: FOLDED_ARM, longest: self.arm_reach(side) * LONGEST_SHOWN_STRETCH, floor: (floor + BODY_THICKNESS).min(placed(self.grip_position(side)).y) };
+            let leg_room = LimbRoom { upper: self.thigh_length, lower: self.calf_length, shortest: CLOSEST_ANKLE, longest: self.leg_length() * LONGEST_SHOWN_STRETCH, floor: self.paces[2 + index].lifted_floor(ankle_on_ground.min(ankle.y), ankle, seconds) };
+            let forward = |joints: [Vec3; 3]| joints[0] + forward_turn(joints, leftward).unwrap_or(Quat::IDENTITY) * (joints[1] - joints[0]);
+            let shown_arm = self.paces[index].follow(shoulder, arm, &arm_room, haste, false, |joints| joints[1], seconds);
+            let shown_leg = self.paces[2 + index].follow(hip, leg, &leg_room, haste, planted[index], forward, seconds);
+            let turned_back = root_turn.inverse();
+            let frames = |start: Vec3, asked: [Vec3; 2], [middle, end]: [Vec3; 2]| {
+                let hinge_of = |middle: Vec3, end: Vec3| (middle - start).cross(end - middle);
+                let hinge = hinge_of(middle, end).try_normalize().unwrap_or_else(|| hinge_of(asked[0], asked[1]));
+                [limb_frame(middle - start, hinge), limb_frame(end - middle, hinge)].map(|frame| turned_back * frame)
+            };
+            has_moved_an_arm |= shown_arm.is_some();
+            if let Some(shown) = shown_arm {
+                let [upper, lower] = frames(shoulder, arm, shown);
+                self.regions[Region::upper_arm(side) as usize] = (upper * self.arms[index].upper_inverse).normalize();
+                self.regions[Region::forearm(side) as usize] = (lower * self.grip_inverse[index]).normalize();
+            }
+            if let Some(shown) = shown_leg {
+                let [upper, lower] = frames(hip, leg, shown);
+                self.regions[Region::thigh(side) as usize] = (upper * self.legs[index].upper_inverse).normalize();
+                self.regions[Region::calf(side) as usize] = (lower * self.legs[index].lower_inverse).normalize();
+            }
+        }
+        self.place_bones();
+        has_moved_an_arm
+    }
+
     // Has to know how arms and legs are shown at last.
     pub fn notice_limb_lines(&mut self, root_turn: Quat, seconds: f32) {
         for side in Side::BOTH {
@@ -530,6 +596,7 @@ impl FighterBody {
 
     pub fn forget_turning(&mut self) {
         self.limb_lines = [None; 4];
+        self.paces = [LimbPace::default(); 4];
         self.bends = [LimbBend::default(); 4];
     }
 

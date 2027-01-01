@@ -11,6 +11,7 @@ mod gait;
 mod gestures;
 mod held_weapon;
 mod joints;
+mod limb_pace;
 mod limb_reach;
 mod moves;
 mod nunchaku;
