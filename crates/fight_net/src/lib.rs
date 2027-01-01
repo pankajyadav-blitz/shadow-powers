@@ -9,6 +9,7 @@ mod meeting_point;
 mod neighbourhood;
 pub mod net_game;
 mod notice_board;
+mod releases;
 mod packet;
 mod rate_limit;
 mod rollback;
@@ -28,6 +29,7 @@ pub use net_game::{
     AdvanceOutcome, JoinFailure, NetEvent, NetGame, NetStage, NetStatus, PlayerProfile, random_seed,
 };
 pub use notice_board::{InternetBoard, NoticeBoard};
+pub use releases::newest_released_version;
 pub use socket::{PacketSocket, UdpPacketSocket};
 pub use team_word::{JoinKey, TEAM_WORD_LENGTH_MINIMUM, TeamSecret};
 pub use version::GameVersion;

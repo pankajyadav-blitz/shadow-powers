@@ -90,7 +90,7 @@ impl Drop for InternetBoard {
 
 // The suggested library needs a large C build on every system, and the notices are encrypted already.
 #[expect(deprecated)]
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     let encryption = TlsConfig::builder()
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .build();
