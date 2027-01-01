@@ -1,5 +1,6 @@
 //! What a blow does to the body that takes it, and what goes on hurting afterwards.
 
+use super::recordings::lay_over;
 use super::tape::{BELL, Band, GLASS, Grains, PLATE, STEEL, Tape, struck, swell};
 use super::weapons::{crunch, squelch, whoosh};
 use fight_core::HitZone;
@@ -25,7 +26,7 @@ impl Ailment {
     pub const ALL: [Self; 6] = [Self::Burning, Self::Frozen, Self::Thawed, Self::Poisoned, Self::Bleeding, Self::Slowed];
 }
 
-/// The layer under every weapon: a head cracks, a body booms, legs slap.
+/// The layer under every weapon: a head cracks, a body booms, legs slap, and a real blow gives all of them their weight.
 pub fn body_sound(zone: HitZone, pain: Pain, variant: u8) -> Tape {
     let (size, length) = match pain {
         Pain::Small => (0.55, 0.11),
@@ -52,7 +53,14 @@ pub fn body_sound(zone: HitZone, pain: Pain, variant: u8) -> Tape {
             tape.hiss(struck(0.3, 0.09).at(0.03), 420.0, 240.0, Band::Around(1.2));
         }
     }
+    let (recorded_zone, recorded_share) = match zone {
+        HitZone::Head => ("head", 0.9),
+        HitZone::Body => ("body", 1.0),
+        HitZone::Legs => ("legs", 0.8),
+    };
+    lay_over(&mut tape, &format!("blows/{recorded_zone}_{variant}"), recorded_share);
     if pain == Pain::Big {
+        lay_over(&mut tape, &format!("blows/heavy_{variant}"), 0.9);
         tape.thump(struck(1.5, 0.45), 92.0 * pitch, 36.0, 0.05);
         tape.hiss(struck(0.9, 0.22), 420.0, 70.0, Band::Low);
         tape.hiss(struck(1.1, 0.12), 640.0, 250.0, Band::Around(1.4));
@@ -79,6 +87,7 @@ pub fn parry_sound(variant: u8) -> Tape {
     tape.hiss(struck(1.0, 0.03), 6000.0, 3500.0, Band::High);
     tape.hiss(swell(0.4, 0.05, 0.3).at(0.02), 3800.0, 7600.0, Band::Around(4.0));
     tape.thump(struck(0.5, 0.09), 300.0, 120.0, 0.012);
+    lay_over(&mut tape, &format!("blows/clash_{variant}"), 0.6);
     tape
 }
 

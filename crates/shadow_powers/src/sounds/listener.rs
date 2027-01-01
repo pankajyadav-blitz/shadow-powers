@@ -1,5 +1,6 @@
 //! Turns what happens in a fight into sounds: who shouts, what lands, who falls, and how dangerous it gets.
 
+use super::announcer::Announcement;
 use super::board::{Play, SoundBoard};
 use super::cue::Cue;
 use super::damage::{Ailment, Pain};
@@ -112,6 +113,10 @@ fn is_decided(fight: &Match, loser: usize) -> bool {
     fight.fighters().iter().filter(|fighter| team_of(fighter.player) == team_of(loser)).all(Fighter::is_defeated)
 }
 
+fn announce(announcement: Announcement, after_seconds: f32, board: &mut SoundBoard) {
+    board.play(Play::new(Cue::Announcer(announcement)).close().after(after_seconds));
+}
+
 impl FightListener {
     pub fn hear(&mut self, scene: &Scene, board: &mut SoundBoard) {
         for memory in &mut self.memories {
@@ -164,15 +169,25 @@ impl FightListener {
         let fighters = scene.fight.fighters();
         let floor = scene.ambience.floor();
         match moment {
-            FightEvent::RoundStarted { .. } => {
+            FightEvent::RoundStarted { round, is_sudden_death } => {
                 self.memories = Default::default();
                 board.play(Play::new(Cue::Phrase(Phrase::RoundBegins)));
+                announce(if is_sudden_death { Announcement::SuddenDeath } else { Announcement::Round(round) }, 0.08, board);
             }
-            FightEvent::FightStarted => board.play(Play::new(Cue::Phrase(Phrase::FightBegins))),
-            FightEvent::RoundEnded(outcome) => self.hear_round_end(scene, outcome.winner, board),
+            FightEvent::FightStarted => {
+                board.play(Play::new(Cue::Phrase(Phrase::FightBegins)));
+                announce(Announcement::Fight, 0.0, board);
+            }
+            FightEvent::RoundEnded(outcome) => {
+                if !outcome.is_knockout {
+                    announce(if outcome.winner.is_some() { Announcement::Time } else { Announcement::Draw }, 0.0, board);
+                }
+                self.hear_round_end(scene, outcome.winner, board);
+            }
             FightEvent::MatchEnded { winner, .. } => {
-                let phrase = if winner == team_of(scene.local_player) { Phrase::MatchWon } else { Phrase::MatchLost };
+                let (phrase, announcement) = if winner == team_of(scene.local_player) { (Phrase::MatchWon, Announcement::YouWin) } else { (Phrase::MatchLost, Announcement::YouLose) };
                 board.play(Play::new(Cue::Phrase(phrase)).louder(2.0).close());
+                announce(announcement, 0.35, board);
             }
             FightEvent::Jumped { player } => {
                 board.play(Play::new(Cue::Jump).at(feet_of(&fighters[player])));

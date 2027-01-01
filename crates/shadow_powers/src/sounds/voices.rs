@@ -1,6 +1,8 @@
-//! Breaths, shouts and cries without words: a throat that opens and closes, and a mouth that shapes what comes out of it.
+//! Breaths, shouts and cries without words: recorded people, and for a missing recording a throat that opens and closes and a mouth that shapes what comes out of it.
 
+use super::recordings::recording;
 use super::tape::{Band, RATE, Sieve, Tape, along, samples_in, struck, swell};
+use crate::cast::describe_fighter;
 use fight_core::FighterName;
 use std::f32::consts::{PI, TAU};
 
@@ -30,6 +32,19 @@ impl Utterance {
             Self::Strike | Self::Hurt => 3,
             Self::Shout | Self::BadlyHurt => 2,
             Self::Cast | Self::Effort | Self::Death | Self::Victory => 1,
+        }
+    }
+
+    fn file_word(self) -> &'static str {
+        match self {
+            Self::Strike => "strike",
+            Self::Shout => "shout",
+            Self::Cast => "cast",
+            Self::Effort => "effort",
+            Self::Hurt => "hurt",
+            Self::BadlyHurt => "badly_hurt",
+            Self::Death => "death",
+            Self::Victory => "victory",
         }
     }
 }
@@ -440,7 +455,15 @@ fn make_strange(tape: &mut Tape, throat: &Throat, gesture: &Gesture) {
     }
 }
 
+pub fn recorded_voice(fighter: FighterName, utterance: Utterance, variant: u8) -> Option<Tape> {
+    recording(&format!("voices/{}_{}_{variant}", describe_fighter(fighter).name.to_lowercase(), utterance.file_word()))
+}
+
 pub fn voice_sound(fighter: FighterName, utterance: Utterance, variant: u8) -> Tape {
+    recorded_voice(fighter, utterance, variant).unwrap_or_else(|| made_voice(fighter, utterance, variant))
+}
+
+fn made_voice(fighter: FighterName, utterance: Utterance, variant: u8) -> Tape {
     let throat = throat_of(fighter);
     let is_calm = throat.push < 0.65;
     let mut gesture = gesture(utterance, if utterance == Utterance::Death && is_calm { LAST_BREATH } else { variant });

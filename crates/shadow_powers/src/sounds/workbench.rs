@@ -1,5 +1,6 @@
 //! Checks every sound without ears, and writes them to files so people can listen: see `write_all_sounds`.
 
+use super::announcer::{Announcement, announcement_sound};
 use super::board::{Ear, Preparation, SoundBoard};
 use super::cue::Cue;
 use super::damage::{Ailment, Pain};
@@ -10,8 +11,11 @@ use super::life::{Ambience, Floor};
 use super::listener::{Downfall, FightListener, Scene};
 use super::mixer::{BLOCK_FRAMES, Frame, Mixer, Start};
 use super::music::Music;
-use super::tape::{Clip, RATE, SAMPLES_PER_SECOND, decibels};
+use super::recordings::recording;
+use super::tape::{Band, Clip, RATE, SAMPLES_PER_SECOND, Sieve, Tape, decibels};
+use super::voices::{Utterance, recorded_voice, voice_sound};
 use super::weapons::Force;
+use crate::bundled_assets::BUNDLED_FILES;
 use crate::effects::place_of;
 use bevy::math::Vec3;
 use fight_core::{Bot, BotLevel, FightEvent, FighterChoice, FighterName, FighterState, HitZone, Match, MatchPhase, MatchSetup, PowerKind, Weapon};
@@ -119,6 +123,98 @@ fn wait_for(library: &Library) {
         std::thread::sleep(Duration::from_millis(5));
     }
     std::thread::sleep(Duration::from_millis(400));
+}
+
+const LOUDNESS_MAY_DIFFER_DECIBELS: f32 = 2.0;
+const VOICE_STARTS_WITHIN_SECONDS: f32 = 0.02;
+
+fn voices_of(fighter: FighterName) -> Vec<(Utterance, u8)> {
+    Cue::of_warrior(fighter, Weapon::Fists, Floor::Stone)
+        .into_iter()
+        .filter_map(|cue| if let Cue::Voice(_, utterance) = cue { Some(utterance) } else { None })
+        .flat_map(|utterance| (0..utterance.variants()).map(move |variant| (utterance, variant)))
+        .collect()
+}
+
+/// The loudest tenth of a second of the clip as it is played, weighted like broadcasters do.
+fn heard_decibels(clip: &Clip) -> f32 {
+    let (mut deep, mut sharp) = (Sieve::default(), Sieve::default());
+    // A sieve counts samples at the speed of a tape, and the clip is slower.
+    let faster = RATE / clip.samples_per_second as f32;
+    deep.tune(60.0 * faster, 0.707);
+    sharp.tune(1500.0 * faster, 0.707);
+    let squares: Vec<f32> = clip
+        .samples
+        .iter()
+        .map(|sample| {
+            let clear = deep.pass(height(*sample) * clip.volume, Band::High);
+            (clear + 0.585 * sharp.pass(clear, Band::High)).powi(2)
+        })
+        .collect();
+    let window = (clip.samples_per_second as usize / 10).min(squares.len());
+    let loudest = squares.windows(window).step_by(50).map(|moment| moment.iter().sum::<f32>()).fold(0.0, f32::max);
+    10.0 * (loudest / window as f32).log10()
+}
+
+#[test]
+fn every_fighter_and_the_announcer_have_all_their_recordings() {
+    for fighter in FighterName::ALL {
+        let voices = voices_of(fighter);
+        assert_eq!(voices.len(), Utterance::ALL.into_iter().map(|utterance| usize::from(utterance.variants())).sum::<usize>());
+        for (utterance, variant) in voices {
+            assert!(recorded_voice(fighter, utterance, variant).is_some(), "{fighter:?} has no recorded {utterance:?} {variant}");
+        }
+    }
+    for announcement in Announcement::ALL {
+        assert!(announcement_sound(announcement).peak() > 0.1, "{announcement:?} is not recorded");
+    }
+}
+
+#[test]
+fn every_recording_opens_and_never_clips() {
+    let names: Vec<&str> = BUNDLED_FILES.iter().filter_map(|(file, _)| file.strip_prefix("sounds/")?.strip_suffix(".ogg")).collect();
+    assert!(names.len() > 26 * 14);
+    for name in names {
+        let tape: Tape = recording(name).unwrap_or_else(|| panic!("{name} does not open"));
+        assert!((0.2..1.0).contains(&tape.peak()), "{name} reaches {}", tape.peak());
+        assert!((0.1..3.0).contains(&tape.seconds()), "{name} lasts {} s", tape.seconds());
+    }
+}
+
+#[test]
+fn all_voices_are_equally_loud_and_start_at_once() {
+    let mut loudness: Vec<(f32, String)> = Vec::new();
+    for fighter in FighterName::ALL {
+        for (utterance, variant) in voices_of(fighter) {
+            let clip = Cue::Voice(fighter, utterance).record(variant);
+            loudness.push((heard_decibels(&clip), format!("{fighter:?} {utterance:?} {variant}")));
+            let start = clip.samples.iter().position(|sample| height(*sample).abs() > 0.1).expect("a voice") as f32 / clip.samples_per_second as f32;
+            assert!(start < VOICE_STARTS_WITHIN_SECONDS, "{fighter:?} {utterance:?} {variant} starts after {start} s");
+        }
+    }
+    loudness.sort_by(|one, other| one.0.total_cmp(&other.0));
+    let middle = loudness[loudness.len() / 2].0;
+    for (decibels, name) in &loudness {
+        assert!((decibels - middle).abs() < LOUDNESS_MAY_DIFFER_DECIBELS, "{name} is {decibels} dB loud, the others {middle}");
+    }
+}
+
+#[test]
+fn no_two_fighters_have_the_same_voice() {
+    let files: Vec<&[u8]> = BUNDLED_FILES.iter().filter(|(file, _)| file.starts_with("sounds/voices/")).map(|(_, bytes)| *bytes).collect();
+    assert_eq!(files.iter().collect::<HashSet<_>>().len(), files.len());
+    for utterance in Utterance::ALL {
+        let pictures: Vec<(FighterName, Vec<f32>)> = FighterName::ALL
+            .into_iter()
+            .flat_map(|fighter| (0..utterance.variants()).map(move |variant| (fighter, picture_of(&voice_sound(fighter, utterance, variant).into_small_clip()))))
+            .collect();
+        for (one, (fighter, first)) in pictures.iter().enumerate() {
+            for (other, second) in pictures.iter().skip(one + 1).filter(|(other, _)| other != fighter) {
+                let likeness: f32 = first.iter().zip(second).map(|(first, second)| first * second).sum();
+                assert!(likeness < 0.985, "{utterance:?} of {fighter:?} sounds like {other:?}: {likeness}");
+            }
+        }
+    }
 }
 
 /// Plays a whole match between two computers through the real listener and the real mixer.
