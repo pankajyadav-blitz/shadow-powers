@@ -20,7 +20,8 @@ use std::time::Duration;
 const APPROACH_TICKS: usize = 24;
 const GAP_BETWEEN_GLIMPSES_SECONDS: f32 = 0.11;
 const MASHED_KEY_COUNT: usize = 15;
-const KEYS: [(&str, KeyCode); 26] = [
+const KEYS: [(&str, KeyCode); 27] = [
+    ("F", KeyCode::KeyF),
     ("A", KeyCode::KeyA),
     ("D", KeyCode::KeyD),
     ("E", KeyCode::KeyE),
@@ -196,10 +197,10 @@ fn follow_plan(
             let presses: usize = detail.parse().expect("a number of presses");
             plan.seed = plan.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             let roll = (plan.seed >> 40) as usize;
-            // The title is left on purpose, because its last row quits the game.
+            // Home is left on purpose, because its last row quits the game.
             let keys: &[&str] = match menu.screen {
-                Screen::Title => [&["J"] as &[&str], &["S", "J"], &["S", "S", "J"]][roll % 3],
-                _ => &[["J", "J", "J", "Enter", "Escape", "W", "A", "S", "S", "D", "D", "Tab", "Backspace", "K"][roll % 14]],
+                Screen::Home => [&["J"] as &[&str], &["S", "J"], &["S", "S", "J"], &["E"], &["S", "S", "S", "J"], &["S", "S", "S", "S", "J"]][roll % 6],
+                _ => &[["J", "J", "J", "Enter", "Escape", "W", "A", "S", "S", "D", "D", "Tab", "Backspace", "K", "E", "F"][roll % 16]],
             };
             if presses % 100 == 0 {
                 println!("ok   {presses} presses left, on {:?}", menu.screen);

@@ -26,9 +26,6 @@ const MENU_VIEW_DEGREES: f32 = 33.0;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Framing {
     Title,
-    OneWarrior,
-    Weapon,
-    Wide,
     Fight,
 }
 
@@ -219,10 +216,7 @@ fn follow_action(
                 None => watched,
             }
         }
-        (Framing::OneWarrior, _) => (Vec3::new(0.75, 1.25, 4.4), Vec3::new(0.62, 1.02, 0.0)),
-        (Framing::Weapon, _) => (Vec3::new(0.7, 1.25, 3.9), Vec3::new(0.6, 1.02, 0.0)),
         (Framing::Fight, None) => (Vec3::new(0.0, 1.2, 5.0), Vec3::new(0.0, 1.02, 0.0)),
-        (Framing::Wide, _) => (Vec3::new((clock * 0.3).sin() * 0.7 + 0.5, 1.2, 6.4), Vec3::new(0.5, 1.02, 0.0)),
         (Framing::Title, _) => (Vec3::new((clock * 0.12).sin() * 0.9 - 0.3, 1.15, 5.6), Vec3::new(-0.3, 1.2, 0.0)),
     };
     let blend = if has_just_begun { 1.0 } else { 1.0 - (-quickness * seconds).exp() };

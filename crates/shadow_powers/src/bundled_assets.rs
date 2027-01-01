@@ -34,3 +34,7 @@ pub fn bundled_bytes(name: &str) -> &'static [u8] {
         .map(|(_, bytes)| *bytes)
         .unwrap_or_else(|| panic!("{name} is not bundled with the game"))
 }
+
+pub fn is_bundled(name: &str) -> bool {
+    BUNDLED_FILES.iter().any(|(file, _)| *file == name)
+}

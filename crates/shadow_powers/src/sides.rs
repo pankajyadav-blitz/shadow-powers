@@ -1,3 +1,4 @@
+use crate::menus::pieces::{ENEMY, TEAM_MATE, YOU};
 use crate::session::Session;
 use bevy::prelude::*;
 use fight_core::team_of;
@@ -34,12 +35,20 @@ impl Role {
         }
     }
 
-    pub fn words(self) -> &'static str {
+    /// The same colours, lighter, for words on dark ground.
+    pub fn ink(self) -> u32 {
         match self {
-            Self::You => "YOU",
-            Self::Friend => "FRIEND",
-            Self::Target => "TARGET",
-            Self::Opponent => "",
+            Self::You => YOU,
+            Self::Friend => TEAM_MATE,
+            Self::Target | Self::Opponent => ENEMY,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::You => "You",
+            Self::Friend => "Team mate",
+            Self::Target | Self::Opponent => "Enemy",
         }
     }
 }

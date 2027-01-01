@@ -5116,6 +5116,7 @@ dependencies = [
  "fight_net",
  "libc",
  "serde_json",
+ "ttf-parser",
  "wgpu-types",
  "winit",
 ]

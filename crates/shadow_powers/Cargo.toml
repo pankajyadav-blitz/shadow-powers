@@ -19,6 +19,7 @@ fight_core = { path = "../fight_core" }
 fight_motion = { path = "../fight_motion" }
 fight_net = { path = "../fight_net" }
 serde_json = "1"
+ttf-parser = "0.25"
 winit = { version = "0.30", default-features = false }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]

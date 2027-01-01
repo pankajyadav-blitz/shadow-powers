@@ -3,6 +3,7 @@
 mod app_icon;
 mod arena;
 mod bundled_assets;
+mod calm;
 mod canvas;
 mod cast;
 mod compact_pictures;
@@ -28,6 +29,7 @@ mod sounds;
 mod trouble;
 mod story;
 mod tags;
+mod updates;
 mod view;
 mod ward_effects;
 mod warriors;
@@ -55,7 +57,7 @@ fn main() {
     give_large_blocks_back();
     trouble::show_trouble_in_a_window();
     let window = Window {
-        title: "Shadow Powers".into(),
+        title: "Rise of Fighters".into(),
         // Linux finds the icon of the app by this name.
         name: Some("shadow-powers".into()),
         resolution: WindowResolution::new(full_screen::WINDOW_WIDTH, full_screen::WINDOW_HEIGHT),
@@ -93,7 +95,7 @@ fn main() {
             arena::plugin,
             warriors::plugin,
             (effects::plugin, finishes::plugin),
-            menus::plugin,
+            (calm::plugin, updates::plugin, menus::plugin),
             hud::plugin,
             tags::plugin,
         ))

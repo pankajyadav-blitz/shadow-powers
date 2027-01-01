@@ -1,10 +1,13 @@
 use crate::cast::describe_fighter;
-use crate::interface::{Fonts, LIGHT, PANEL, SOFT, full_screen};
-use crate::menus::{Menu, Screen};
+use crate::interface::{Fonts, LIGHT, SOFT, full_screen};
+use crate::menus::Menu;
+use crate::menus::easel::{Easel, Spot, Stroke};
+use crate::menus::painting::hue;
+use crate::menus::pieces::{HEADING, Ink, Page, Sight, Studio, TEXT};
 use crate::picture::WorldCamera;
 use crate::progress::NAME_LENGTH_MAXIMUM;
 use crate::session::{FightRoom, Session};
-use crate::sides::{Role, TARGET_MARK, role_of};
+use crate::sides::{Role, role_of};
 use crate::warriors::WarriorStage;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
@@ -21,22 +24,15 @@ const HEAVY_DAMAGE: f32 = 11.0;
 const HEALING_PAUSE_SECONDS: f32 = 0.4;
 const MOST_HEALED_AT_ONCE_MILLI: i32 = 12_000;
 const WEAK_HEALTH_SHARE: f32 = 0.25;
+const TARGET_INK: u32 = 0xffc94a;
 const HURT: LinearRgba = LinearRgba::rgb(0.55, 0.0, 0.01);
 const HEALED: Color = Color::srgb(0.45, 1.0, 0.55);
 
 #[derive(Component)]
 struct Overlay;
 
-#[derive(Component)]
-struct Tag(usize);
-
-#[derive(Component)]
-enum TagPart {
-    Role(usize),
-    Name(usize),
-    Plate(usize),
-    Health(usize),
-}
+#[derive(Resource)]
+pub struct TagEasel(Easel);
 
 #[derive(Component)]
 struct FloatingNumber {
@@ -61,9 +57,9 @@ struct Feelings {
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Feelings>().add_systems(
+    app.init_resource::<Feelings>().insert_resource(TagEasel(Easel::new(-1))).add_systems(
         PostUpdate,
-        (hang_tags, show_numbers, place_tags, fill_tags, float_numbers, color_veil)
+        (hang_veil, show_numbers, draw_tags, float_numbers, color_veil)
             .chain()
             .before(UiSystems::Prepare),
     );
@@ -76,72 +72,20 @@ pub fn short_name(session: &Session, player: usize) -> String {
     }
 }
 
-fn hang_tags(mut commands: Commands, menu: Res<Menu>, room: Res<FightRoom>, fonts: Res<Fonts>, overlays: Query<Entity, With<Overlay>>, mut feelings: ResMut<Feelings>) {
-    let session = room.session.as_ref().filter(|_| menu.screen == Screen::Fight);
-    let Some(session) = session else {
+/// Only what belongs to a running fight is shown over it.
+fn hang_veil(mut commands: Commands, menu: Res<Menu>, room: Res<FightRoom>, overlays: Query<Entity, With<Overlay>>, mut feelings: ResMut<Feelings>) {
+    if room.session.is_none() || !menu.is_showing_fight() {
         for entity in &overlays {
             commands.entity(entity).despawn();
         }
-        return;
-    };
-    if !overlays.is_empty() {
-        return;
-    }
-    *feelings = Feelings::default();
-    commands.spawn((Overlay, HurtVeil, full_screen(), BackgroundGradient::default(), GlobalZIndex(-2)));
-    for player in 0..session.after.fighters().len() {
-        commands
-            .spawn((
-                Overlay,
-                Tag(player),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: px(0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                Visibility::Hidden,
-                GlobalZIndex(-1),
-            ))
-            .with_children(|tag| {
-                tag.spawn((TagPart::Role(player), fonts.heading("", 2.0, LIGHT)));
-                tag.spawn((
-                    TagPart::Plate(player),
-                    Node {
-                        padding: UiRect::axes(vh(0.9), vh(0.1)),
-                        border: UiRect::all(px(2)),
-                        border_radius: BorderRadius::all(vh(0.7)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL),
-                    BorderColor::all(Color::NONE),
-                ))
-                .with_child((TagPart::Name(player), fonts.heading("", 2.9, LIGHT)));
-                tag.spawn((
-                    Node {
-                        width: vh(8),
-                        height: vh(0.8),
-                        margin: UiRect::top(vh(0.3)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL),
-                ))
-                .with_child((TagPart::Health(player), Node { height: percent(100), ..default() }, BackgroundColor(LIGHT)));
-            });
+    } else if overlays.is_empty() {
+        *feelings = Feelings::default();
+        commands.spawn((Overlay, HurtVeil, full_screen(), BackgroundGradient::default(), GlobalZIndex(-2)));
     }
 }
 
-fn place_tags(
-    room: Res<FightRoom>,
-    stage: Res<WarriorStage>,
-    window: Single<&Window>,
-    camera: Single<(&Camera, &Transform), With<WorldCamera>>,
-    mut tags: Query<(&Tag, &mut Node, &mut Visibility)>,
-) {
-    let Some(session) = &room.session else { return };
-    let (camera, eye) = *camera;
-    let (width, height) = (window.width(), window.height());
+/// Where the tags stand so that none covers another.
+fn places_of_tags(session: &Session, stage: &WarriorStage, (width, height): (f32, f32), (camera, eye): (&Camera, &Transform)) -> [Option<Vec2>; PLAYERS_MAXIMUM] {
     let fighters = session.after.fighters();
     let mut seen: Vec<(usize, Vec2, f32)> = fighters
         .iter()
@@ -173,56 +117,59 @@ fn place_tags(
         placed.push(spot);
         spots[player] = Some(spot);
     }
-    for (tag, mut node, mut visibility) in &mut tags {
-        *visibility = if let Some(spot) = spots[tag.0] {
-            node.left = px(spot.x);
-            node.bottom = px(height - spot.y);
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
+    spots
 }
 
-fn fill_tags(
+pub fn draw_tags(
+    time: Res<Time>,
     room: Res<FightRoom>,
-    mut writings: Query<(&TagPart, &mut Text, &mut TextColor)>,
-    mut plates: Query<(&TagPart, &mut Node, &mut BackgroundColor, Option<&mut BorderColor>), Without<Text>>,
+    menu: Res<Menu>,
+    stage: Res<WarriorStage>,
+    window: Single<&Window>,
+    camera: Single<(&Camera, &Transform), With<WorldCamera>>,
+    mut easel: ResMut<TagEasel>,
+    mut studio: Studio,
 ) {
-    let Some(session) = &room.session else { return };
-    let color_of = |role: Role| Color::LinearRgba(if role == Role::Target { TARGET_MARK } else { role.color() });
-    for (part, mut text, mut color) in &mut writings {
-        let (words, wanted) = match *part {
-            TagPart::Role(player) => {
-                let role = role_of(session, player);
-                let is_plain = role == Role::Target && !session.after.is_team_fight();
-                (if is_plain { String::new() } else { role.words().into() }, color_of(role))
+    let Some(session) = room.session.as_ref().filter(|session| menu.is_showing_fight() && !session.is_paused) else {
+        return studio.clear(&mut easel.0);
+    };
+    let places = places_of_tags(session, &stage, (window.width(), window.height()), *camera);
+    let sight = Sight::of(&window, time.elapsed_secs(), 0.0, true);
+    studio.paint(&mut easel.0, sight, |page| {
+        for (player, place) in places.into_iter().enumerate() {
+            if let Some(place) = place {
+                draw_tag(page, session, player, place / sight.rem);
             }
-            TagPart::Name(player) => (short_name(session, player), LIGHT),
-            _ => continue,
-        };
-        if text.0 != words {
-            text.0 = words;
         }
-        color.0 = wanted;
-    }
-    for (part, mut node, mut background, border) in &mut plates {
-        match *part {
-            TagPart::Plate(player) => {
-                let role = role_of(session, player);
-                background.0 = if role == Role::You { color_of(role).with_alpha(0.55) } else { PANEL };
-                if let Some(mut border) = border {
-                    *border = BorderColor::all(color_of(role));
-                }
-            }
-            TagPart::Health(player) => {
-                let fighter = &session.after.fighters()[player];
-                node.width = percent(fighter.health_milli.max(0) as f32 / fighter.full_health_milli() as f32 * 100.0);
-                background.0 = Color::LinearRgba(role_of(session, player).color());
-            }
-            _ => {}
-        }
-    }
+    });
+}
+
+/// From top to bottom: who it is for the player, the name on a dark plate, and the health; a pointed mark leads to the head.
+fn draw_tag(page: &mut Page, session: &Session, player: usize, foot: Vec2) {
+    let fighter = &session.after.fighters()[player];
+    let role = role_of(session, player);
+    let is_target = role == Role::Target && session.after.is_team_fight();
+    let color = if is_target { TARGET_INK } else { role.ink() };
+    let fighter_name = describe_fighter(fighter.name).name;
+    let (name, more) = match session.names.get(player).filter(|name| !name.is_empty()) {
+        Some(_) => (short_name(session, player), fighter_name),
+        None => (fighter_name.into(), ""),
+    };
+    let (name_ink, more_ink) = (Ink::carved(1.3, HEADING).spaced(1.0).shadowed(0.0, 0.0), Ink::plain(0.95, TEXT).spaced(1.0).shadowed(0.0, 0.0));
+    let gap = if more.is_empty() { 0.0 } else { 0.4 };
+    let width = page.width(&name, name_ink) + gap + page.width(more, more_ink);
+    let plate = Spot::new(foot.x - width * 0.5 - 0.6, foot.y - 2.75, width + 1.2, 1.75);
+    let words = if is_target { "Target" } else { role.title() };
+    page.write_middle(foot.x, plate.y - 1.35, words, Ink::strong(1.1, color).shadowed(0.07, 1.0));
+    page.diamond(foot.x, foot.y - 0.35, 0.62, hue(color, 1.0), hue(0x140c0c, 0.9));
+    page.strokes.push(Stroke::Plain { spot: plate.inset(-0.12), turn: 0.0, color: hue(color, 1.0), radius: 0.35 });
+    page.strokes.push(Stroke::Plain { spot: plate, turn: 0.0, color: hue(if role == Role::You { 0x17304f } else { 0x140c0c }, 0.96), radius: 0.26 });
+    let end = page.write(plate.x + 0.6, plate.y + 0.2, &name, name_ink);
+    page.write(end + gap, plate.y + 0.5, more, more_ink);
+    let bar = Spot::new(plate.x, plate.bottom() + 0.12, plate.w, 0.34);
+    page.plain(bar, hue(0x0e0808, 0.9));
+    let health = fighter.health_milli.max(0) as f32 / fighter.full_health_milli() as f32;
+    page.plain(Spot::new(bar.x, bar.y, bar.w * health, bar.h), hue(color, 1.0));
 }
 
 fn show_numbers(
@@ -234,7 +181,7 @@ fn show_numbers(
     fonts: Res<Fonts>,
     mut feelings: ResMut<Feelings>,
 ) {
-    let Some(session) = room.session.as_ref().filter(|_| menu.screen == Screen::Fight) else { return };
+    let Some(session) = room.session.as_ref().filter(|_| menu.is_showing_fight()) else { return };
     let mut float = |feelings: &mut Feelings, words: String, place: Vec3, size: f32, color: Color, is_large: bool| {
         feelings.numbers_shown += 1;
         let drift = [-1.0, 0.8, -0.65, 1.15][feelings.numbers_shown as usize % 4];

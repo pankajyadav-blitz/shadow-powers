@@ -4,12 +4,23 @@ use bevy::prelude::*;
 const LICENSES_FILE: &str = "THIRD-PARTY-LICENSES.txt";
 const LICENSES: &str = include_str!("../../../THIRD-PARTY-LICENSES.txt");
 
-pub const CREDITS: [&str; 5] = [
-    "Movement: recordings from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.",
-    "Bodies: made with MPFB and MakeHuman.",
-    "Font: Barlow Condensed by The Barlow Project Authors.",
-    "Moon in the icon: NASA's Scientific Visualization Studio.",
-    "Engine: Bevy, with many other free Rust libraries.",
+pub struct Credit {
+    pub crest: &'static str,
+    pub title: &'static str,
+    pub words: &'static str,
+}
+
+const fn credit(crest: &'static str, title: &'static str, words: &'static str) -> Credit {
+    Credit { crest, title, words }
+}
+
+pub const CREDITS: [Credit; 6] = [
+    credit("mira", "Movement", "Recordings from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."),
+    credit("rook", "Bodies", "Made with MPFB and MakeHuman."),
+    credit("nyra", "Voices and sounds", "HaelDB, thebardofblasphemy, Nocturnal_Vanguard, Cici Fyre (RPG Voice Starter Pack) and Kenney (Voiceover Pack: Fighter)."),
+    credit("bagha", "Surfaces", "ambientCG and Poly Haven."),
+    credit("ishani", "Letters", "Rozha One by Indian Type Foundry. Barlow Condensed by The Barlow Project Authors."),
+    credit("otto", "Engine", "Bevy, with many other free Rust libraries."),
 ];
 
 pub fn save_licenses() -> String {

@@ -148,6 +148,8 @@ pub struct FightRoom {
     pub skipped_moments: Vec<FightEvent>,
     pub session: Option<Session>,
     pub moments: Vec<FightEvent>,
+    /// The fighters still stand in the line-up; a fight with friends never waits for that.
+    pub is_held: bool,
 }
 
 impl FightRoom {
@@ -384,7 +386,7 @@ fn advance_fight(
     room.moments.clear();
     #[cfg(feature = "rehearsal")]
     room.moments.append(&mut room.skipped_moments);
-    let FightRoom { session, moments, .. } = room;
+    let FightRoom { session, moments, is_held, .. } = room;
     let Some(session) = session else { return };
     for (key, button) in FIGHT_KEYS {
         if keys.just_pressed(key) {
@@ -392,7 +394,7 @@ fn advance_fight(
         }
     }
     let is_everything_visible = arena.is_ready() && library.is_ready(&assets);
-    if session.is_paused || (!session.is_on_wifi && !is_everything_visible) {
+    if session.is_paused || (!session.is_on_wifi && (!is_everything_visible || *is_held)) {
         session.pressed = Buttons::NONE;
         return;
     }
