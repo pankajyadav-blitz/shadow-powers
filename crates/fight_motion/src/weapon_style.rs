@@ -187,11 +187,11 @@ static CHAIN: WeaponStyle = style(
 );
 static SICKLES: WeaponStyle = style(
     Carry::Pair, [0.15, 0.47], None, vec3(0.05, 0.72, 0.69), TUCKED_BACK,
-    [vec3(-0.265, -0.118, -0.02), vec3(0.07, 0.474, 0.02)],
+    [vec3(-0.289, -0.118, -0.02), vec3(0.057, 0.435, 0.02)],
 );
 static HALBERD: WeaponStyle = style(
     two_handed(470), [0.8, 1.39], Some(vec3(-0.08, -0.34, 0.32)), vec3(0.02, 0.42, 0.91), LEVELLED,
-    [vec3(-0.212, -0.85, -0.029), vec3(0.181, 1.39, 0.029)],
+    [vec3(-0.272, -0.85, -0.029), vec3(0.231, 1.39, 0.029)],
 );
 static SCIMITAR: WeaponStyle = style(
     Carry::OneHanded, [0.1, 0.79], Some(vec3(-0.14, -0.2, 0.34)), vec3(-0.12, 0.78, 0.61), TRAILING,
@@ -203,12 +203,12 @@ static WHIP: WeaponStyle = style(
 );
 static CRESCENT: WeaponStyle = style(
     Carry::OneHanded, [0.1, 0.47], Some(vec3(-0.1, -0.18, 0.4)), vec3(0.05, 0.9, 0.43), TUCKED_BACK,
-    [vec3(-0.168, -0.47, -0.018), vec3(0.161, 0.47, 0.018)],
+    [vec3(-0.18, -0.47, -0.018), vec3(0.151, 0.47, 0.018)],
 );
 static GAUNTLETS: WeaponStyle = on_forearms(
     [0.0, 0.13],
     PairGuard { wrists: [vec3(0.14, -0.04, 0.4), vec3(-0.16, -0.08, 0.28)], elbows_out: 0.35, depth: 0.03, lean: 0.06 },
-    [vec3(-0.091, -0.245, -0.118), vec3(0.108, 0.13, 0.086)],
+    [vec3(-0.129, -0.236, -0.099), vec3(0.114, 0.13, 0.099)],
 );
 
 pub fn style_of(weapon: Weapon) -> &'static WeaponStyle {
