@@ -44,8 +44,8 @@ struct WorldSize {
 fn world_size(level: QualityLevel) -> WorldSize {
     let (share, pixels_maximum, samples, format) = match level {
         QualityLevel::Low => (0.72, 1280.0 * 720.0, Msaa::Off, TextureFormat::Rgba8UnormSrgb),
-        QualityLevel::Medium => (1.0, 1920.0 * 1080.0, Msaa::Sample4, TextureFormat::Rgba8UnormSrgb),
-        QualityLevel::High => (1.0, 2560.0 * 1440.0, Msaa::Sample4, TextureFormat::Rgba16Float),
+        QualityLevel::Medium => (1.0, 2560.0 * 1440.0, Msaa::Sample4, TextureFormat::Rgba8UnormSrgb),
+        QualityLevel::High => (1.0, 3840.0 * 2160.0, Msaa::Sample4, TextureFormat::Rgba16Float),
     };
     WorldSize {
         share,
@@ -320,6 +320,7 @@ fn prepare_textures(
     cameras: Query<&ExtractedCamera>,
 ) {
     uniform.0.write_buffer(&device, &queue);
+    eprintln!("PROBE textures {:?} {:?}", views.world, views.world.map(|world| cameras.get(world).map(|camera| camera.physical_target_size)));
     let Some((world, size)) = views.world.and_then(|world| cameras.get(world).ok()?.physical_target_size.map(|size| (world, size))) else {
         return;
     };
@@ -399,6 +400,7 @@ fn gather_glow(
     mut context: RenderContext,
 ) {
     let (target, textures) = view.into_inner();
+    eprintln!("PROBE gather");
     let (Some(pipelines), Some(uniform)) = (pipelines, uniform.0.binding()) else { return };
     let passes = [PicturePass::Gather, PicturePass::Shrink, PicturePass::Spread, PicturePass::CatchSun, PicturePass::StretchSun];
     let ready = passes.map(|pass| cache.get_render_pipeline(special.specialize(&cache, &pipelines, pass)));
@@ -436,7 +438,7 @@ fn finish_picture(
     mut context: RenderContext,
 ) {
     let is_window = views.window == Some(window.entity());
-    eprintln!("PROBE window {is_window} pipelines {} uniform {} world {:?} textures {}", pipelines.is_some(), uniform.0.binding().is_some(), views.world, views.world.is_some_and(|world| worlds.get(world).is_ok()));
+    eprintln!("PROBE window {is_window} pipelines {} uniform {} world {:?} in {} worlds", pipelines.is_some(), uniform.0.binding().is_some(), views.world, worlds.iter().len());
     let (target, window_view) = window.into_inner();
     let (Some(pipelines), Some(uniform), Some((world, textures, msaa))) = (pipelines, uniform.0.binding(), views.world.and_then(|world| worlds.get(world).ok())) else {
         return;

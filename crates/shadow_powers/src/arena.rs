@@ -389,7 +389,7 @@ fn packing_for(level: QualityLevel, device: Option<&RenderDevice>) -> PicturePac
     let is_compact = device.is_some_and(|device| device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC));
     PicturePacking {
         is_compact,
-        is_half_size: level.is_simple() || !is_compact,
+        is_half_size: level.is_simple() || (!is_compact && level != QualityLevel::High),
         sharpness_on_slopes: match level {
             QualityLevel::Low => 2,
             QualityLevel::Medium => 4,

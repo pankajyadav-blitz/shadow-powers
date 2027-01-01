@@ -2,9 +2,7 @@ use crate::interface::{Fonts, IsLoaded, LIGHT, PANEL};
 use crate::progress::Progress;
 use crate::session::FightRoom;
 use bevy::prelude::*;
-use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::Monitor;
-use wgpu_types::DeviceType;
 
 const SLOWEST_GOOD_FRAME_SECONDS: f32 = 1.0 / 50.0;
 /// A screen that shows only 50 or fewer pictures per second must not count as a slow computer.
@@ -14,6 +12,8 @@ const STEADY_FRAME_SECONDS: f32 = 1.0 / 57.0;
 const HICCUP_SECONDS: f32 = 0.25;
 const WARM_UP_SECONDS: f32 = 1.0;
 const MEASURED_SECONDS: f32 = 3.0;
+/// Two slow stretches in a row mean that the speed stays low.
+const SLOW_STRETCHES_BEFORE_LESS: u32 = 2;
 const STEADY_SECONDS_BEFORE_MORE: f32 = 45.0;
 const NOTE_SECONDS: f32 = 2.2;
 
@@ -103,6 +103,7 @@ struct SpeedCheck {
     measured_seconds: f32,
     frame_count: u32,
     steady_seconds: f32,
+    slow_stretches: u32,
     was_fighting: bool,
 }
 
@@ -113,7 +114,7 @@ struct QualityNote {
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(PictureQuality {
-        level: QualityLevel::Medium,
+        level: QualityLevel::High,
         memory: QualityMemory::default(),
     })
     .init_resource::<SpeedCheck>()
@@ -121,18 +122,13 @@ pub fn plugin(app: &mut App) {
     .add_systems(Update, (switch_with_f10, watch_speed, fade_note).chain());
 }
 
-fn first_level(memory: QualityMemory, graphics_card: DeviceType) -> QualityLevel {
-    memory.chosen_by_player.or(memory.found_by_speed).unwrap_or(match graphics_card {
-        DeviceType::DiscreteGpu => QualityLevel::High,
-        DeviceType::Cpu => QualityLevel::Low,
-        _ => QualityLevel::Medium,
-    })
+fn first_level(memory: QualityMemory) -> QualityLevel {
+    memory.chosen_by_player.or(memory.found_by_speed).unwrap_or(QualityLevel::High)
 }
 
-fn choose_first_level(mut quality: ResMut<PictureQuality>, progress: Res<Progress>, graphics_card: Option<Res<RenderAdapterInfo>>) {
-    let kind = graphics_card.map_or(DeviceType::IntegratedGpu, |card| card.device_type);
+fn choose_first_level(mut quality: ResMut<PictureQuality>, progress: Res<Progress>) {
     quality.memory = progress.quality;
-    quality.level = first_level(progress.quality, kind);
+    quality.level = first_level(progress.quality);
 }
 
 impl PictureQuality {
@@ -245,6 +241,11 @@ fn watch_speed(
     let slowest_screen = monitors.iter().filter_map(|monitor| monitor.refresh_rate_millihertz).min().unwrap_or(60_000);
     let screen_seconds = 1000.0 / slowest_screen.max(1) as f32;
     if frame_seconds < SLOWEST_GOOD_FRAME_SECONDS.max(screen_seconds * SCREEN_RATE_TOLERANCE) {
+        speed.slow_stretches = 0;
+        return;
+    }
+    speed.slow_stretches += 1;
+    if speed.slow_stretches < SLOW_STRETCHES_BEFORE_LESS {
         return;
     }
     if let Some(memory) = quality.memory.after_slow(quality.level) {
@@ -268,15 +269,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_level_fits_the_graphics_card_until_something_better_is_known() {
+    fn the_game_starts_with_the_best_picture_until_it_proves_too_slow() {
         let unknown = QualityMemory::default();
-        assert_eq!(first_level(unknown, DeviceType::IntegratedGpu), QualityLevel::Medium);
-        assert_eq!(first_level(unknown, DeviceType::DiscreteGpu), QualityLevel::High);
-        assert_eq!(first_level(unknown, DeviceType::Cpu), QualityLevel::Low);
+        assert_eq!(first_level(unknown), QualityLevel::High);
         let found = QualityMemory { found_by_speed: Some(QualityLevel::Low), ..unknown };
-        assert_eq!(first_level(found, DeviceType::DiscreteGpu), QualityLevel::Low);
+        assert_eq!(first_level(found), QualityLevel::Low);
         let chosen = QualityMemory { chosen_by_player: Some(QualityLevel::High), ..found };
-        assert_eq!(first_level(chosen, DeviceType::IntegratedGpu), QualityLevel::High);
+        assert_eq!(first_level(chosen), QualityLevel::High);
     }
 
     #[test]
