@@ -1,10 +1,11 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-use glam::{Mat3, Quat, Vec3};
+use glam::{Mat3, Quat, Vec2, Vec3};
 
 use crate::error::MotionError;
 use crate::filters::smooth;
+use crate::hanging_cloth::{HangingCloth, LimbLine as CoveredLimb};
 use crate::joints::{Joint, Pose, Side};
 use crate::limb_pace::{Haste, LARGEST_ASKED_CHANGE, LARGEST_INTENDED_CHANGE, LimbPace, LimbRoom, UNSEEN_CHANGE};
 use crate::limb_reach::{LEG_LENGTH, bend_limb, softly_reached};
@@ -15,7 +16,23 @@ const PALM_THICKNESS: f32 = 0.03;
 const KNUCKLE_SHARE: f32 = 0.85;
 const HEAD_TURN_SHARE: f32 = 0.8;
 const FINGER_CURL: [f32; 3] = [1.15, 2.5, 3.3];
-const THUMB_CURL_SHARE: f32 = 0.32;
+// The thumb closes over the fingers from the other side of the handle. Directions of its three parts for the left hand with the palm down.
+// Where the joints and the tip of the thumb lie around a handle, in ring sizes: toward the fingertips, toward the palm, and along the handle.
+const CLOSED_THUMB: [Vec3; 3] = [Vec3::new(-1.25, -0.55, 0.9), Vec3::new(-0.35, -1.15, 0.75), Vec3::new(0.95, -0.95, 0.45)];
+// From the middle of a handle to the middle of the fingers around it.
+const FINGER_RING: f32 = 0.0235;
+const RELAXED_HAND: f32 = 0.3;
+// In an open hand each finger from the index to the little one is bent a bit more than the one before.
+const LOOSE_CURL: [f32; 4] = [-0.06, 0.02, 0.09, 0.17];
+const FREE_HAND_ROOM: f32 = 0.17;
+const HAND_RATE: f32 = 22.0;
+// Half the width and depth of a dressed body at the hips and at the chest, as shares of the shoulder width, and the room a hand needs.
+const HIPS_COVER: (f32, f32) = (0.56, 0.5);
+const CHEST_COVER: (f32, f32) = (0.5, 0.46);
+const HAND_ROOM: f32 = 0.055;
+const COVER_BELOW_HIPS: f32 = 0.22;
+const LARGEST_WRIST_ROLL: f32 = 1.75;
+const LARGEST_WRIST_TILT: f32 = 0.62;
 const STRAIGHT_LIMB_HINGE: f32 = 0.22;
 const ANKLE_TARGET_HEIGHT: f32 = 0.1;
 const TOE_TARGET_HEIGHT: f32 = 0.03;
@@ -114,7 +131,9 @@ impl Region {
 #[derive(Clone, Copy)]
 enum BoneDriver {
     Region(Region),
-    Finger { side: Side, is_thumb: bool, segment: usize },
+    Forearm(Side),
+    Hand(Side),
+    Finger { side: Side, finger: usize, segment: usize },
     Parent,
 }
 
@@ -168,6 +187,15 @@ pub struct FighterBody {
     toe_from_ankle: [Vec3; 2],
     grip_from_elbow: [Vec3; 2],
     grip_inverse: [Quat; 2],
+    thumb_turns: [[Quat; 3]; 2],
+    wrist_from_elbow: [Vec3; 2],
+    palm_from_wrist: [Vec3; 2],
+    grasp_closed: [f32; 2],
+    // Brings the fingers, which are spread in the model, next to each other.
+    gathering: [[Quat; 4]; 2],
+    hands: [Hand; 2],
+    hanging: HangingCloth,
+    shoulder_width: f32,
     thigh_length: f32,
     calf_length: f32,
     upper_arm_length: f32,
@@ -213,7 +241,8 @@ fn driver_of(name: &str) -> BoneDriver {
     };
     match part {
         "UpperArm" => BoneDriver::Region(Region::upper_arm(side)),
-        "Forearm" | "Hand" => BoneDriver::Region(Region::forearm(side)),
+        "Forearm" => BoneDriver::Forearm(side),
+        "Hand" => BoneDriver::Hand(side),
         "Thigh" => BoneDriver::Region(Region::thigh(side)),
         "Calf" => BoneDriver::Region(Region::calf(side)),
         "Foot" | "Toe0" => BoneDriver::Region(Region::foot(side)),
@@ -223,8 +252,8 @@ fn driver_of(name: &str) -> BoneDriver {
                 .map(|digits| digits.chars().filter_map(|digit| digit.to_digit(10)).map(|digit| digit as usize).collect())
                 .unwrap_or_default();
             match digits[..] {
-                [finger] => BoneDriver::Finger { side, is_thumb: finger == 0, segment: 0 },
-                [finger, segment @ 1..=2] => BoneDriver::Finger { side, is_thumb: finger == 0, segment },
+                [finger] => BoneDriver::Finger { side, finger, segment: 0 },
+                [finger, segment @ 1..=2] => BoneDriver::Finger { side, finger, segment },
                 _ => BoneDriver::Parent,
             }
         }
@@ -246,6 +275,11 @@ impl FighterBody {
         let mut toe_from_ankle = [Vec3::ZERO; 2];
         let mut grip_from_elbow = [Vec3::ZERO; 2];
         let mut grip_inverse = [Quat::IDENTITY; 2];
+        let mut wrist_from_elbow = [Vec3::ZERO; 2];
+        let mut palm_from_wrist = [Vec3::ZERO; 2];
+        let mut gathering = [[Quat::IDENTITY; 4]; 2];
+        let mut grasp_closed = [1.0; 2];
+        let mut thumb_turns = [[Quat::IDENTITY; 3]; 2];
         for (side, letter) in Side::BOTH.into_iter().zip(["L", "R"]) {
             let on_side = |part: &str| expect(&format!("{letter}_{part}"));
             let side_bones = SideBones {
@@ -266,10 +300,38 @@ impl FighterBody {
             hip_offsets[index] = position(side_bones.thigh) - at("Pelvis")?;
             grip_from_elbow[index] = hand.lerp(knuckle, KNUCKLE_SHARE) - Vec3::Y * PALM_THICKNESS - position(side_bones.forearm);
             grip_inverse[index] = limb_frame(grip_from_elbow[index], arm.hinge).inverse();
+            let fingers = [1, 2, 3, 4].map(|finger| ["", "1", "2"].map(|joint| on_side(&format!("Finger{finger}{joint}"))));
+            let mut finger_joints = [[Vec3::ZERO; 3]; 4];
+            for (joints, found) in finger_joints.iter_mut().zip(fingers) {
+                for (joint, bone) in joints.iter_mut().zip(found) {
+                    *joint = position(bone?);
+                }
+            }
+            let level_line = |joints: &[Vec3; 3]| (joints[2] - joints[0]).with_y(0.0).normalize_or(Vec3::X);
+            let middle_line = level_line(&finger_joints[1]);
+            gathering[index] = finger_joints.each_ref().map(|joints| Quat::IDENTITY.slerp(Quat::from_rotation_arc(level_line(joints), middle_line), 0.75));
+            grasp_closed[index] = (0..=12).map(|step| 0.7 + step as f32 * 0.025).min_by(|first, second| {
+                let miss = |closed: f32| (finger_ring(&finger_joints[1], side, closed).1 - FINGER_RING).abs();
+                miss(*first).total_cmp(&miss(*second))
+            }).unwrap_or(1.0);
+            let rings = finger_joints.map(|joints| finger_ring(&joints, side, grasp_closed[index]).0);
+            let handle_middle = (rings[0] + rings[1] + rings[2] + rings[3]) / 4.0;
+            wrist_from_elbow[index] = hand - position(side_bones.forearm);
+            palm_from_wrist[index] = handle_middle - hand;
+            let thumb = [on_side("Finger0")?, on_side("Finger01")?, on_side("Finger02")?].map(position);
+            let thumb_lines = [thumb[1] - thumb[0], thumb[2] - thumb[1], thumb[2] - thumb[1]];
+            let mut thumb_end = thumb[0];
+            thumb_turns[index] = std::array::from_fn(|part| {
+                let wanted = handle_middle + CLOSED_THUMB[part] * Vec3::new(side.outward(), 1.0, 1.0) * FINGER_RING;
+                let line = (wanted - thumb_end).normalize_or(Vec3::NEG_Y);
+                thumb_end += line * thumb_lines[part].length();
+                Quat::from_rotation_arc(thumb_lines[part].normalize_or(line), line)
+            });
             sides.push(side_bones);
             arms.push(arm);
             legs.push(leg);
         }
+        let covered = sides.iter().flat_map(|side: &SideBones| [[side.thigh, side.calf], [side.calf, side.foot]]).map(|bones| CoveredLimb { bones }).collect();
         let (left_thigh, left_calf, left_foot) = (at("L_Thigh")?, at("L_Calf")?, at("L_Foot")?);
         let thigh_length = left_thigh.distance(left_calf);
         let calf_length = left_calf.distance(left_foot);
@@ -291,6 +353,14 @@ impl FighterBody {
             toe_from_ankle,
             grip_from_elbow,
             grip_inverse,
+            thumb_turns,
+            wrist_from_elbow,
+            palm_from_wrist,
+            grasp_closed,
+            gathering,
+            hands: [Hand::default(); 2],
+            hanging: HangingCloth::worn_on(&skeleton, covered),
+            shoulder_width: at("L_UpperArm")?.distance(at("R_UpperArm")?),
             thigh_length,
             calf_length,
             upper_arm_length: at("L_UpperArm")?.distance(at("L_Forearm")?),
@@ -668,8 +738,16 @@ impl FighterBody {
             let parent_turn = self.bone_turns[parent];
             self.bone_turns[index] = match self.drivers[index] {
                 BoneDriver::Region(region) => self.region(region) * bone.world_rotation,
-                BoneDriver::Finger { side, is_thumb, segment } => {
-                    self.region(Region::forearm(side)) * finger_curl(side, is_thumb, segment) * bone.world_rotation
+                BoneDriver::Forearm(side) => self.region(Region::forearm(side)) * self.hands[side.index()].forearm_roll() * bone.world_rotation,
+                BoneDriver::Hand(side) => self.hand_turn(side) * bone.world_rotation,
+                BoneDriver::Finger { side, finger, segment } => {
+                    let share = self.hands[side.index()].closed;
+                    let closing = if finger == 0 {
+                        Quat::IDENTITY.slerp(self.thumb_turns[side.index()][segment], share)
+                    } else {
+                        Quat::from_rotation_z(finger_curl(side, segment) * (share + (1.0 - share) * LOOSE_CURL[finger - 1])) * Quat::IDENTITY.slerp(self.gathering[side.index()][finger - 1], 1.0 - 0.6 * share)
+                    };
+                    self.hand_turn(side) * closing * bone.world_rotation
                 }
                 BoneDriver::Parent => parent_turn * bone.rotation,
             }
@@ -680,6 +758,109 @@ impl FighterBody {
                 self.bone_positions[parent] + parent_turn * bone.translation
             };
         }
+    }
+
+    // Needs bones that are placed for the last time in this frame.
+    pub fn let_cloth_hang(&mut self, root: Vec3, root_turn: Quat, wind: Vec3, seconds: f32) {
+        if self.hanging.is_worn() {
+            let bones = self.skeleton.bones();
+            self.hanging.update(&mut self.bone_positions, &mut self.bone_turns, |bone, turn| turn * bones[bone].world_rotation.inverse(), |point| root + root_turn * point, root_turn, wind, seconds);
+        }
+    }
+
+    // Hands and forearms stay outside the chest, the hips and whatever is worn there.
+    pub fn keep_hands_outside(&mut self, side: Side) {
+        for _ in 0..2 {
+            let grip = self.grip_position(side);
+            let cleared = self.outside_of_trunk(grip, HAND_ROOM);
+            let wrist = self.bone_positions[self.sides[side.index()].forearm].lerp(grip, 0.6);
+            let moved = (cleared - grip) + (self.outside_of_trunk(wrist, HAND_ROOM * 0.8) - wrist) * 0.7;
+            if moved.length_squared() < 1e-7 {
+                return;
+            }
+            self.move_hand(side, grip + moved);
+            self.place_bones();
+        }
+    }
+
+    // The free hand does not reach into the weapon of the other one.
+    pub fn keep_free_hand_from_weapon(&mut self, side: Side, [low, high]: [Vec3; 2]) {
+        let grip = self.grip_position(side);
+        let along = high - low;
+        let nearest = low + along * ((grip - low).dot(along) / along.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        let away = grip - nearest;
+        if away.length() < FREE_HAND_ROOM {
+            let sideways = self.region(Region::Chest) * Vec3::X * side.outward() * 0.06;
+            self.move_hand(side, nearest + (away + sideways).normalize_or(Vec3::NEG_Y) * FREE_HAND_ROOM);
+            self.place_bones();
+        }
+    }
+
+    fn outside_of_trunk(&self, point: Vec3, room: f32) -> Vec3 {
+        let (hips, neck) = (self.pelvis_position, self.bone_positions[self.neck]);
+        let up = neck - hips;
+        let share = (point - hips).dot(up) / up.length_squared();
+        if share > 0.92 || share * up.length() < -COVER_BELOW_HIPS {
+            return point;
+        }
+        let along = share.clamp(0.0, 1.0);
+        let turn = self.region(Region::Pelvis).slerp(self.region(Region::Chest), along);
+        let middle = hips + up * share;
+        let local = turn.inverse() * (point - middle);
+        let cover = |low: f32, high: f32| (low + (high - low) * along) * self.shoulder_width + room;
+        let (wide, deep) = (cover(HIPS_COVER.0, CHEST_COVER.0), cover(HIPS_COVER.1, CHEST_COVER.1));
+        let inside = (local.x / wide).hypot(local.z / deep);
+        // Fades out at the neck and below the hips, so that nothing jumps there.
+        let weight = smooth((0.92 - share) * 8.0) * smooth((share * up.length() + COVER_BELOW_HIPS) * 12.0);
+        if inside >= 1.0 || inside < 1e-3 {
+            return point;
+        }
+        let level = Vec3::new(local.x, 0.0, local.z);
+        point + turn * (level * ((1.0 / inside - 1.0) * weight))
+    }
+
+    fn hand_turn(&self, side: Side) -> Quat {
+        let hand = self.hands[side.index()];
+        self.region(Region::forearm(side)) * Quat::from_rotation_x(hand.roll) * Quat::from_rotation_y(hand.tilt)
+    }
+
+    // The wrists turn until the handles lie across the palms, and the fingers close around them. `handles` point to the thumb side.
+    pub fn close_hands(&mut self, handles: [Option<Vec3>; 2], makes_fists: [bool; 2], seconds: f32) {
+        let share = 1.0 - (-HAND_RATE * seconds).exp();
+        for side in Side::BOTH {
+            let index = side.index();
+            let mut wanted = Hand { closed: if handles[index].is_some() { self.grasp_closed[index] } else if makes_fists[index] { 1.0 } else { RELAXED_HAND }, ..Hand::default() };
+            if let Some(handle) = handles[index] {
+                let handle = self.region(Region::forearm(side)).inverse() * handle;
+                let across = handle.y.hypot(handle.z);
+                wanted.roll = (-handle.y).atan2(handle.z).clamp(-LARGEST_WRIST_ROLL, LARGEST_WRIST_ROLL) * smooth(across * 2.5);
+                wanted.tilt = handle.x.atan2(across).clamp(-LARGEST_WRIST_TILT, LARGEST_WRIST_TILT);
+            }
+            let hand = &mut self.hands[index];
+            hand.roll += (wanted.roll - hand.roll) * share;
+            hand.tilt += (wanted.tilt - hand.tilt) * share;
+            hand.closed += (wanted.closed - hand.closed) * share;
+            hand.grasp += (if handles[index].is_some() { 1.0 } else { 0.0 } - hand.grasp) * share;
+        }
+        self.place_bones();
+        for side in Side::BOTH {
+            if self.hands[side.index()].grasp < 0.01 {
+                continue;
+            }
+            // A turned wrist carries the palm away from the handle; the arm brings it back.
+            let grip = self.grip_position(side);
+            let wanted = self.palm_position(side).lerp(grip, self.hands[side.index()].grasp);
+            for _ in 0..3 {
+                let missing = wanted - self.palm_position(side);
+                self.move_hand(side, self.grip_position(side) + missing);
+                self.place_bones();
+            }
+        }
+    }
+
+    pub fn palm_position(&self, side: Side) -> Vec3 {
+        let elbow = self.bone_positions[self.sides[side.index()].forearm];
+        elbow + self.region(Region::forearm(side)) * self.hands[side.index()].forearm_roll() * self.wrist_from_elbow[side.index()] + self.hand_turn(side) * self.palm_from_wrist[side.index()]
     }
 
     pub fn write_local_rotations(&self, rotations: &mut Vec<Quat>) {
@@ -779,10 +960,36 @@ fn head_turn(pose: &Pose, chest: Quat, options: &PoseOptions) -> Quat {
     carried.slerp(looking, HEAD_TURN_SHARE * options.look_weight)
 }
 
-fn finger_curl(side: Side, is_thumb: bool, segment: usize) -> Quat {
-    let axis = if is_thumb { Vec3::new(0.2 * side.outward(), 0.9, 1.0) } else { Vec3::new(0.0, 0.1, 1.0) };
-    let share = if is_thumb { THUMB_CURL_SHARE } else { 1.0 };
-    Quat::from_axis_angle(axis.normalize(), -side.outward() * FINGER_CURL[segment] * share)
+// The middle and the size of the circle on which the joints of a bent finger lie.
+fn finger_ring([base, middle, last]: &[Vec3; 3], side: Side, closed: f32) -> (Vec3, f32) {
+    let bent = |segment: usize| Quat::from_rotation_z(finger_curl(side, segment) * closed);
+    let first = bent(0) * (*middle - *base);
+    let second = bent(1) * (*last - *middle);
+    let (a, b) = (first.truncate(), (first + second).truncate());
+    let twice_area = 2.0 * a.perp_dot(b);
+    let middle_of_ring = (Vec2::new(b.y, -b.x) * a.length_squared() + Vec2::new(-a.y, a.x) * b.length_squared()) / if twice_area.abs() < 1e-7 { 1e-7 } else { twice_area };
+    (*base + middle_of_ring.extend((first.z + second.z) * 0.5), middle_of_ring.length())
+}
+
+fn finger_curl(side: Side, segment: usize) -> f32 {
+    -side.outward() * FINGER_CURL[segment]
+}
+
+// Around the forearm, toward thumb or little finger, and how far the fingers are closed.
+#[derive(Clone, Copy, Default)]
+struct Hand {
+    roll: f32,
+    tilt: f32,
+    closed: f32,
+    // How firmly a handle is held, from 0 to 1.
+    grasp: f32,
+}
+
+impl Hand {
+    // Half of the roll happens in the forearm, as in a real arm.
+    fn forearm_roll(self) -> Quat {
+        Quat::from_rotation_x(self.roll * 0.5)
+    }
 }
 
 // From shoulder to fist or from hip to ankle, turned like the world, and how fast it turns in radians per second.

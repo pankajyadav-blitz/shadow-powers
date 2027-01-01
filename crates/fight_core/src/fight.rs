@@ -23,7 +23,7 @@ const DRAWS_BEFORE_SUDDEN_DEATH: u32 = 2;
 
 const ENERGY_PER_SECOND_MILLI: i32 = 1300;
 const DUEL_START: Ground = Ground::new(um_from_mm(-1500), 0);
-const TEAM_START: Ground = Ground::new(um_from_mm(-2800), um_from_mm(1300));
+const TEAM_START: Ground = Ground::new(um_from_mm(-2100), um_from_mm(950));
 const TIME_TO_ANSWER_A_SUPER_CENTITICKS: i32 = centiticks_from_ms(170);
 const TELEPORTED_BEYOND_UM: i32 = um_from_mm(350);
 const ROAR_STUN_CENTITICKS: i32 = centiticks_from_ms(520);

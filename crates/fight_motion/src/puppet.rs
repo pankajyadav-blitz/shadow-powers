@@ -441,6 +441,11 @@ impl Puppet {
 
     pub fn show_idle(&mut self, seconds: f32, position: Vec3, heading: f32) {
         let seconds = usable_seconds(seconds);
+        let has_just_left_a_fight = self.view_before.is_some();
+        if has_just_left_a_fight {
+            self.forget_the_past();
+            self.weapon.rest_in_guard();
+        }
         if self.root.distance(position) > 0.02 {
             self.footwork.release();
         }
@@ -635,7 +640,8 @@ impl Puppet {
             None => knockdown_plan(self.last_zone, front.dot(blow.normalize_or_zero()), view.lift_speed),
         };
         let playback_speed = finish.map_or(1.0, Defeat::playback_speed);
-        FallGuide::new(plan, pose, blow, playback_speed, started_after, room_behind(view))
+        let guide = FallGuide::new(plan, pose, blow, playback_speed, started_after, room_behind(view));
+        if finish.is_some_and(|defeat| defeat.ends_the_round) && !std::ptr::eq(plan, &STAYS_LYING) { guide.onto_the_knees() } else { guide }
     }
 
     // News of who won can be late; the body then goes over to the winner's finish from where it is.
@@ -880,6 +886,7 @@ impl Puppet {
         self.measure_velocities(&pose, timing.fight_seconds);
         self.pose = pose;
         self.carry_weapon(strike.as_ref(), root_turn, timing.seconds);
+        self.close_hands(root_turn, timing.seconds);
         self.write_frame(root_turn, timing.seconds);
     }
 
@@ -1148,6 +1155,7 @@ impl Puppet {
         }
         self.motion_limits = limits;
         let holds_handle = self.weapon.style.second_grip_below().is_some() && self.both_hands.position > 0.005;
+        self.keep_hands_outside(view, root_turn, holds_handle);
         let shape = self.settling.follow_body(&self.body.shape(root_turn, above_fight), holds_handle, &limits, seconds);
         self.body.take_shape(&shape, root_turn, above_fight, &limits, seconds);
         self.hold_weapon(root_turn, seconds);
@@ -1159,6 +1167,23 @@ impl Puppet {
         }
         self.body.settle_limbs(&limits, root_turn, self.root.y, seconds);
         self.rise_from_ground(view, seconds);
+    }
+
+    // Whoever holds, is held or lies on the ground touches bodies on purpose.
+    fn keep_hands_outside(&mut self, view: &FighterView, root_turn: Quat, holds_handle: bool) {
+        use FighterState::*;
+        if !matches!(view.state, Stand | Strike | Stunned | Victory | Tossing | Protecting | GettingUp) {
+            return;
+        }
+        for side in Side::BOTH {
+            self.body.keep_hands_outside(side);
+        }
+        let style = self.weapon.style;
+        let has_free_hand = !holds_handle && style.is_held() && style.carry != Carry::Pair && !self.weapon.is_dropped();
+        if has_free_hand && view.state == Stand {
+            let (grip, direction) = (self.body.grip_position(Side::Right), root_turn.inverse() * self.weapon.world_direction);
+            self.body.keep_free_hand_from_weapon(Side::Left, [grip - direction * 0.15, grip + direction * style.edge[1]]);
+        }
     }
 
     // Lifts the whole body when a part of it would be in the ground, quickly but not at once.
@@ -1261,6 +1286,26 @@ impl Puppet {
         self.weapon.update(seconds, &moment);
     }
 
+    fn close_hands(&mut self, root_turn: Quat, seconds: f32) {
+        let style = self.weapon.style;
+        let is_holding = style.is_held() && !self.weapon.is_dropped();
+        let handle = root_turn.inverse() * self.weapon.world_direction;
+        let holds_left = is_holding && (style.carry == Carry::Pair || self.holds_with_second_hand);
+        let handles = [holds_left, is_holding].map(|holds| (holds && !style.sits_on_forearm).then_some(handle));
+        let makes_fists = [!style.is_held() || (holds_left && style.sits_on_forearm), !style.is_held() || (is_holding && style.sits_on_forearm)];
+        let grips = Side::BOTH.map(|side| self.body.grip_position(side));
+        self.body.close_hands(handles, makes_fists, seconds);
+        // An arm that is stretched already cannot bring its palm to the handle, so the weapon comes to the palm.
+        for side in Side::BOTH {
+            let moved = root_turn * (self.body.palm_position(side) - grips[side.index()]);
+            if handles[side.index()].is_some() && (side == Side::Right || style.carry == Carry::Pair) {
+                if let Some(weapon) = &mut self.weapon.transforms[usize::from(side == Side::Left)] {
+                    weapon.translation += moved;
+                }
+            }
+        }
+    }
+
     fn lets_weapon_go(&self) -> bool {
         let Some(ragdoll) = self.ragdoll.as_ref().filter(|_| self.follows_finish && !self.weapon.style.sits_on_forearm) else {
             return false;
@@ -1304,6 +1349,7 @@ impl Puppet {
             cloth.update(to_world(anchor), seconds, wind);
             self.frame.cloth.push(cloth.strip());
         }
+        self.body.let_cloth_hang(root, root_turn, wind, seconds);
         self.body.write_local_rotations(&mut self.frame.bone_rotations);
         self.frame.tossing_hand = tossing_side(self.weapon.weapon).index();
         self.frame.root_position = root;
@@ -1320,7 +1366,7 @@ impl Puppet {
             head: to_world(head),
             chest: to_world(self.body.chest_position()),
             hips: to_world(self.body.pelvis_position),
-            hands: Side::BOTH.map(|side| to_world(self.body.grip_position(side))),
+            hands: Side::BOTH.map(|side| to_world(self.body.palm_position(side))),
             feet: Side::BOTH.map(|side| to_world(self.body.toe_position(side))),
         };
     }

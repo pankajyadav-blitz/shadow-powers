@@ -1,7 +1,7 @@
 use fight_core::HitZone;
 use glam::{Quat, Vec3, vec3};
 
-use crate::body_shapes::{ARCHED, CATCHING, DOUBLED, FALLING_BACK, FLATTENED, LIMP, Proportions, SPREAD, SWEPT_LEGS, Shape};
+use crate::body_shapes::{ARCHED, CATCHING, DOUBLED, FALLING_BACK, FLATTENED, KNEELING, KNEELING_BOWED, LIMP, Proportions, SPREAD, SWEPT_LEGS, Shape};
 use crate::filters::{Key, curve_through, smooth};
 use crate::joints::{Joint, Pose};
 
@@ -11,6 +11,14 @@ const STRUCK_FROM_BEHIND: f32 = 0.45;
 const TWIST_SHARE: f32 = 0.85;
 const TWISTS_WITHIN: f32 = 0.7;
 const THROWN_HIGH: f32 = 3.2;
+// A beaten fighter who still has the hips this high and leans no further can sink to the knees.
+const LOWEST_HIPS_BEFORE_KNEELING: f32 = 0.5;
+const FARTHEST_LEAN_BEFORE_KNEELING: f32 = 30.0;
+const SINKING_SECONDS: f32 = 0.7;
+const BOWING_STARTS_SECONDS: f32 = 0.55;
+const BOWING_SECONDS: f32 = 1.1;
+const KNEELING_HIPS: f32 = 0.5;
+const KNEELING_GRIP: f32 = 1.0;
 
 // Seconds of the fight since the last blow, then: how far the body has followed the fight's own spot (0 to 1), metres past it,
 // height of the hips, degrees the head has gone over, degrees turned around, how tightly the body keeps to all this (0 to 1),
@@ -40,6 +48,12 @@ pub struct FallPlan {
 impl FallPlan {
     pub fn lands_after(&self) -> f32 {
         self.path[self.path.len() - 1].0
+    }
+
+    // The last moment of this plan from which the body can still go down on its knees.
+    fn sinks_after(&self) -> f32 {
+        let is_upright = |(_, [_, _, height, over, ..]): &&FallKey| *height >= LOWEST_HIPS_BEFORE_KNEELING && over.abs() <= FARTHEST_LEAN_BEFORE_KNEELING;
+        self.path.iter().take_while(is_upright).last().map_or(0.0, |(seconds, _)| *seconds)
     }
 
     // Metres between the fight's own spot and where the body comes to rest.
@@ -116,6 +130,8 @@ pub struct FallGuide {
     started_after: f32,
     // Less than 1 when the edge of the arena is near.
     past_share: f32,
+    // The loser of a round stays on the knees instead of lying down.
+    sinks_after: Option<f32>,
 }
 
 pub struct Guidance {
@@ -141,7 +157,11 @@ impl FallGuide {
             _ => front.cross(front_down).y.atan2(front.dot(front_down)) * TWIST_SHARE,
         };
         let past_share = (room / plan.carries_past().max(0.01)).clamp(0.0, 1.0);
-        Self { plan, playback_speed, way_over, blow, first_turn: front.x.atan2(front.z), twist, start: pose[Joint::Hips].with_y(0.0), started_after, past_share }
+        Self { plan, playback_speed, way_over, blow, first_turn: front.x.atan2(front.z), twist, start: pose[Joint::Hips].with_y(0.0), started_after, past_share, sinks_after: None }
+    }
+
+    pub fn onto_the_knees(self) -> Self {
+        Self { sinks_after: Some(self.plan.sinks_after()), twist: 0.0, ..self }
     }
 
     pub fn shift(&mut self, offset: Vec3) {
@@ -153,7 +173,7 @@ impl FallGuide {
     }
 
     pub fn has_ended(&self, seconds: f32) -> bool {
-        self.clock(seconds) >= self.plan.lands_after()
+        self.sinks_after.is_none() && self.clock(seconds) >= self.plan.lands_after()
     }
 
     pub fn way_over(&self) -> Vec3 {
@@ -167,8 +187,16 @@ impl FallGuide {
 
     pub fn at(&self, seconds: f32, lengths: &Proportions, flight_height: f32, metres_per_unit: f32) -> Guidance {
         let clock = self.clock(seconds);
-        let [followed, past, height, over, turned, grip, trembling] = curve_through(self.plan.path, clock.min(self.plan.lands_after()));
-        let mut pose = self.shape_at(clock, lengths);
+        let plan_clock = clock.min(self.sinks_after.unwrap_or(self.plan.lands_after()));
+        let [mut followed, past, mut height, mut over, turned, mut grip, mut trembling] = curve_through(self.plan.path, plan_clock);
+        let mut pose = self.shape_at(plan_clock, lengths);
+        if let Some(sinks_after) = self.sinks_after {
+            let since_sinking = clock - sinks_after;
+            let sunk = smooth(since_sinking / SINKING_SECONDS);
+            pose.blend_toward(&KNEELING.build(lengths), sunk);
+            pose.blend_toward(&KNEELING_BOWED.build(lengths), smooth((since_sinking - BOWING_STARTS_SECONDS) / BOWING_SECONDS) * 0.6);
+            [followed, height, over, grip, trembling] = [(followed, 1.0), (height, KNEELING_HIPS), (over, 0.0), (grip, KNEELING_GRIP), (trembling, 0.0)].map(|(before, kneeling)| before + (kneeling - before) * sunk);
+        }
         let over_axis = Vec3::Y.cross(self.way_over);
         let turn = Quat::from_axis_angle(over_axis, over.to_radians()) * Quat::from_rotation_y(self.first_turn + turned.to_radians() + self.twist * smooth(clock / (self.plan.lands_after() * TWISTS_WITHIN)));
         pose.turn(turn);

@@ -91,6 +91,7 @@ const LYING_CENTITICKS: i32 = centiticks_from_ms(1250);
 const LYING_AFTER_LANDING_CENTITICKS: i32 = centiticks_from_ms(200);
 const GET_UP_SPEED_PERCENT: i32 = 135;
 const ARMOUR_DAMAGE_PERCENT: i32 = 60;
+const LYING_DAMAGE_PERCENT: i32 = 60;
 
 const WALK_RATE: i32 = 26;
 const FLINCH_CENTITICKS: i32 = 700;
@@ -329,6 +330,21 @@ impl Fighter {
             && self.protected_centiticks == 0
     }
 
+    pub fn is_lying(&self) -> bool {
+        self.state == FighterState::GettingUp
+            || (self.state == FighterState::Fallen && self.landed_centiticks > 0)
+    }
+
+    /// Fists and weapons miss a fighter on the ground, powers do not.
+    pub fn can_be_hit_by_powers(&self) -> bool {
+        let is_open_on_the_ground = self.is_lying()
+            && !self.is_defeated()
+            && !self.is_invincible
+            && !self.is_hidden()
+            && self.protected_centiticks == 0;
+        self.can_be_hit() || is_open_on_the_ground
+    }
+
     pub fn is_hidden(&self) -> bool {
         self.protection
             .is_some_and(|protection| protection.kind.spec().hides)
@@ -503,8 +519,7 @@ impl Fighter {
             }
         }
         self.protected_centiticks = (self.protected_centiticks - centiticks).max(0);
-        let is_waiting_to_act =
-            matches!(self.state, FighterState::Stunned | FighterState::GettingUp);
+        let is_waiting_to_act = self.state == FighterState::Stunned || self.is_lying();
         if !is_waiting_to_act {
             for remembered in &mut self.remembered_centiticks {
                 *remembered = (*remembered - centiticks).max(0);
@@ -1291,6 +1306,8 @@ impl Fighter {
     pub(crate) fn suffer_hit(&mut self, hit: &Hit, zone: HitZone, events: &mut Vec<FightEvent>) {
         let damage_milli = if self.is_armoured() {
             hit.damage_milli * ARMOUR_DAMAGE_PERCENT / 100
+        } else if self.is_lying() {
+            hit.damage_milli * LYING_DAMAGE_PERCENT / 100
         } else {
             hit.damage_milli
         };
@@ -1306,7 +1323,8 @@ impl Fighter {
         if zone == HitZone::Legs {
             self.limping_centiticks = LIMPING_CENTITICKS;
         }
-        if (self.keeps_footing() || self.is_steady(hit)) && !self.is_defeated() {
+        let stays_as_is = self.keeps_footing() || self.is_steady(hit) || self.is_lying();
+        if stays_as_is && !self.is_defeated() {
             return;
         }
         if self.is_defeated() {

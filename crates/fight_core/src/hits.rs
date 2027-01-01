@@ -122,7 +122,13 @@ impl Hit {
 
     pub fn land(&self, fighters: &mut [Fighter], events: &mut Vec<FightEvent>) -> HitOutcome {
         let (attacker, victim) = pair_of(fighters, self.attacker, self.victim);
-        if !victim.can_be_hit() {
+        let is_power = matches!(self.source, HitSource::Power(_));
+        let is_within_reach = if is_power {
+            victim.can_be_hit_by_powers()
+        } else {
+            victim.can_be_hit()
+        };
+        if !is_within_reach {
             victim.notice_dodged_hit(events);
             return HitOutcome::Missed;
         }
@@ -135,7 +141,6 @@ impl Hit {
             });
             return HitOutcome::Reflected;
         }
-        let is_power = matches!(self.source, HitSource::Power(_));
         let is_weapon = matches!(self.source, HitSource::Weapon(_));
         let zone = if self.source.is_by_hand() || matches!(self.source, HitSource::Tool(_)) {
             HitZone::at(self.height_um - victim.height_um, victim.is_ducking)

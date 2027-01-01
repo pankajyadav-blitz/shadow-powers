@@ -15,7 +15,6 @@ use bevy::prelude::*;
 use fight_core::players::TEAM_COUNT;
 use fight_core::{BotLevel, FighterChoice, FighterName, PLAYERS_MAXIMUM, Weapon, team_of};
 use fight_net::{BattleMode, GAME_PORT, NetStage, Occupant, PlayerProfile, local_addresses};
-use std::f32::consts::FRAC_PI_2;
 use std::net::{IpAddr, SocketAddr};
 use std::ops::Range;
 
@@ -825,6 +824,9 @@ fn step_back(menu: &mut Menu, around: &mut Surroundings) {
 
 type Lineup = [Option<WarriorOrder>; PLAYERS_MAXIMUM];
 
+/// Radians away from the camera.
+const TURN_TO_THE_MIDDLE: f32 = 0.7;
+
 fn standing(choice: FighterChoice, place: Vec3, heading: f32) -> Option<WarriorOrder> {
     Some(WarriorOrder {
         fighter: choice.fighter,
@@ -837,13 +839,13 @@ fn alone(choice: FighterChoice, heading: f32) -> Lineup {
     [standing(choice, Vec3::ZERO, heading), None, None, None]
 }
 
-/// The two teams look at each other; the second fighter of a team stands a step behind.
+/// The two teams stand opposite each other and turn a little to the camera, so everyone can be seen.
 fn face_to_face(choices: &[Option<FighterChoice>], middle: f32) -> Lineup {
     std::array::from_fn(|slot| {
         let choice = choices.get(slot).copied().flatten()?;
         let side = if team_of(slot) == 0 { -1.0 } else { 1.0 };
-        let place = if slot < TEAM_COUNT { Vec3::X * 0.75 } else { Vec3::new(1.5, 0.0, -1.1) };
-        standing(choice, Vec3::new(middle + place.x * side, 0.0, place.z), -FRAC_PI_2 * side)
+        let place = if slot < TEAM_COUNT { Vec3::X * 0.7 } else { Vec3::new(1.65, 0.0, -0.25) };
+        standing(choice, Vec3::new(middle + place.x * side, 0.0, place.z), -TURN_TO_THE_MIDDLE * side)
     })
 }
 
@@ -885,15 +887,7 @@ fn arrange_stage(menu: Res<Menu>, room: Res<FightRoom>, wifi: Res<Wifi>, mut sta
             let seats: Vec<Option<FighterChoice>> = wifi.game.as_ref().map_or_else(Vec::new, |game| game.seats().iter().map(seat_choice).collect());
             (face_to_face(&seats, -0.6), Framing::Wide)
         }
-        _ => (
-            [
-                standing(menu.choices[0], Vec3::X * 0.15, 1.05),
-                standing(with_own_weapon(FighterName::Brutus), Vec3::X * 1.4, 0.8),
-                None,
-                None,
-            ],
-            Framing::Title,
-        ),
+        _ => ([standing(menu.choices[0], Vec3::X * 0.8, 0.75), None, None, None], Framing::Title),
     };
     if stage.orders != orders {
         stage.orders = orders;

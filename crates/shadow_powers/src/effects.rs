@@ -887,7 +887,7 @@ fn draw(&self, canvas: &mut Canvas, particles: &mut Particles, arena: &mut Arena
             let strength = ((1.35 - age) * 4.0).clamp(0.0, 1.0);
             let way = place_of(target.spot, 0) - floor;
             let along = way.dot(ahead);
-            let is_in_the_way = target.can_be_hit() && metres(target.height_um) < 1.0 && along > 0.0 && (way - ahead * along).length() < 0.7;
+            let is_in_the_way = target.can_be_hit_by_powers() && metres(target.height_um) < 1.0 && along > 0.0 && (way - ahead * along).length() < 0.7;
             let gap = if is_in_the_way { along + 0.1 } else { metres(BEAM_LENGTH_UM) };
             let end = place + ahead * gap.min(age * 26.0);
             for (width, shade, brightness) in [

@@ -3,6 +3,7 @@ mod body_shapes;
 mod casts;
 mod choreography;
 mod cloth;
+mod hanging_cloth;
 mod dropped_weapon;
 mod error;
 mod evasion;

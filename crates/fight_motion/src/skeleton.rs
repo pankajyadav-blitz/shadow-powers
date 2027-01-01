@@ -47,7 +47,7 @@ impl Skeleton {
                 *parent_nodes.get_mut(child).ok_or(MotionError::BrokenModel("a child node is missing"))? = Some(index);
             }
         }
-        let is_bone = |node: &GlbNode| node.name == "Root" || node.name.starts_with("Bip01");
+        let is_bone = |node: &GlbNode| node.name == "Root" || node.name.starts_with("Bip01") || node.name.starts_with("Hang_");
         let bone_nodes: Vec<usize> = (0..nodes.len()).filter(|&index| is_bone(&nodes[index])).collect();
         let bones = bone_nodes
             .iter()

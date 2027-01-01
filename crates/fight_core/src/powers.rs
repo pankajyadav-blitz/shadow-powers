@@ -764,7 +764,7 @@ impl ActivePower {
     fn is_opponent(&self, fighter: &Fighter) -> bool {
         are_opponents(fighter.player, self.caster)
             && !self.struck.contains(fighter.player)
-            && (fighter.can_be_hit() || fighter.is_dodging())
+            && (fighter.can_be_hit_by_powers() || fighter.is_dodging())
     }
 
     fn is_touching(&self, victim: &Fighter, distance_mm: i32, height_limit_mm: i32) -> bool {
@@ -1077,7 +1077,7 @@ impl ActivePower {
         });
         let caster_spot = scene.fighters[self.caster].spot;
         let target = &scene.fighters[self.target];
-        let can_be_hit = target.can_be_hit();
+        let can_be_hit = target.can_be_hit_by_powers();
         if !self.has_hit {
             let step =
                 (target.spot - self.spot).no_longer_than(amount_over(um_from_mm(9000), centiticks));
@@ -1178,7 +1178,7 @@ impl ActivePower {
                     .hits
                     .push(self.hit_chest(victim, 7000, 400, 450, caster_spot));
             }
-            if victim.can_be_hit() && victim.protection.is_none() {
+            if victim.can_be_hit_by_powers() && victim.protection.is_none() {
                 victim.poisoned_centiticks =
                     victim.poisoned_centiticks.max(centiticks_from_ms(600));
             }
@@ -1362,7 +1362,7 @@ impl ActivePower {
             if self.age_centiticks > centiticks_from_ms(150) {
                 return false;
             }
-            if target.can_be_hit() && self.is_touching(target, PULL_REACH_MM, 1000) {
+            if target.can_be_hit_by_powers() && self.is_touching(target, PULL_REACH_MM, 1000) {
                 self.has_hit = true;
                 scene
                     .hits

@@ -628,3 +628,49 @@ fn the_second_of_two_attack_buttons_stays_buffered() {
     assert_eq!(scenario.strikes_started(), [StrikeKind::Kick { step: 0 }]);
     assert!(scenario.fight.fighters[0].remembers(Buttons::ATTACK));
 }
+
+fn with_lying_victim(caster: FighterName, gap_mm: i32) -> Scenario {
+    let mut scenario = Scenario::new((caster, Weapon::Sword), (FighterName::Leo, Weapon::Sword), gap_mm);
+    let facing = scenario.fight.fighters[0].facing;
+    scenario.fight.fighters[1].fall_down(facing, 0, 0, &mut Vec::new());
+    while !scenario.fight.fighters[1].is_lying() {
+        scenario.run(1, NONE, NONE);
+    }
+    scenario.fight.fighters[0].energy_milli = FULL_ENERGY_MILLI;
+    scenario
+}
+
+#[test]
+fn a_super_power_hurts_an_opponent_who_lies_on_the_ground() {
+    let misses: Vec<FighterName> = FighterName::ALL
+        .into_iter()
+        .filter(|caster| {
+            let mut scenario = with_lying_victim(*caster, 1400);
+            for _ in 0..150 {
+                scenario.run(1, Buttons::POWER, NONE);
+                if scenario.health_lost(1) > 0 {
+                    return !scenario.fight.fighters[1].is_lying();
+                }
+            }
+            true
+        })
+        .collect();
+    assert!(misses.is_empty(), "no harm on the ground from {misses:?}");
+}
+
+#[test]
+fn a_power_pressed_while_lying_starts_after_getting_up() {
+    let mut scenario = with_lying_victim(FighterName::Leo, 1400);
+    scenario.fight.fighters[1].energy_milli = FULL_ENERGY_MILLI;
+    scenario.run(1, NONE, Buttons::POWER);
+    scenario.run(200, NONE, NONE);
+    let has_started = scenario.events.iter().any(|event| matches!(event, FightEvent::PowerStarted { player: 1, power } if power.is_super()));
+    assert!(has_started);
+}
+
+#[test]
+fn fists_and_weapons_still_miss_a_fighter_on_the_ground() {
+    let mut scenario = with_lying_victim(FighterName::Leo, 1000);
+    scenario.tap(Buttons::ATTACK, 20);
+    assert_eq!(scenario.health_lost(1), 0);
+}
