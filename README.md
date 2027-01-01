@@ -59,6 +59,7 @@ Everything else is inside the one file. The game needs a graphics card or built-
 | I | Protection against hits and powers |
 | Tab | Aim at the other opponent (2 against 2) |
 | Esc | Pause or leave |
+| F11 | Full screen or window; the game remembers your choice |
 
 Keys work together, for example D and Q to circle while you block.
 

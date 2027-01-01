@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 const MASHED_KEY_COUNT: usize = 15;
-const KEYS: [(&str, KeyCode); 22] = [
+const KEYS: [(&str, KeyCode); 23] = [
     ("A", KeyCode::KeyA),
     ("D", KeyCode::KeyD),
     ("E", KeyCode::KeyE),
@@ -32,6 +32,7 @@ const KEYS: [(&str, KeyCode); 22] = [
     ("Space", KeyCode::Space),
     ("O", KeyCode::KeyO),
     ("Tab", KeyCode::Tab),
+    ("F11", KeyCode::F11),
     ("Enter", KeyCode::Enter),
     ("Escape", KeyCode::Escape),
     ("Up", KeyCode::ArrowUp),
@@ -80,6 +81,7 @@ pub fn plugin(app: &mut App) {
 
 fn choose_size(mut window: Single<&mut Window>) {
     if let Ok(size) = std::env::var("REHEARSAL_SIZE") {
+        window.mode = bevy::window::WindowMode::Windowed;
         let (width, height) = size.split_once('x').expect("a size like 640x360");
         window.resolution.set(width.parse().expect("width"), height.parse().expect("height"));
     }

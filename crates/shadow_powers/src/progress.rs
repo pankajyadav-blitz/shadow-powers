@@ -15,6 +15,7 @@ pub struct Progress {
     pub player_name: String,
     /// Friends with the same word find each other from any Wi-Fi.
     pub team_word: String,
+    pub is_full_screen: bool,
 }
 
 fn save_file() -> Option<PathBuf> {
@@ -35,6 +36,7 @@ impl Progress {
             fights_won: (saved["fights_won"].as_u64().unwrap_or(0) as usize).min(STORY_FIGHTS.len()),
             player_name: saved["player_name"].as_str().unwrap_or("Player").chars().take(NAME_LENGTH_MAXIMUM).collect(),
             team_word: saved["team_word"].as_str().unwrap_or_default().chars().take(TEAM_WORD_LENGTH_MAXIMUM).collect(),
+            is_full_screen: saved["is_full_screen"].as_bool().unwrap_or(true),
         }
     }
 
@@ -47,7 +49,13 @@ impl Progress {
             .and_then(|()| {
                 std::fs::write(
                     &unfinished_file,
-                    json!({ "fights_won": self.fights_won, "player_name": self.player_name, "team_word": self.team_word }).to_string(),
+                    json!({
+                        "fights_won": self.fights_won,
+                        "player_name": self.player_name,
+                        "team_word": self.team_word,
+                        "is_full_screen": self.is_full_screen,
+                    })
+                    .to_string(),
                 )
             })
             .and_then(|()| std::fs::rename(&unfinished_file, &file));
@@ -82,6 +90,7 @@ mod tests {
             fights_won: 1,
             player_name: String::new(),
             team_word: String::new(),
+            is_full_screen: true,
         };
         assert!(progress.has_fighter(FighterName::Leo) && progress.has_weapon(Weapon::Fists));
         assert!(!progress.has_fighter(FighterName::Kenji) && !progress.has_weapon(Weapon::Nunchaku));

@@ -912,7 +912,7 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
     let is_host = is_hosting(wifi);
     let choose = "W A S D to choose, J to pick, Esc to go back";
     match &menu.screen {
-        Screen::Title => ("Shadow Powers".into(), Vec::new(), "W S to choose, J or Enter to pick"),
+        Screen::Title => ("Shadow Powers".into(), Vec::new(), "W S to choose, J or Enter to pick, F11 for full screen or window"),
         Screen::StoryMap => {
             let fight = &STORY_FIGHTS[menu.row];
             let next = if menu.row > progress.fights_won {

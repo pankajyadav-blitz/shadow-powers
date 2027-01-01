@@ -6,6 +6,7 @@ mod bundled_assets;
 mod canvas;
 mod cast;
 mod effects;
+mod full_screen;
 mod hud;
 mod interface;
 mod looks;
@@ -35,7 +36,8 @@ fn main() {
         title: "Shadow Powers".into(),
         // Linux finds the icon of the app by this name.
         name: Some("shadow-powers".into()),
-        resolution: WindowResolution::new(1280, 720),
+        resolution: WindowResolution::new(full_screen::WINDOW_WIDTH, full_screen::WINDOW_HEIGHT),
+        mode: full_screen::window_mode(progress::Progress::load().is_full_screen),
         present_mode: PresentMode::AutoVsync,
         resize_constraints: WindowResizeConstraints {
             min_width: 800.0,
@@ -55,7 +57,7 @@ fn main() {
             primary_window: Some(window),
             ..default()
         }))
-        .add_plugins(app_icon::plugin)
+        .add_plugins((app_icon::plugin, full_screen::plugin))
         .add_plugins((
             bundled_assets::plugin,
             interface::plugin,
