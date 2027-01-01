@@ -88,7 +88,7 @@ static VOID: CastMotion = lasting(0.18, throwing(
 ));
 
 // Seconds from the release, then the left and the right hand (leftward, up, forward), body depth, lean, and twist to the left.
-type CastKey = Key<9>;
+pub type CastKey = Key<9>;
 
 // From behind the right hip up over the head, as if both hands scooped the sand off the ground.
 const SAND_BLAST: &[CastKey] = &[
@@ -348,7 +348,7 @@ pub fn pose_cast(pose: &mut Pose, power: PowerKind, seconds: f32) {
     }
 }
 
-fn pose_keyed_cast(pose: &mut Pose, keys: &[CastKey], from_release: f32, ends: f32) {
+pub fn pose_keyed_cast(pose: &mut Pose, keys: &[CastKey], from_release: f32, ends: f32) {
     let starts = keys[0].0;
     let weight = smooth((from_release - starts) / 0.14) * smooth((ends - from_release) / 0.2);
     let [left_x, left_y, left_z, right_x, right_y, right_z, depth, lean, twist] = curve_through(keys, from_release + SOFTENING_LAG_SECONDS);

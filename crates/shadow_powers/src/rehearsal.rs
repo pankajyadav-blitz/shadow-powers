@@ -16,6 +16,7 @@ use fight_core::{BotLevel, FightEvent, FighterChoice, FighterName, Weapon};
 use std::collections::VecDeque;
 use std::time::Duration;
 
+const APPROACH_TICKS: usize = 24;
 const MASHED_KEY_COUNT: usize = 15;
 const KEYS: [(&str, KeyCode); 25] = [
     ("A", KeyCode::KeyA),
@@ -253,6 +254,20 @@ fn follow_plan(
             for mut camera in &mut cameras {
                 camera.is_active = detail == "on";
             }
+        }
+        "approach" => {
+            let is_wanted = |event: &FightEvent| format!("{event:?}").starts_with(detail);
+            let choices: Vec<FighterChoice> = room.session.as_ref().map_or_else(Vec::new, |session| {
+                let fighters = session.after.fighters();
+                fighters.iter().map(|fighter| FighterChoice::new(fighter.name, fighter.weapon)).collect()
+            });
+            let was_found = (0..60).any(|seed| {
+                room.start_against_computers(choices.clone(), BotLevel::Hard);
+                let_computer_play(&mut room, Some(BotLevel::Hard), seed);
+                room.session.as_mut().expect("just started").skip_until_shortly_before(is_wanted, APPROACH_TICKS)
+            });
+            println!("{} approach {detail}", if was_found { "ok  " } else { "FAIL" });
+            plan.wait_seconds = 0.0;
         }
         "seek" => {
             let is_wanted = |event: &FightEvent| format!("{event:?}").starts_with(detail);

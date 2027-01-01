@@ -2,6 +2,8 @@ use crate::arena::{ArenaStage, ShadowLimb};
 use crate::bundled_assets::{bundled_bytes, bundled_path};
 use crate::canvas::{Canvas, light, paint};
 use crate::cast::{describe_fighter, slot_colors, weapon_model};
+use crate::figures::{draw_chain_links, draw_whip_lash};
+use crate::finishes::Finishes;
 use crate::looks::{BodyLook, WARRIOR_COUNT_MAXIMUM, GlowLook, GlowShellMaterial, ShadowBodyMaterial};
 use crate::session::{FightRoom, Session};
 use crate::sides::{Role, role_of};
@@ -13,7 +15,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 use fight_core::fighter::FULL_ENERGY_MILLI;
 use fight_core::players::are_opponents;
-use fight_core::{Fighter, FighterName, FighterState, HitZone, Weapon};
+use fight_core::{FightEvent, Fighter, FighterName, FighterState, HitZone, Weapon};
 use fight_motion::{FighterView, MoveLibrary, Puppet, PuppetFrame, Skeleton, TRAIL_SECONDS, TrailSample};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -115,6 +117,9 @@ struct WeaponModel {
 #[derive(Component)]
 struct GlowShell;
 
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WarriorSystems;
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<WarriorStage>()
         .add_systems(Startup, prepare_library)
@@ -122,6 +127,7 @@ pub fn plugin(app: &mut App) {
             Update,
             (call_warriors, pose_warriors, color_warriors, draw_cloth_and_trails)
                 .chain()
+                .in_set(WarriorSystems)
                 .after(crate::session::SessionSystems),
         )
         .add_systems(PostUpdate, collect_shadow_limbs.after(TransformSystems::Propagate))
@@ -294,6 +300,7 @@ fn dress_model(
 fn pose_warriors(
     time: Res<Time>,
     room: Res<FightRoom>,
+    finishes: Res<Finishes>,
     mut stage: ResMut<WarriorStage>,
     mut warriors: Query<(&mut Warrior, &mut Transform, &mut Visibility), Without<WeaponModel>>,
     mut weapons: Query<(&WeaponModel, &mut Transform, &mut Visibility), Without<Warrior>>,
@@ -319,6 +326,18 @@ fn pose_warriors(
                 }
                 for hit in felt_hits.iter().filter(|hit| hit.slot == slot) {
                     warrior.puppet.feel_hit(hit.zone, hit.direction);
+                }
+                for moment in &room.moments {
+                    if let FightEvent::Hit { victim, zone, .. } = *moment && victim == slot {
+                        warrior.puppet.remember_struck_part(zone);
+                    }
+                }
+                for finish in &finishes.running {
+                    if finish.victim == slot {
+                        warrior.puppet.learn_defeat(finish.defeat());
+                    } else if finish.winner == slot && finish.ends_the_round {
+                        warrior.puppet.close_the_round();
+                    }
                 }
                 warrior.puppet.update(seconds, &own, &opponent, points);
             }
@@ -468,6 +487,11 @@ fn draw_cloth_and_trails(stage: Res<WarriorStage>, mut canvas: ResMut<Canvas>) {
         }
         if let Some([from, to]) = frame.chain {
             canvas.ribbon(&[(from, 0.012, paint(LinearRgba::BLACK, 1.0)), (to, 0.012, paint(LinearRgba::BLACK, 1.0))]);
+        }
+        if !frame.lash.is_empty() {
+            let is_chain = stage.orders[slot].is_some_and(|order| order.weapon == Weapon::Chain);
+            let draw_lash = if is_chain { draw_chain_links } else { draw_whip_lash };
+            draw_lash(&mut canvas, &frame.lash, color);
         }
         let shade = LinearRgba::rgb(0.75 + color.red * 0.25, 0.75 + color.green * 0.25, 0.75 + color.blue * 0.25);
         let trail: Vec<_> = (0..(frame.trail.len().max(1) - 1) * TRAIL_STEPS + 1)

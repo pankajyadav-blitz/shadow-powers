@@ -31,6 +31,7 @@ pub const FIGHT_KEYS: [(KeyCode, Buttons); 15] = [
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SessionSystems;
 
+#[cfg_attr(feature = "rehearsal", derive(Clone))]
 pub struct Session {
     pub before: Match,
     pub after: Match,
@@ -116,6 +117,25 @@ impl Session {
             }
         }
         Vec::new()
+    }
+
+    /// Like `skip_until`, but stops a little earlier, so the way there can be seen.
+    #[cfg(feature = "rehearsal")]
+    pub fn skip_until_shortly_before(&mut self, is_wanted: impl Fn(&FightEvent) -> bool, lead_ticks: usize) -> bool {
+        let mut recent = std::collections::VecDeque::from([self.clone()]);
+        while self.winning_team.is_none() {
+            let mut moments = Vec::new();
+            self.advance_alone(PlayerInput::NONE, &mut moments);
+            if moments.iter().any(&is_wanted) {
+                *self = recent.pop_front().expect("the start is always there");
+                return true;
+            }
+            recent.push_back(self.clone());
+            if recent.len() > lead_ticks {
+                recent.pop_front();
+            }
+        }
+        false
     }
 }
 
