@@ -5,6 +5,7 @@ mod arena;
 mod bundled_assets;
 mod canvas;
 mod cast;
+mod credits;
 mod effects;
 mod figures;
 mod full_screen;

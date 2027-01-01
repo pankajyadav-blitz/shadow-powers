@@ -1,5 +1,6 @@
 use crate::arena::{ARENAS, ArenaStage};
 use crate::cast::{describe_fighter, power_label, protection_label, protection_words, tool_label, weapon_label, weapon_skill_words, weapon_weight_words};
+use crate::credits::{CREDITS, save_licenses};
 use crate::effects::Effects;
 use crate::interface::{ACCENT, DIM, Fonts, IsLoaded, LIGHT, PANEL, SOFT, full_screen};
 use crate::particles::Particles;
@@ -68,6 +69,7 @@ pub enum Screen {
     WifiAddress,
     Lobby,
     Notice(String),
+    Credits { saved: String },
     Fight,
     Result,
 }
@@ -336,7 +338,7 @@ fn describe_seat(occupant: &Occupant, is_mine: bool) -> String {
 fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> Vec<String> {
     let is_host = is_hosting(wifi);
     match &menu.screen {
-        Screen::Title => ["Story", "Fight the computer", "Play with friends on Wi-Fi", "Quit"].map(String::from).to_vec(),
+        Screen::Title => ["Story", "Fight the computer", "Play with friends on Wi-Fi", "Credits", "Quit"].map(String::from).to_vec(),
         Screen::StoryMap => STORY_FIGHTS
             .iter()
             .enumerate()
@@ -403,7 +405,7 @@ fn rows_of(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progress) -> V
                 })
                 .collect()
         }
-        Screen::Notice(_) => vec!["Back".into()],
+        Screen::Notice(_) | Screen::Credits { .. } => vec!["Back".into()],
         Screen::Result => match menu.purpose {
             Purpose::Story(_) if room.session.as_ref().is_some_and(|session| session.is_won()) => vec!["Continue the story".into()],
             Purpose::Story(_) | Purpose::Computer => vec!["Fight again".into(), "Change fighters".into(), "Main menu".into()],
@@ -625,6 +627,7 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
             }
             1 => menu.start_choosing(Purpose::Computer, false),
             2 => menu.go(Screen::WifiMenu),
+            3 => menu.go(Screen::Credits { saved: save_licenses() }),
             _ => drop(exit.write(AppExit::Success)),
         },
         Screen::StoryMap if menu.row <= around.progress.fights_won => menu.start_choosing(Purpose::Story(menu.row), false),
@@ -707,7 +710,7 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
                 (LobbyAction::ChangeComputerLevel, Some(game)) => set_next_computer_level(game),
             }
         }
-        Screen::Notice(_) => step_back(menu, around),
+        Screen::Notice(_) | Screen::Credits { .. } => step_back(menu, around),
         Screen::Result => pick_after_fight(menu, around),
         Screen::Fight => {}
     }
@@ -778,7 +781,7 @@ fn pick_after_fight(menu: &mut Menu, around: &mut Surroundings) {
 fn step_back(menu: &mut Menu, around: &mut Surroundings) {
     let now = around.time.elapsed();
     match menu.screen.clone() {
-        Screen::Title => menu.row = 3,
+        Screen::Title => menu.row = 4,
         Screen::Choosing { purpose, step } if step > 0 => {
             menu.go(Screen::Choosing { purpose, step: step - 1 });
             menu.row = menu.chosen_row(is_hosting(&around.wifi));
@@ -1022,6 +1025,11 @@ fn describe_screen(menu: &Menu, room: &FightRoom, wifi: &Wifi, progress: &Progre
             ("Lobby".into(), details, choose)
         }
         Screen::Notice(reason) => ("Notice".into(), vec![reason.clone()], "J or Enter to go back"),
+        Screen::Credits { saved } => (
+            "Credits".into(),
+            CREDITS.into_iter().map(String::from).chain([saved.clone()]).collect(),
+            "J or Enter to go back",
+        ),
         Screen::Result => {
             let Some(session) = &room.session else { return Default::default() };
             let is_won = session.is_won();
