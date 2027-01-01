@@ -194,7 +194,7 @@ impl ArenaStage {
     }
 
     pub fn is_ready(&self) -> bool {
-        self.built.is_some()
+        self.built == Some(self.chosen)
     }
 }
 
