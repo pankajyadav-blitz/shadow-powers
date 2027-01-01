@@ -4,6 +4,7 @@ use crate::arena::ArenaStage;
 use crate::menus::{Menu, Screen};
 use crate::progress::Progress;
 use crate::session::{FightRoom, Wifi, WifiGame};
+use crate::sounds::SoundBoard;
 use fight_net::{InternetBoard, Occupant};
 use crate::story::STORY_FIGHTS;
 use bevy::input::ButtonState;
@@ -16,7 +17,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 const MASHED_KEY_COUNT: usize = 15;
-const KEYS: [(&str, KeyCode); 23] = [
+const KEYS: [(&str, KeyCode); 25] = [
     ("A", KeyCode::KeyA),
     ("D", KeyCode::KeyD),
     ("E", KeyCode::KeyE),
@@ -32,6 +33,8 @@ const KEYS: [(&str, KeyCode); 23] = [
     ("Space", KeyCode::Space),
     ("O", KeyCode::KeyO),
     ("Tab", KeyCode::Tab),
+    ("F7", KeyCode::F7),
+    ("F8", KeyCode::F8),
     ("F11", KeyCode::F11),
     ("Enter", KeyCode::Enter),
     ("Escape", KeyCode::Escape),
@@ -111,6 +114,7 @@ fn follow_plan(
     progress: Res<Progress>,
     mut cameras: Query<&mut Camera>,
     wifi: Res<Wifi>,
+    sounds: Res<SoundBoard>,
     is_loaded: Res<crate::interface::IsLoaded>,
     window: Single<Entity, With<Window>>,
     mut keyboard: MessageWriter<KeyboardInput>,
@@ -284,6 +288,7 @@ fn follow_plan(
         }
         "vanish" => std::process::exit(0),
         "report" => {
+            println!("SOUND {}", sounds.describe());
             if let Some(session) = &room.session {
                 println!("FIGHT tick {} round {} me {}", session.after.tick(), session.after.round(), session.local_player);
                 for fighter in session.after.fighters() {
