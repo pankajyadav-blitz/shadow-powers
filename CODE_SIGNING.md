@@ -21,7 +21,7 @@ Changes from anybody else are reviewed before they are merged. Every signature i
 
 ## Privacy policy
 
-See [PRIVACY.md](PRIVACY.md). The game sends nothing to other computers unless you choose to play with friends. Only when you have typed a team word, it also leaves encrypted notes at ntfy.sh, which has its [own privacy policy](https://docs.ntfy.sh/privacy/).
+See [PRIVACY.md](PRIVACY.md). At every start the game asks GitHub once for the number of the newest version. Otherwise it sends nothing to other computers unless you choose to play with friends. Only when you have typed a team word, it also leaves encrypted notes at ntfy.sh, which has its [own privacy policy](https://docs.ntfy.sh/privacy/).
 
 ## Something wrong?
 

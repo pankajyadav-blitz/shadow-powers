@@ -13,7 +13,7 @@ fi
 icons="$HOME/.local/share/icons/hicolor/256x256/apps"
 entry="$HOME/.local/share/applications/shadow-powers.desktop"
 mkdir -p "$folder" "$icons" "$HOME/.local/share/applications"
-echo "Downloading Shadow Powers..."
+echo "Downloading Rise of Fighters..."
 curl -fL --retry 3 -o "$game.download" https://github.com/pankajyadav-blitz/shadow-powers/releases/latest/download/ShadowPowers-linux
 chmod +x "$game.download"
 mv "$game.download" "$game"
@@ -23,7 +23,7 @@ curl -fsSL --retry 3 -o "$icons/shadow-powers.png" https://raw.githubusercontent
 cat > "$entry" <<ENTRY
 [Desktop Entry]
 Type=Application
-Name=Shadow Powers
+Name=Rise of Fighters
 Exec=$game
 Icon=$icons/shadow-powers.png
 StartupWMClass=shadow-powers
@@ -37,5 +37,5 @@ if [ -d "$desktop" ] && [ "$desktop" != "$HOME" ]; then
     gio set "$desktop/shadow-powers.desktop" metadata::trusted true 2>/dev/null || true
 fi
 
-echo "Done. Next time, open Shadow Powers from your apps, or run: $game"
+echo "Done. Next time, open Rise of Fighters from your apps, or run: $game"
 exec "$game"

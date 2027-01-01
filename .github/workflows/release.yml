@@ -90,7 +90,7 @@ jobs:
           <key>CFBundleExecutable</key><string>ShadowPowers</string>
           <key>CFBundleIdentifier</key><string>game.shadowpowers</string>
           <key>CFBundleIconFile</key><string>icon</string>
-          <key>CFBundleName</key><string>Shadow Powers</string>
+          <key>CFBundleName</key><string>Rise of Fighters</string>
           <key>NSHighResolutionCapable</key><true/>
           <key>NSLocalNetworkUsageDescription</key><string>Finds a friend's game on the same Wi-Fi.</string>
           </dict></plist>

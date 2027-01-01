@@ -14,6 +14,8 @@ pub const PANEL: Color = Color::srgba(0.078, 0.043, 0.051, 0.74);
 
 #[derive(Resource)]
 pub struct Fonts {
+    /// Rozha One, for names and choices.
+    pub carved: Handle<Font>,
     pub strong: Handle<Font>,
     pub plain: Handle<Font>,
 }
@@ -21,6 +23,7 @@ pub struct Fonts {
 pub fn plugin(app: &mut App) {
     let assets = app.world().resource::<AssetServer>();
     let fonts = Fonts {
+        carved: assets.load(bundled_path("fonts/RozhaOne-Regular.ttf")),
         strong: assets.load(bundled_path("fonts/BarlowCondensed-SemiBold.ttf")),
         plain: assets.load(bundled_path("fonts/BarlowCondensed-Medium.ttf")),
     };
@@ -42,6 +45,10 @@ impl Fonts {
                 color: Color::srgba(0.05, 0.02, 0.02, 0.8),
             },
         )
+    }
+
+    pub fn carved(&self, words: impl Into<String>, height_percent: f32, color: Color) -> (Text, TextFont, TextColor, TextShadow) {
+        Self::write(&self.carved, words.into(), height_percent, color)
     }
 
     pub fn heading(&self, words: impl Into<String>, height_percent: f32, color: Color) -> (Text, TextFont, TextColor, TextShadow) {
@@ -118,7 +125,7 @@ fn hang_cover(mut commands: Commands, fonts: Res<Fonts>, mut images: ResMut<Asse
                 },
             ));
             cover.spawn((
-                fonts.heading("Shadow Powers", 10.5, LIGHT),
+                fonts.carved("Rise of Fighters", 8.6, LIGHT),
                 Node {
                     margin: UiRect::top(vh(2.5)),
                     ..default()

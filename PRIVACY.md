@@ -1,6 +1,6 @@
 # Privacy
 
-Shadow Powers has no accounts, no advertising and no tracking. The makers of the game receive nothing about you.
+Rise of Fighters has no accounts, no advertising and no tracking. The makers of the game receive nothing about you.
 
 ## What stays on your computer
 
@@ -15,7 +15,9 @@ Delete the folder to remove everything.
 
 ## What the game sends
 
-**Story and fights against the computer:** nothing.
+**At every start:** the game asks GitHub once which version is the newest, so the home page can tell you about it. The question holds nothing about you or your computer. Like every website, GitHub sees the internet address you connect from. Without internet the game simply goes on.
+
+**Story and fights against the computer:** nothing more.
 
 **Play with friends on the same Wi-Fi:** the computers talk directly to each other. Your friends get your player name, your choice of fighter and weapon, your moves in the fight and the network address of your computer. This is encrypted. While you have a game open, every computer on the same network can see it: your player name and the free places.
 
@@ -26,7 +28,7 @@ Delete the folder to remove everything.
 - Like every website, ntfy.sh sees the internet address you connect from, and when. It says that it keeps this in its log files for up to 60 days, see [its privacy policy](https://docs.ntfy.sh/privacy/).
 - The fight itself never goes through ntfy.sh.
 
-To stop this, delete the team word in the menu Play with friends on Wi-Fi.
+To stop this, delete the team word on the page Play with friends.
 
 ## Downloads
 

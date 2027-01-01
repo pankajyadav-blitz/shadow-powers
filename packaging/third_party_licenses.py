@@ -39,12 +39,17 @@ Bodies of the fighters
     skeletons are released under CC0 1.0 Universal (creativecommons.org/publicdomain/zero/1.0) by
     Data Collection AB, Joel Palmius and Jonas Hauquier. Clothes, armour and hair are made for this game.
 
-Moon in the icon
-    CGI Moon Kit: color and elevation maps by Ernie Wright (USRA), Scientific Visualization Studio, NASA.
-    Scientist: Noah Petro (NASA/GSFC). Source data: NASA Lunar Reconnaissance Orbiter (LRO) LOLA and LROC instrument
-    teams, Arizona State University. NASA does not endorse this game.
+Voices and sounds
+    HaelDB, thebardofblasphemy and Nocturnal_Vanguard.
+    Cici Fyre (cicifyre.itch.io): RPG Voice Starter Pack.
+    Kenney (kenney.nl): Voiceover Pack: Fighter, released under CC0 1.0 Universal.
 
-Font
+Surfaces
+    ambientCG (ambientcg.com) and Poly Haven (polyhaven.com), released under CC0 1.0 Universal.
+
+Fonts
+    Rozha One, Copyright (c) 2014 Indian Type Foundry (info@indiantypefoundry.com), SIL Open Font License 1.1 (text
+    below). Rozha is a trademark of the Indian Type Foundry.
     Barlow Condensed, Copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1 (text below).
 """
 
@@ -147,7 +152,8 @@ def main():
         if owner not in owners:
             owners.append(owner)
 
-    keep("Barlow Condensed (font)", (REPOSITORY / "crates/shadow_powers/assets/fonts/OFL.txt").read_text())
+    for font, file in [("Barlow Condensed (font)", "OFL.txt"), ("Rozha One (font)", "OFL-RozhaOne.txt")]:
+        keep(font, (REPOSITORY / "crates/shadow_powers/assets/fonts" / file).read_text())
     for crate in crates:
         for text in license_texts(crate):
             keep(f"{crate['name']} {crate['version']}", text)
@@ -162,7 +168,7 @@ def main():
     table = "\n".join(f"    {crate['name']} {crate['version']}: {crate['license']}" for crate in crates)
     texts = "\n\n".join(f"{RULE}\nUsed by: {', '.join(owners)}\n{RULE}\n\n{text}" for owners, text in owners_of.values())
     OUTPUT.write_text(
-        "Shadow Powers: work of others in this game\n\n"
+        "Rise of Fighters: work of others in this game\n\n"
         f"{GAME_MATERIAL}\n"
         "Program libraries\n"
         "    The game is written in Rust with the Bevy engine (bevy.org). It contains the Rust standard library\n"

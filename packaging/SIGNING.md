@@ -20,7 +20,7 @@ Windows warns about the download because nobody has signed it. SignPath Foundati
 ## Apply
 
 1. Fill in the form at <https://signpath.org/apply>. It asks for the project, its licence, the download page and the links from step 4.
-2. Say openly that the movement data (Carnegie Mellon University), the bodies (MakeHuman, CC0) and the moon picture (NASA) are free to use but have no OSI licence, and link to `THIRD-PARTY-LICENSES.txt`. Ask whether that is fine for them.
+2. Say openly that the movement data (Carnegie Mellon University) and the bodies (MakeHuman, CC0) are free to use but have no OSI licence, and that voices, sounds and surfaces were made by others, and link to `THIRD-PARTY-LICENSES.txt`. Ask whether that is fine for them.
 3. Wait for the answer by e-mail.
 
 ## When you are accepted
@@ -34,7 +34,7 @@ Windows warns about the download because nobody has signed it. SignPath Foundati
        <parameter name="version" default-value="none" />
      </parameters>
      <zip-file>
-       <pe-file path="ShadowPowers-windows.exe" product-name="Shadow Powers" product-version="${version}">
+       <pe-file path="ShadowPowers-windows.exe" product-name="Rise of Fighters" product-version="${version}">
          <authenticode-sign />
        </pe-file>
      </zip-file>

@@ -1,4 +1,4 @@
-# Shadow Powers
+# Rise of Fighters
 
 A 3D fighting game in round arenas, with fighters made of shadow. Play the story, fight the computer, or play with your friends on Wi-Fi: 1 against 1 or 2 against 2, up to four players.
 
@@ -40,7 +40,7 @@ We want to have the Windows file signed by SignPath Foundation, a free service f
 
 ### Remove the game
 
-- Windows: delete `ShadowPowers.exe` from your desktop, "Shadow Powers" from the Start menu, and the folder `%APPDATA%\ShadowPowers` with your progress.
+- Windows: delete `ShadowPowers.exe` from your desktop, "Rise of Fighters" from the Start menu, and the folder `%APPDATA%\ShadowPowers` with your progress.
 - Linux: `rm -r ~/.local/bin/shadow-powers ~/.local/share/applications/shadow-powers.desktop ~/.local/share/icons/hicolor/256x256/apps/shadow-powers.png ~/.local/share/ShadowPowers`, and delete the icon on your desktop.
 - Mac: delete the app and the folder `~/.local/share/ShadowPowers`.
 
@@ -81,15 +81,15 @@ Keys work together, for example D and Q to circle while you block.
 - A parry or a dodge at the last moment makes your next hit stronger.
 - Block covers only the front. Walk around a blocking opponent, or throw them with L.
 - Keep 25 energy for your protection when the opponent's bar is full.
-- Every protection is different: some burn, freeze or poison the attacker, some throw powers back, Kenji's smoke hides him, Ishani heals her friend too.
+- Every protection is different: some burn, freeze or poison the attacker, some throw powers back, Mukage's smoke hides him, Trisya heals her friend too.
 
 ## Who is who
 
-Every fighter has a name over the head; on Wi-Fi it is the name you typed, up to six letters. In 2 against 2 the colours tell the sides apart:
+Before a fight everybody is shown with name, fighter, weapon and side. In the fight every fighter has a name over the head; on Wi-Fi it is the name you typed, up to six letters, with the fighter next to it. The colours tell the sides apart:
 
 - **You**: blue outline, a blue ring on the floor with an arrow that points at your target.
-- **Your friend**: green.
-- **Opponents**: red. The one you aim at carries a yellow arrow and the word TARGET. Tab changes the target.
+- **Team mate**: green.
+- **Opponents**: red. The one you aim at carries a yellow arrow and the word Target. Tab changes the target.
 
 ## Weapons and their skills
 
@@ -138,23 +138,23 @@ Against a long weapon: block the first blow or dodge it, then walk in and attack
 
 | Fighter | Power and super | Throws | Protection |
 |---|---|---|---|
-| Hana, fan dancer | Blossom ring, Petal storm | Hairpins | Petal veil: fast steps, washes off poison and fire |
-| Vikram, war drummer | War drum (three beats), Thunder drums | Bronze disc | War cry: he and his friend stand like rocks |
-| Dhruv, star watcher | Falling star, Meteor shower | Star shards | Star ward: sends powers back and fills his energy |
-| Rook, jailer | Shackle, Iron cage | Manacles that hold | Iron cell: takes most of a hit and stops the attacker |
-| Raven, crow thief | Crow flock, Crow storm | Feathers | Feather cloak: gone for a moment |
-| Tusk, giant | Stampede, Earthquake | Javelin | Thick hide: nothing knocks him back |
-| Djinn, lamp spirit | Flame wave, Wishing fire | Oil lamp | Smoke form: burns whoever hits him |
-| Naga, serpent queen | Venom spit, Snake pit | Fang darts | Scale skin: poisons whoever hits her |
-| Luna, moon hunter | Moon arc (hits going and coming), Moon fall | Moon blade | Moon veil: powers turn into energy and a little health |
-| Tenzin, mountain monk | Spirit palm, Thousand palms | Prayer beads | Inner peace: gives back health and washes everything off |
+| Hanemi, fan dancer | Blossom ring, Petal storm | Hairpins | Petal veil: fast steps, washes off poison and fire |
+| Damaru, war drummer | War drum (three beats), Thunder drums | Bronze disc | War cry: he and his friend stand like rocks |
+| Dhumek, star watcher | Falling star, Meteor shower | Star shards | Star ward: sends powers back and fills his energy |
+| Lohgar, jailer | Shackle, Iron cage | Manacles that hold | Iron cell: takes most of a hit and stops the attacker |
+| Korvya, crow thief | Crow flock, Crow storm | Feathers | Feather cloak: gone for a moment |
+| Gajrok, giant | Stampede, Earthquake | Javelin | Thick hide: nothing knocks him back |
+| Jinzar, lamp spirit | Flame wave, Wishing fire | Oil lamp | Smoke form: burns whoever hits him |
+| Sarpya, serpent queen | Venom spit, Snake pit | Fang darts | Scale skin: poisons whoever hits her |
+| Selvya, moon hunter | Moon arc (hits going and coming), Moon fall | Moon blade | Moon veil: powers turn into energy and a little health |
+| Tsedor, mountain monk | Spirit palm, Thousand palms | Prayer beads | Inner peace: gives back health and washes everything off |
 
-Step aside when a ring appears under you: that is where Dhruv's star will fall. A dodge shakes off Otto's time bomb. Keep out of Nyra's reach and the drain stops.
+Step aside when a ring appears under you: that is where Dhumek's star will fall. A dodge shakes off Fuzek's time bomb. Keep out of Rosvyn's reach and the drain stops.
 
 ## Play with friends on the same Wi-Fi
 
 1. All computers join the same Wi-Fi and use the same version of the game.
-2. One player chooses Play with friends on Wi-Fi, then Create a game, and picks 1 against 1 or 2 against 2.
+2. One player chooses Play with friends, then Create a game, and picks 1 against 1 or 2 against 2.
 3. The others choose Join a game and pick it from the list. If the list stays empty, choose Type the address myself and enter the address shown in the lobby.
 4. In the lobby everybody can go to the other team. Computers take the free places in 2 against 2. Everybody else presses Ready, then the one who created the game picks Start the fight.
 5. If Windows or macOS asks about the network, allow the game. Nothing has to be changed in the firewall: both games write to each other first, and firewalls let the answers through.
@@ -167,7 +167,7 @@ Office and guest Wi-Fis often keep computers apart, and no game can change that.
 
 The games find each other here too, without addresses or codes.
 
-1. Everybody opens Play with friends on Wi-Fi and types the same Team word.
+1. Everybody opens Play with friends and types the same Team word.
 2. One creates a game. The others pick Join a game and see it in the list, marked "another Wi-Fi".
 
 This works when both Wi-Fis have IPv6, which many providers give. The game says so when it cannot work. Some company networks block such connections; then use a phone hotspot for everybody.
@@ -192,8 +192,9 @@ No accounts, no tracking. [PRIVACY.md](PRIVACY.md) says what the game stores and
 
 - Movement: the data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Converted to BVH by Bruce Hahne.
 - Bodies: made with MPFB and MakeHuman (CC0).
-- Moon in the icon: CGI Moon Kit, NASA's Scientific Visualization Studio, Ernie Wright (USRA).
-- Font: Barlow Condensed by The Barlow Project Authors (SIL Open Font License).
+- Voices and sounds: HaelDB, thebardofblasphemy, Nocturnal_Vanguard, Cici Fyre (RPG Voice Starter Pack), Kenney (Voiceover Pack: Fighter).
+- Surfaces: ambientCG and Poly Haven.
+- Fonts: Rozha One by Indian Type Foundry and Barlow Condensed by The Barlow Project Authors (SIL Open Font License).
 - Engine: Bevy, with many other free Rust libraries.
 
 All licence texts are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). The game saves them next to your progress when you open Credits. After a change of the libraries, run `python3 packaging/third_party_licenses.py`.

@@ -1,4 +1,4 @@
-Shadow Powers: work of others in this game
+Rise of Fighters: work of others in this game
 
 Movement recordings
     The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from

@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $game = Join-Path ([Environment]::GetFolderPath('Desktop')) 'ShadowPowers.exe'
 $download = "$game.download"
 
-Write-Host 'Downloading Shadow Powers to your desktop...'
+Write-Host 'Downloading Rise of Fighters to your desktop...'
 Write-Host 'What the game stores and sends: https://github.com/pankajyadav-blitz/shadow-powers/blob/main/PRIVACY.md'
 curl.exe -fL --retry 3 -o $download https://github.com/pankajyadav-blitz/shadow-powers/releases/latest/download/ShadowPowers-windows.exe
 if ($LASTEXITCODE -ne 0) {
@@ -14,12 +14,15 @@ if ($LASTEXITCODE -ne 0) {
 try {
     Move-Item $download $game -Force
 } catch {
-    Write-Host 'Close Shadow Powers first, then run the command again.' -ForegroundColor Red
+    Write-Host 'Close Rise of Fighters first, then run the command again.' -ForegroundColor Red
     return
 }
 
 try {
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Shadow Powers.lnk'))
+    $programs = [Environment]::GetFolderPath('Programs')
+    # The game had another name before version 5.
+    Remove-Item (Join-Path $programs 'Shadow Powers.lnk') -ErrorAction SilentlyContinue
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'Rise of Fighters.lnk'))
     $shortcut.TargetPath = $game
     $shortcut.Save()
 } catch {
@@ -28,7 +31,7 @@ try {
 
 try {
     Start-Process $game
-    Write-Host 'Done. Next time, open ShadowPowers on your desktop or in the Start menu.' -ForegroundColor Green
+    Write-Host 'Done. Next time, open ShadowPowers on your desktop or Rise of Fighters in the Start menu.' -ForegroundColor Green
 } catch {
     Write-Host "Windows did not start the game: $($_.Exception.Message)" -ForegroundColor Yellow
     Write-Host 'Help: https://github.com/pankajyadav-blitz/shadow-powers#windows-blocks-the-game'

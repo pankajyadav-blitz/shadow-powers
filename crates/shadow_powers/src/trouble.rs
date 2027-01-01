@@ -9,7 +9,7 @@ pub fn show_trouble_in_a_window() {
         static IS_SHOWN: AtomicBool = AtomicBool::new(false);
         print_trouble(trouble);
         if !IS_SHOWN.swap(true, Ordering::SeqCst) {
-            show_message(&format!("Shadow Powers {} had to stop.\n\n{ADVICE}\n\n{trouble}", env!("CARGO_PKG_VERSION")));
+            show_message(&format!("Rise of Fighters {} had to stop.\n\n{ADVICE}\n\n{trouble}", env!("CARGO_PKG_VERSION")));
         }
     }));
 }
@@ -22,7 +22,7 @@ fn show_message(message: &str) {
         fn MessageBoxW(owner: *mut std::ffi::c_void, text: *const u16, title: *const u16, style: u32) -> i32;
     }
     let as_windows_text = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (text, title) = (as_windows_text(message), as_windows_text("Shadow Powers"));
+    let (text, title) = (as_windows_text(message), as_windows_text("Rise of Fighters"));
     // SAFETY: both texts end with a zero and live until the window is closed.
     unsafe {
         MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), ERROR_ICON_IN_FRONT);
