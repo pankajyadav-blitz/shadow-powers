@@ -100,7 +100,7 @@ fn lift_cover(
     mut is_loaded: ResMut<IsLoaded>,
     cover: Query<Entity, With<LoadingCover>>,
 ) {
-    let is_waiting = !arena.is_ready() || library.models.values().any(|model| !assets.is_loaded_with_dependencies(model));
+    let is_waiting = !arena.is_ready() || !library.is_ready(&assets);
     if is_loaded.0 || is_waiting {
         return;
     }
