@@ -11,6 +11,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
 use bevy::mesh::VertexAttributeValues;
 use bevy::mesh::skinning::SkinnedMesh;
+use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 use fight_core::fighter::FULL_ENERGY_MILLI;
@@ -85,10 +86,32 @@ impl WarriorStage {
 
 #[derive(Resource)]
 pub struct WarriorLibrary {
-    pub models: HashMap<&'static str, Handle<WorldAsset>>,
+    models_in_use: HashMap<&'static str, Handle<WorldAsset>>,
     skeletons: HashMap<FighterName, Arc<Skeleton>>,
     moves: Arc<MoveLibrary>,
     shells: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+}
+
+impl WarriorLibrary {
+    fn model(&mut self, name: &'static str, assets: &AssetServer) -> Handle<WorldAsset> {
+        let load = || {
+            let folder = if FighterName::ALL.iter().any(|fighter| describe_fighter(*fighter).model == name) { "warriors" } else { "arsenal" };
+            assets.load(GltfAssetLabel::Scene(0).from_asset(bundled_path(&format!("{folder}/{name}.glb"))))
+        };
+        self.models_in_use.entry(name).or_insert_with(load).clone()
+    }
+
+    fn forget_unused(&mut self, orders: &[Option<WarriorOrder>]) {
+        let is_ordered = |name: &str| {
+            let mut ordered = orders.iter().flatten();
+            ordered.any(|order| describe_fighter(order.fighter).model == name || weapon_model(order.weapon) == Some(name))
+        };
+        self.models_in_use.retain(|name, _| is_ordered(name));
+    }
+
+    pub fn is_ready(&self, assets: &AssetServer) -> bool {
+        self.models_in_use.values().all(|model| assets.is_loaded_with_dependencies(model))
+    }
 }
 
 #[derive(Resource)]
@@ -134,23 +157,16 @@ pub fn plugin(app: &mut App) {
         .add_observer(dress_model);
 }
 
-fn prepare_library(mut commands: Commands, assets: Res<AssetServer>, mut bodies: ResMut<Assets<ShadowBodyMaterial>>, mut shells: ResMut<Assets<GlowShellMaterial>>) {
+fn prepare_library(mut commands: Commands, mut bodies: ResMut<Assets<ShadowBodyMaterial>>, mut shells: ResMut<Assets<GlowShellMaterial>>) {
     let moves_text = std::str::from_utf8(bundled_bytes("motion/moves.json")).expect("moves are text");
     let personalities_text = std::str::from_utf8(bundled_bytes("motion/personalities.json")).expect("personalities are text");
-    let scene = |file: String| assets.load(GltfAssetLabel::Scene(0).from_asset(bundled_path(&file)));
-    let mut models = HashMap::new();
     let mut skeletons = HashMap::new();
     for fighter in FighterName::ALL {
-        let model = describe_fighter(fighter).model;
-        let file = format!("warriors/{model}.glb");
+        let file = format!("warriors/{}.glb", describe_fighter(fighter).model);
         skeletons.insert(fighter, Arc::new(Skeleton::from_glb(bundled_bytes(&file)).expect("warrior skeleton is valid")));
-        models.insert(model, scene(file));
-    }
-    for model in Weapon::ALL.into_iter().filter_map(weapon_model) {
-        models.insert(model, scene(format!("arsenal/{model}.glb")));
     }
     commands.insert_resource(WarriorLibrary {
-        models,
+        models_in_use: HashMap::new(),
         skeletons,
         moves: Arc::new(MoveLibrary::from_json(moves_text, personalities_text).expect("moves are valid")),
         shells: HashMap::new(),
@@ -169,11 +185,13 @@ fn prepare_library(mut commands: Commands, assets: Res<AssetServer>, mut bodies:
 
 fn call_warriors(
     mut commands: Commands,
-    library: Res<WarriorLibrary>,
+    assets: Res<AssetServer>,
+    mut library: ResMut<WarriorLibrary>,
     mut stage: ResMut<WarriorStage>,
     mut warriors: Query<(Entity, &mut Warrior)>,
     weapons: Query<(Entity, &WeaponModel)>,
 ) {
+    library.forget_unused(&stage.orders);
     for slot in 0..WARRIOR_COUNT_MAXIMUM {
         let order = stage.orders[slot];
         let present = warriors.iter_mut().find(|(_, warrior)| warrior.slot == slot);
@@ -207,7 +225,7 @@ fn call_warriors(
                     bones: Vec::new(),
                     round: 0,
                 },
-                WorldAssetRoot(library.models[describe_fighter(order.fighter).model].clone()),
+                WorldAssetRoot(library.model(describe_fighter(order.fighter).model, &assets)),
                 Transform::default(),
                 Visibility::Hidden,
             ));
@@ -216,7 +234,7 @@ fn call_warriors(
             for hand in [0, 1] {
                 commands.spawn((
                     WeaponModel { slot, hand },
-                    WorldAssetRoot(library.models[model].clone()),
+                    WorldAssetRoot(library.model(model, &assets)),
                     Transform::default(),
                     Visibility::Hidden,
                 ));
@@ -269,13 +287,18 @@ fn dress_model(
     } else {
         return;
     };
+    library.shells.retain(|mesh, _| meshes.contains(*mesh));
     for entity in children.iter_descendants(root) {
         let Ok((mesh, skin)) = drawn.get(entity) else { continue };
         let shell = library
             .shells
             .entry(mesh.0.id())
             .or_insert_with(|| {
-                let shell = shell_of(meshes.get(&mesh.0).expect("mesh is loaded with its scene"));
+                let mut body = meshes.get_mut(&mesh.0).expect("mesh is loaded with its scene");
+                let mut shell = shell_of(&body);
+                body.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                shell.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                drop(body);
                 meshes.add(shell)
             })
             .clone();
