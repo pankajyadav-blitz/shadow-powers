@@ -171,6 +171,7 @@ fn follow_plan(
         return;
     };
     let (order, detail) = step.split_once(' ').unwrap_or((&step, ""));
+    println!("{:6.1} s, frame {:4}: {step}", plan.started.elapsed().as_secs_f32(), plan.frames);
     plan.wait_seconds = 0.07;
     match order {
         "tap" => {
