@@ -16,7 +16,7 @@ Take the file for your system from the [latest release](../../releases/latest):
 
 ### Install with one command
 
-Windows: open PowerShell and paste this. It puts the game on your desktop and starts it.
+Windows: open PowerShell and paste this. It puts the game on your desktop and in the Start menu, and starts it. Run it again to get a newer version.
 
 ```powershell
 irm https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/install.ps1 | iex
@@ -149,4 +149,4 @@ To find each other, the games leave short notes on the free public service ntfy.
 
 ## Credits
 
-Movement uses recordings from the Carnegie Mellon University motion capture database (mocap.cs.cmu.edu). Bodies start from MPFB/MakeHuman base meshes (CC0). The font is Barlow Condensed (SIL Open Font License, see `crates/shadow_powers/assets/fonts/OFL.txt`).
+Movement uses recordings from the Carnegie Mellon University motion capture database (mocap.cs.cmu.edu). Bodies start from MPFB/MakeHuman base meshes (CC0). The moon in the icon is from NASA's CGI Moon Kit (NASA's Scientific Visualization Studio). The font is Barlow Condensed (SIL Open Font License, see `crates/shadow_powers/assets/fonts/OFL.txt`).
