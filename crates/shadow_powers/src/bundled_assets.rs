@@ -9,6 +9,18 @@ pub fn plugin(app: &mut App) {
     for (name, bytes) in BUNDLED_FILES {
         registry.insert_asset(PathBuf::from(name), Path::new(name), *bytes);
     }
+    #[cfg(feature = "rehearsal")]
+    take_changed_shaders(registry);
+}
+
+/// A shader under work can be tried without building the whole game again.
+#[cfg(feature = "rehearsal")]
+fn take_changed_shaders(registry: &EmbeddedAssetRegistry) {
+    let Ok(folder) = std::env::var("REHEARSAL_SHADERS") else { return };
+    for entry in std::fs::read_dir(folder).expect("a folder of shaders").flatten() {
+        let name = format!("shaders/{}", entry.file_name().to_string_lossy());
+        registry.insert_asset(PathBuf::from(&name), Path::new(&name), std::fs::read(entry.path()).expect("a readable shader"));
+    }
 }
 
 pub fn bundled_path(name: &str) -> String {

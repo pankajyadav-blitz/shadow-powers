@@ -5,6 +5,7 @@ import bevy_pbr::render::{
     skinning,
     view_transformations::position_world_to_clip,
 };
+import bevy_render::utils::octahedral_decode_signed;
 import shaders::shared::stored;
 
 struct GlowLook { color: vec4<f32>, width: f32, depth_push: f32, unused_a: f32, unused_b: f32 }
@@ -15,14 +16,15 @@ struct GlowLook { color: vec4<f32>, width: f32, depth_push: f32, unused_a: f32, 
 fn vertex(compressed: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let vertex = decompress_vertex(compressed, compressed.instance_index);
+    let outline_normal = octahedral_decode_signed(vertex.uv);
 @if(SKINNED)
     let world_from_local = skinning::skin_model(vertex.joint_indices, vertex.joint_weights, compressed.instance_index);
 @else
     let world_from_local = mesh_functions::get_world_from_local(compressed.instance_index);
 @if(SKINNED)
-    let normal = normalize(skinning::skin_normals(world_from_local, vertex.normal));
+    let normal = normalize(skinning::skin_normals(world_from_local, outline_normal));
 @else
-    let normal = normalize(mesh_functions::mesh_normal_local_to_world(vertex.normal, compressed.instance_index));
+    let normal = normalize(mesh_functions::mesh_normal_local_to_world(outline_normal, compressed.instance_index));
     let surface = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(vertex.position, 1.0));
     let raised = surface.xyz + normal * look.width;
     let away = normalize(raised - view.world_position);

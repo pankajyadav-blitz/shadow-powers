@@ -14,6 +14,9 @@ const FAR_GAP: f32 = 4.5;
 const DETOUR_SPEED: f32 = 1.4;
 const BODY_CLEARANCE: f32 = 0.9;
 const CAMERA_DETOURS: [f32; 6] = [0.0, 0.35, -0.35, 0.7, -0.7, -1.1];
+const ENDING_MOVE_SECONDS: f32 = 2.5;
+const ENDING_TURN_DEGREES: f32 = 24.0;
+const ENDING_APPROACH: f32 = 0.16;
 const HEAVY_BLOW: f32 = 0.42;
 const PUNCH_DEGREES: f32 = 2.6;
 const FIGHT_VIEW_DEGREES: f32 = 42.0;
@@ -44,6 +47,8 @@ pub struct View {
     /// A heavy blow pulls the picture closer for a moment.
     punch: f32,
     opening_degrees: f32,
+    /// How long the last blow of a round has been shown, in seconds.
+    ending_seconds: f32,
 }
 
 impl View {
@@ -70,6 +75,7 @@ pub fn plugin(app: &mut App) {
         shake: 0.0,
         punch: 0.0,
         opening_degrees: MENU_VIEW_DEGREES,
+        ending_seconds: 0.0,
     })
     .add_systems(Startup, place_camera)
     .add_systems(Update, follow_action.after(crate::session::SessionSystems));
@@ -139,11 +145,14 @@ fn watch_fight(view: &mut View, session: &Session, stage: &WarriorStage, seconds
         (true, _) => (46.0, 17.0),
         (false, _) => (64.0, 26.0),
     };
+    view.ending_seconds = if is_ending { (view.ending_seconds + seconds).min(ENDING_MOVE_SECONDS) } else { 0.0 };
+    let ending = view.ending_seconds / ENDING_MOVE_SECONDS;
+    let (aside_when_near, aside_when_far) = (aside_when_near + ENDING_TURN_DEGREES * ending, aside_when_far + ENDING_TURN_DEGREES * ending);
     let farness = ((gap - NEAR_GAP) / (FAR_GAP - NEAR_GAP)).clamp(0.0, 1.0);
     let aside = view.aside.unwrap_or(aside_when_far);
     let aside = aside + (aside_when_near + (aside_when_far - aside_when_near) * farness - aside) * (1.0 - (-3.0 * seconds).exp());
     view.aside = Some(aside);
-    let distance = (if is_team_fight { 4.3 } else { 3.7 } + gap * 0.22).min(6.4);
+    let distance = (if is_team_fight { 4.3 } else { 3.7 } + gap * 0.22).min(6.4) * (1.0 - ENDING_APPROACH * ending);
     let height = if is_team_fight { 2.15 } else { 1.75 } + gap * 0.07;
     let base = from_above(own.lerp(target, 0.22));
     let lifted = (own.y - 0.9).max(0.0) * 0.4;
@@ -260,6 +269,7 @@ mod tests {
             shake: 0.0,
             punch: 0.0,
             opening_degrees: FIGHT_VIEW_DEGREES,
+            ending_seconds: 0.0,
         }
     }
 

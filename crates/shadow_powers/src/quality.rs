@@ -47,10 +47,6 @@ impl QualityLevel {
         Self::ALL.into_iter().find(|level| *level > self)
     }
 
-    pub fn is_rich(self) -> bool {
-        self == Self::High
-    }
-
     pub fn is_simple(self) -> bool {
         self == Self::Low
     }

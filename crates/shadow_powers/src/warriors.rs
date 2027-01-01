@@ -3,11 +3,13 @@ use crate::bundled_assets::{bundled_bytes, bundled_path};
 use crate::canvas::{Canvas, light, paint};
 use crate::cast::{describe_fighter, slot_colors, weapon_model};
 use crate::looks::{BodyLook, WARRIOR_COUNT_MAXIMUM, GlowLook, GlowShellMaterial, ShadowBodyMaterial};
+use crate::quality::{PictureQuality, QualityLevel};
 use crate::session::{FightRoom, Session};
 use crate::sides::{Role, role_of};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
-use bevy::mesh::VertexAttributeValues;
+use bevy::math::Vec3Swizzles;
+use bevy::mesh::{MeshCompressionArgs, VertexAttributeValues};
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -16,7 +18,7 @@ use fight_core::fighter::FULL_ENERGY_MILLI;
 use fight_core::players::are_opponents;
 use fight_core::{Fighter, FighterName, FighterState, HitZone, Weapon};
 use fight_motion::{FighterView, MoveLibrary, Puppet, PuppetFrame, Skeleton, TRAIL_SECONDS, TrailSample};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const TRAIL_STEPS: usize = 6;
@@ -90,13 +92,20 @@ pub struct WarriorLibrary {
     models_in_use: HashMap<&'static str, Handle<WorldAsset>>,
     skeletons: HashMap<FighterName, Arc<Skeleton>>,
     moves: Arc<MoveLibrary>,
-    shells: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+    /// Meshes that already carry the normals of their outline.
+    outlined: HashSet<AssetId<Mesh>>,
+    shows_simple_models: bool,
 }
 
 impl WarriorLibrary {
     fn model(&mut self, name: &'static str, assets: &AssetServer) -> Handle<WorldAsset> {
         let load = || {
-            let folder = if FighterName::ALL.iter().any(|fighter| describe_fighter(*fighter).model == name) { "warriors" } else { "arsenal" };
+            let is_fighter = FighterName::ALL.iter().any(|fighter| describe_fighter(*fighter).model == name);
+            let folder = match (is_fighter, self.shows_simple_models) {
+                (true, true) => "warriors/simple",
+                (true, false) => "warriors",
+                (false, _) => "arsenal",
+            };
             assets.load(GltfAssetLabel::Scene(0).from_asset(bundled_path(&format!("{folder}/{name}.glb"))))
         };
         self.models_in_use.entry(name).or_insert_with(load).clone()
@@ -146,7 +155,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, prepare_library)
         .add_systems(
             Update,
-            (call_warriors, pose_warriors, color_warriors, draw_cloth_and_trails)
+            (choose_models, call_warriors, pose_warriors, color_warriors, draw_cloth_and_trails)
                 .chain()
                 .after(crate::session::SessionSystems),
         )
@@ -166,7 +175,8 @@ fn prepare_library(mut commands: Commands, mut bodies: ResMut<Assets<ShadowBodyM
         models_in_use: HashMap::new(),
         skeletons,
         moves: Arc::new(MoveLibrary::from_json(moves_text, personalities_text).expect("moves are valid")),
-        shells: HashMap::new(),
+        outlined: HashSet::new(),
+        shows_simple_models: false,
     });
     let mut shell = |width: f32, depth_push: f32| {
         shells.add(GlowShellMaterial {
@@ -178,6 +188,20 @@ fn prepare_library(mut commands: Commands, mut bodies: ResMut<Assets<ShadowBodyM
         body_shells: [(); WARRIOR_COUNT_MAXIMUM].map(|()| shell(BODY_GLOW_WIDTH, 0.16)),
         weapon_shells: [(); WARRIOR_COUNT_MAXIMUM].map(|()| shell(WEAPON_GLOW_WIDTH, 0.05)),
     });
+}
+
+/// The simple models have the same bones, so a fighter goes on in the same pose after the change.
+fn choose_models(mut commands: Commands, assets: Res<AssetServer>, quality: Res<PictureQuality>, mut library: ResMut<WarriorLibrary>, mut warriors: Query<(Entity, &mut Warrior)>) {
+    let wants_simple_models = quality.level != QualityLevel::High;
+    if library.shows_simple_models == wants_simple_models {
+        return;
+    }
+    library.shows_simple_models = wants_simple_models;
+    library.models_in_use.clear();
+    for (entity, mut warrior) in &mut warriors {
+        warrior.bones.clear();
+        commands.entity(entity).insert(WorldAssetRoot(library.model(describe_fighter(warrior.fighter).model, &assets)));
+    }
 }
 
 fn call_warriors(
@@ -240,23 +264,31 @@ fn call_warriors(
     }
 }
 
-/// The shell is pushed outwards along one averaged normal per place, otherwise hard edges would tear it open.
-fn shell_of(mesh: &Mesh) -> Mesh {
-    let mut shell = mesh.clone();
+/// The outline is the body itself, pushed outwards along one averaged normal per place: hard edges would tear it open.
+/// That normal travels in the unused picture coordinates, so body and outline share one mesh.
+fn add_outline_normals(mesh: &mut Mesh) {
     let places: Vec<[i32; 3]> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
         Some(VertexAttributeValues::Float32x3(places)) => places.iter().map(|place| place.map(|metres| (metres * 2000.0).round() as i32)).collect(),
-        _ => return shell,
+        _ => return,
     };
-    if let Some(VertexAttributeValues::Float32x3(normals)) = shell.attribute_mut(Mesh::ATTRIBUTE_NORMAL) {
-        let mut sums: HashMap<[i32; 3], Vec3> = HashMap::new();
-        for (place, normal) in places.iter().zip(normals.iter()) {
-            *sums.entry(*place).or_default() += Vec3::from_array(*normal);
-        }
-        for (place, normal) in places.iter().zip(normals.iter_mut()) {
-            *normal = sums[place].normalize_or(Vec3::from_array(*normal)).to_array();
-        }
+    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { return };
+    let mut sums: HashMap<[i32; 3], Vec3> = HashMap::new();
+    for (place, normal) in places.iter().zip(normals) {
+        *sums.entry(*place).or_default() += Vec3::from_array(*normal);
     }
-    shell
+    let outline_normals: Vec<[f32; 2]> = places
+        .iter()
+        .zip(normals)
+        .map(|(place, normal)| folded(sums[place].normalize_or(Vec3::from_array(*normal).normalize_or(Vec3::Y))).to_array())
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, outline_normals);
+}
+
+/// A direction as two numbers: the unit ball folded onto a square. The shader unfolds it again.
+fn folded(direction: Vec3) -> Vec2 {
+    let flat = direction / direction.abs().element_sum();
+    let wrapped = (Vec2::ONE - flat.yx().abs()) * Vec2::new(1.0f32.copysign(flat.x), 1.0f32.copysign(flat.y));
+    if flat.z >= 0.0 { flat.xy() } else { wrapped }
 }
 
 fn dress_model(
@@ -284,28 +316,24 @@ fn dress_model(
     } else {
         return;
     };
-    library.shells.retain(|mesh, _| meshes.contains(*mesh));
+    library.outlined.retain(|mesh| meshes.contains(*mesh));
     for entity in children.iter_descendants(root) {
         let Ok((mesh, skin)) = drawn.get(entity) else { continue };
-        let shell = library
-            .shells
-            .entry(mesh.0.id())
-            .or_insert_with(|| {
-                let mut body = meshes.get_mut(&mesh.0).expect("mesh is loaded with its scene");
-                let mut shell = shell_of(&body);
-                body.asset_usage = RenderAssetUsages::RENDER_WORLD;
-                shell.asset_usage = RenderAssetUsages::RENDER_WORLD;
-                drop(body);
-                meshes.add(shell)
-            })
-            .clone();
+        if library.outlined.insert(mesh.0.id()) {
+            let mut body = meshes.get_mut(&mesh.0).expect("mesh is loaded with its scene");
+            add_outline_normals(&mut body);
+            if let Err(errors) = body.compress_mesh(&MeshCompressionArgs::regular()) {
+                warn!("a model stays large in memory: {errors:?}");
+            }
+            body.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        }
         commands
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
             .insert((MeshMaterial3d(looks.bodies[slot].clone()), NoFrustumCulling));
         let mut glow = commands.spawn((
             GlowShell,
-            Mesh3d(shell),
+            mesh.clone(),
             MeshMaterial3d(shell_look.clone()),
             NoFrustumCulling,
             Transform::default(),

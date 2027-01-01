@@ -109,7 +109,7 @@ pub fn world_camera() -> impl Bundle {
 
 fn fit_world_to_window(
     quality: Res<PictureQuality>,
-    window: Single<&Window>,
+    window: Single<Ref<Window>>,
     mut images: ResMut<Assets<Image>>,
     camera: Single<(&mut RenderTarget, &mut Msaa), With<WorldCamera>>,
     mut shown: Local<Option<(UVec2, TextureFormat)>>,
@@ -134,6 +134,7 @@ fn fit_world_to_window(
     let mut picture = Image::new_target_texture(size.x, size.y, format, None);
     picture.data = None;
     picture.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    picture.copy_on_resize = false;
     *target = RenderTarget::Image(ImageRenderTarget {
         handle: images.add(picture),
         scale_factor: size.y as f32 / window.height().max(1.0),
@@ -435,6 +436,7 @@ fn finish_picture(
     mut context: RenderContext,
 ) {
     let is_window = views.window == Some(window.entity());
+    eprintln!("PROBE window {is_window} pipelines {} uniform {} world {:?} textures {}", pipelines.is_some(), uniform.0.binding().is_some(), views.world, views.world.is_some_and(|world| worlds.get(world).is_ok()));
     let (target, window_view) = window.into_inner();
     let (Some(pipelines), Some(uniform), Some((world, textures, msaa))) = (pipelines, uniform.0.binding(), views.world.and_then(|world| worlds.get(world).ok())) else {
         return;

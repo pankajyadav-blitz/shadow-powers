@@ -413,7 +413,7 @@ fn order_arena(mut stage: ResMut<ArenaStage>, assets: Res<AssetServer>, quality:
                 .load_builder()
                 .with_settings(|settings: &mut GltfLoaderSettings| {
                     settings.load_meshes = RenderAssetUsages::RENDER_WORLD;
-                    settings.mesh_compression = Some(MeshCompressionArgs::ALL);
+                    settings.mesh_compression = Some(MeshCompressionArgs::regular());
                 })
                 .load(ground),
             pictures: default(),
