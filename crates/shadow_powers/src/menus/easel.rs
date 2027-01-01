@@ -277,7 +277,8 @@ impl Workshop<'_, '_> {
         if old.is_none_or(|old| old.place() != stroke.place()) {
             let (spot, turn) = stroke.place();
             let is_writing = matches!(stroke, Stroke::Words(_));
-            let size = |length: f32| if is_writing { Val::Auto } else { px(length * rem) };
+            // A line thinner than one pixel would be rounded away.
+            let size = |length: f32| if is_writing { Val::Auto } else { px(if length > 0.0 { (length * rem).max(1.0) } else { 0.0 }) };
             let radius = if let Stroke::Plain { radius, .. } = stroke { *radius } else { 0.0 };
             self.commands.entity(entity).insert((
                 Node {

@@ -99,7 +99,7 @@ pub fn draw(page: &mut Page, known: &Known, boards: &Boards) {
     let words = if is_open { format!("Choose {}", describe_fighter(shown).name) } else { "Locked".into() };
     page.plate(Spot::new(width * 0.5 - 17.0, height - 5.4, 15.0, 2.9), Some("J"), &words, true, is_open);
     let x = width * 0.5 + 1.6;
-    page.key(x, height - 4.75, "F", 1.55);
+    page.key(x, height - 4.75, "F", 1.55, 1.0);
     page.write(x + 2.15, height - 4.7, if menu.is_turned { "Turn the card back" } else { "Turn the card over" }, Ink::strong(1.15, QUIET));
 }
 

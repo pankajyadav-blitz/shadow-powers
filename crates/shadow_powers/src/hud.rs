@@ -283,11 +283,12 @@ fn draw_player(page: &mut Page, session: &Session, player: usize, side: usize, y
     page.paint(charged, glow);
     let mark = on_side(page, side, Spot::new(x + energy_width * POWER_COST_MILLI as f32 / FULL_ENERGY_MILLI as f32, energy_y, 0.1, energy_height));
     page.plain(mark, hue(HEADING, 0.7));
-    if is_large {
-        let team = team_of(player);
+    let team = team_of(player);
+    let leads_enemies = team != team_of(session.local_player) && players_on(session, side).into_iter().next() == Some(player);
+    if is_large || leads_enemies {
         for round in 0..WINS_NEEDED {
             let is_won = session.after.wins(team) > round;
-            let place = on_side(page, side, Spot::new(x + width - 1.5 - round as f32 * 1.7, energy_y - 0.08, 1.0, 1.0)).middle();
+            let place = on_side(page, side, Spot::new(x + whole - 1.5 - round as f32 * 1.7, energy_y - 0.08, 1.0, 1.0)).middle();
             let (fill, edge) = if is_won { (CINNABAR, LIGHT_BRASS) } else { (0x140c0c, BRASS) };
             page.diamond(place.0, place.1, 0.95, hue(fill, 1.0), hue(edge, 1.0));
         }

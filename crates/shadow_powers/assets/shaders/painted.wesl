@@ -1,5 +1,5 @@
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
-import shaders::menu_shared::{Sheet, box_distance, finished, grey_of, over, overlaid, seen_at, to_stored};
+import shaders::menu_shared::{TAU, Sheet, box_distance, chance, finished, grey_of, over, overlaid, seen_at, to_stored};
 
 struct Wash {
     start: vec4<f32>,
@@ -41,7 +41,10 @@ const FITS: f32 = 2.0;
 const HAS_HEIGHT: f32 = 3.0;
 const HAS_WIDTH: f32 = 4.0;
 const IS_BRUSH: f32 = 5.0;
+// A wide shadow needs more looks at the picture, otherwise its edge has steps.
 const SHADOW_TAPS: i32 = 10;
+const WIDE_SHADOW: f32 = 1.5;
+const WIDE_SHADOW_TAPS: i32 = 26;
 
 // Left, top, width and height of the whole picture.
 fn picture_box(size: vec2<f32>) -> vec4<f32> {
@@ -113,12 +116,14 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
             cover *= 1.0 - smoothstep(look.fade.x, look.fade.y, high);
         }
         if look.drop_color.a > 0.0 {
-            for (var tap = 0; tap < SHADOW_TAPS; tap += 1) {
-                let turn = f32(tap) * 2.3999632;
-                let away = sqrt((f32(tap) + 0.5) / f32(SHADOW_TAPS)) * look.drop_shape.z;
+            let taps = select(SHADOW_TAPS, WIDE_SHADOW_TAPS, look.drop_shape.z > WIDE_SHADOW);
+            let start = TAU * chance(floor(in.position.xy));
+            for (var tap = 0; tap < taps; tap += 1) {
+                let turn = start + f32(tap) * 2.3999632;
+                let away = sqrt((f32(tap) + 0.5) / f32(taps)) * look.drop_shape.z;
                 drop += painting_at(local - look.drop_shape.xy + vec2(cos(turn), sin(turn)) * away, frame).a;
             }
-            drop *= look.drop_color.a * look.light.z / f32(SHADOW_TAPS);
+            drop *= look.drop_color.a * look.light.z / f32(taps);
             paint = over(paint, look.drop_color.rgb, drop);
         }
         paint = over(paint, color, cover);

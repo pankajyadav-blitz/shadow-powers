@@ -61,9 +61,9 @@ pub fn draw(page: &mut Page, known: &Known) {
     let model = model_of(fight.opponent);
     let foe = page.picture("portraits", model);
     let tall = height - 47.6 + 32.0;
-    let mut look = Look::clear().standing(&foe, 15.0, 1.0, tall).fading(0.72, 0.9);
+    let mut look = Look::clear().standing(&foe, 23.0, 1.0, tall).fading(0.72, 0.9);
     look = if state == StopState::Shut { look.lit(0.0, 0.0).dropping(hue(0xd8a75a, 0.95), Vec2::ZERO, 0.45) } else { look.dropping(hue(0, 0.75), Vec2::ZERO, 1.6) };
-    page.paint(Spot::new(width - 34.0 + (1.0 - ease_out(arrival)) * 3.0, 4.6, 30.0, tall), look.cover(ease_out(arrival)));
+    page.paint(Spot::new(width - 42.0 + (1.0 - ease_out(arrival)) * 3.0, 4.6, 46.0, tall), look.cover(ease_out(arrival)));
 
     page.write(4.0, 7.2, "The Last Lantern", Ink::carved(1.7, LIGHT_BRASS));
     page.write(4.0, 9.2, &format!("Fight {} of {}, won {won}", menu.row + 1, STORY_FIGHTS.len()), Ink::plain(1.2, QUIET));

@@ -304,18 +304,18 @@ impl Page<'_> {
         let key_width = if key.is_some() { 2.25 } else { 0.0 };
         let start = spot.x + (spot.w - self.width(words, ink) - key_width) * 0.5;
         if let Some(key) = key {
-            self.key(start, spot.y + spot.h * 0.5 - 0.78, key, 1.55);
+            self.key(start, spot.y + spot.h * 0.5 - 0.78, key, 1.55, 1.0);
         }
         self.write(start + key_width, spot.y + (spot.h - ink.row()) * 0.5, words, ink);
     }
 
     /// A key of the keyboard; returns its width.
-    pub fn key(&mut self, x: f32, y: f32, letter: &str, height: f32) -> f32 {
-        let ink = Ink::strong(height * 0.62, LIGHT_BRASS).spaced(1.0).shadowed(0.0, 0.0);
+    pub fn key(&mut self, x: f32, y: f32, letter: &str, height: f32, cover: f32) -> f32 {
+        let ink = Ink::strong(height * 0.62, LIGHT_BRASS).spaced(1.0).shadowed(0.0, 0.0).faded(cover);
         let width = (self.width(letter, ink) + height * 0.46).max(height);
-        self.strokes.push(Stroke::Plain { spot: Spot::new(x, y + 0.12, width, height), turn: 0.0, color: hue(0x4b3518, 1.0), radius: 0.2 });
-        self.strokes.push(Stroke::Plain { spot: Spot::new(x, y, width, height), turn: 0.0, color: hue(0x7a5a2e, 1.0), radius: 0.2 });
-        self.strokes.push(Stroke::Plain { spot: Spot::new(x, y, width, height).inset(0.06), turn: 0.0, color: hue(0x0e0909, 1.0), radius: 0.15 });
+        self.strokes.push(Stroke::Plain { spot: Spot::new(x, y + 0.12, width, height), turn: 0.0, color: hue(0x4b3518, cover), radius: 0.2 });
+        self.strokes.push(Stroke::Plain { spot: Spot::new(x, y, width, height), turn: 0.0, color: hue(0x7a5a2e, cover), radius: 0.2 });
+        self.strokes.push(Stroke::Plain { spot: Spot::new(x, y, width, height).inset(0.06), turn: 0.0, color: hue(0x0e0909, cover), radius: 0.15 });
         self.write_middle(x + width * 0.5, y + (height - ink.row()) * 0.5, letter, ink);
         width
     }
@@ -542,7 +542,7 @@ pub fn draw_beam(page: &mut Page, beam: &Beam, fighter: FighterName, weapon: Wea
     let mut x = page.write(5.3, middle - 0.72, "Rise", large) + 0.38;
     x = page.write(x, middle - 0.36, "of", small) + 0.38;
     x = page.write(x, middle - 0.72, "Fighters", large) + 1.7;
-    x += page.key(x, middle - 0.78, "Q", 1.55) + 0.7;
+    x += page.key(x, middle - 0.78, "Q", 1.55, 1.0) + 0.7;
     let name_ink = |is_here: bool| Ink::strong(1.3, if is_here { 0xfff6e4 } else { QUIET });
     for (tab, name) in TABS {
         let is_here = beam.tab == Some(tab);
@@ -553,7 +553,7 @@ pub fn draw_beam(page: &mut Page, beam: &Beam, fighter: FighterName, weapon: Wea
         page.write(x + 1.35, middle - 0.85, name, name_ink(is_here));
         x += width;
     }
-    page.key(x + 0.7, middle - 0.78, "E", 1.55);
+    page.key(x + 0.7, middle - 0.78, "E", 1.55, 1.0);
     let (name, words) = (crate::cast::describe_fighter(fighter).name, format!("with the {}", crate::cast::weapon_label(weapon).to_lowercase()));
     let (strong, quiet) = (Ink::strong(1.15, TEXT), Ink::plain(1.15, QUIET));
     let start = page.size.x - 2.0 - page.width(name, strong) - page.width(&words, quiet) - 0.3;
@@ -577,20 +577,22 @@ pub fn draw_hints(page: &mut Page, hints: &[(&[&str], &str)], cover: f32) {
     let y = page.size.y - 0.55 - 1.45;
     for (keys, words) in hints {
         for key in *keys {
-            x += page.key(x, y, key, 1.35) + 0.45;
+            x += page.key(x, y, key, 1.35, cover) + 0.45;
         }
         x = page.write(x, y + 0.02, words, ink) + 1.5;
     }
 }
 
-/// A short message on a dark brush mark.
+/// A short message on a small lacquered board.
 pub fn draw_message(page: &mut Page, words: &str, y: f32, cover: f32) {
     let ink = Ink::carved(1.45, 0xfff3dd).spaced(1.1).faded(cover);
-    let width = page.width(words, ink) + 6.8;
-    let spot = Spot::new((page.size.x - width) * 0.5, y - (1.0 - cover) * 1.5, width, 2.9);
-    let stroke = page.paints.stroke.clone();
-    page.paint(Spot::new(spot.x, spot.y - 0.4, spot.w, spot.h + 0.8), Look::brush(&stroke, hue(0x120909, cover), 1.0));
-    page.write_middle(page.size.x * 0.5, spot.y + 0.65, words, ink);
+    let width = page.width(words, ink) + 4.4;
+    let board = Spot::new((page.size.x - width) * 0.5, y - (1.0 - cover) * 1.5, width, 2.7);
+    page.paint(board, Look::lacquer(40.0).line(0.0, 0.14, hue(BRASS, 1.0)).rounded(0.2).casting(hue(0, 0.8), 0.5, 1.4).cover(cover));
+    for x in [board.x, board.right()] {
+        page.diamond(x, board.middle().1, 0.9, hue(CINNABAR, cover), hue(LIGHT_BRASS, cover));
+    }
+    page.write_middle(page.size.x * 0.5, board.y + 0.55, words, ink);
 }
 
 /// Everything a page may tell about.

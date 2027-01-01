@@ -46,7 +46,7 @@ pub fn draw(page: &mut Page, known: &Known) {
     let arrival = ease_out(page.share(page.opened_at, 0.1, 0.5));
     for (number, loser) in losers.iter().enumerate().rev() {
         let model = model_of(*loser);
-        let room = Spot::new(width - 29.0 - number as f32 * 18.0, height - 20.0 + number as f32 * 2.5, 26.0, 20.0);
+        let room = Spot::new(width - 28.0 - number as f32 * 12.0, height - 20.0 + number as f32 * 3.0, 26.0, 20.0);
         if is_bundled(&format!("cards/kneels/{model}.webp")) {
             let picture = page.picture("kneels", model);
             page.paint(room, Look::clear().standing(&picture, 13.0, 1.0, 20.0).lit(0.8, 1.0));

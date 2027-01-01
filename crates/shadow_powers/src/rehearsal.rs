@@ -125,6 +125,8 @@ fn follow_plan(
     mut cameras: Query<&mut Camera>,
     wifi: Res<Wifi>,
     sounds: Res<SoundBoard>,
+    pictures: Res<Assets<Image>>,
+    assets: Res<AssetServer>,
     is_loaded: Res<crate::interface::IsLoaded>,
     window: Single<Entity, With<Window>>,
     mut keyboard: MessageWriter<KeyboardInput>,
@@ -353,6 +355,14 @@ fn follow_plan(
             if let Some(game) = &wifi.game {
                 println!("WIFI {:?} {:?} checksum {:?}", game.stage(), game.status(), game.latest_checksum());
             }
+        }
+        "memory" => {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let used = status.lines().find(|line| line.starts_with("VmRSS")).unwrap_or("unknown");
+            let paths = pictures.ids().filter_map(|picture| assets.get_path(picture));
+            let cards: Vec<String> = paths.map(|path| path.to_string()).filter(|path| path.contains("cards/")).collect();
+            println!("MEMORY {detail}: {} pictures, {} of them for menus, {used}", pictures.len(), cards.len());
+            println!("  {}", cards.join(" "));
         }
         "shot" => {
             commands

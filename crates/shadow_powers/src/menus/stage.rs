@@ -259,8 +259,7 @@ pub fn paint_pages(
                 if age < MESSAGE_SECONDS + 0.25 {
                     page.is_moving = true;
                     let cover = (age / 0.25).min((MESSAGE_SECONDS + 0.25 - age) / 0.25).clamp(0.0, 1.0);
-                    let y = if kind == PageKind::Fighters { page.size.y - 9.4 } else { 5.4 };
-                    draw_message(page, words, y, cover);
+                    draw_message(page, words, 5.4, cover);
                 }
             }
         });

@@ -63,7 +63,7 @@ fn winner_over(victim: usize, moments: &[FightEvent], session: &Session) -> Opti
             FightEvent::PaidBack { player, attacker } if attacker == victim => Some(player),
             _ => None,
         })
-        .or_else(|| (!session.after.is_team_fight()).then_some(1 - victim))
+        .or_else(|| (!session.after.is_team_fight()).then(|| 1 - victim))
 }
 
 fn notice_defeats(room: Res<FightRoom>, mut finishes: ResMut<Finishes>) {

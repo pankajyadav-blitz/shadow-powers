@@ -20,8 +20,8 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let soft = max(fwidth(reach), 0.01);
     var cover = clamp(0.5 - (length(spot / vec2(0.9, 1.0)) - 13.0 * grown) / soft, 0.0, 1.0);
     let sector = floor((angle / TAU + 1.0) * ARMS);
-    for (var step = -2; step <= 2; step += 1) {
-        let number = (sector + f32(step) + ARMS) % ARMS;
+    for (var arm = -2; arm <= 2; arm += 1) {
+        let number = (sector + f32(arm) + ARMS) % ARMS;
         let seed = vec2(number, look.seed);
         let way = (number + chance(seed) * 1.5) / ARMS * TAU;
         let luck = chance(seed + 7.3);
