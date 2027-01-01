@@ -3,14 +3,13 @@ use crate::canvas::{Canvas, light, paint};
 use crate::figures::{draw_cage, draw_chain, draw_crescent, draw_crow, draw_hand, draw_petal, draw_snake, draw_star};
 use crate::particles::{Burst, Particles};
 use crate::session::FightRoom;
-use crate::sounds::{Sound, SoundBoard, power_sound};
 use crate::view::View;
 use crate::ward_effects::{draw_tool, draw_ward, show_ward_rising};
 use crate::warriors::WarriorStage;
 use bevy::prelude::*;
 use fight_core::fighter::{CAST_CHARGE_CENTITICKS, SUPER_CHARGE_CENTITICKS};
 use fight_core::powers::{BEAM_LENGTH_UM, STAR_FALLS_MS};
-use fight_core::{ActivePower, FightEvent, Fighter, FighterState, Ground, Heading, HitSource, PowerKind, StrikeKind, ProtectionKind, Weapon};
+use fight_core::{ActivePower, FightEvent, Fighter, FighterState, Ground, Heading, HitSource, PowerKind, ProtectionKind, Weapon};
 use std::f32::consts::TAU;
 
 pub const DUST: LinearRgba = LinearRgba::rgb(0.07, 0.035, 0.022);
@@ -104,7 +103,6 @@ struct Reaction<'a> {
     effects: &'a mut Effects,
     particles: &'a mut Particles,
     arena: &'a mut ArenaStage,
-    sounds: &'a mut SoundBoard,
     shake: f32,
 }
 
@@ -113,7 +111,6 @@ fn react_to_moments(
     mut effects: ResMut<Effects>,
     mut particles: ResMut<Particles>,
     mut arena: ResMut<ArenaStage>,
-    mut sounds: ResMut<SoundBoard>,
     mut view: ResMut<View>,
     mut warriors: ResMut<WarriorStage>,
 ) {
@@ -122,12 +119,10 @@ fn react_to_moments(
     let colors: Vec<LinearRgba> = (0..fighters.len()).map(|player| warriors.color_of(player)).collect();
     let color_of = |player: usize| colors[player];
     let toward_eye = |place: Vec3| (view.place - place).normalize_or_zero();
-    let own_team = |player: usize| fight_core::team_of(player) == fight_core::team_of(session.local_player);
     let mut reaction = Reaction {
         effects: &mut effects,
         particles: &mut particles,
         arena: &mut arena,
-        sounds: &mut sounds,
         shake: 0.0,
     };
     for moment in &room.moments {
@@ -135,23 +130,11 @@ fn react_to_moments(
             FightEvent::RoundStarted { .. } => {
                 reaction.effects.clear();
                 reaction.particles.clear();
-                reaction.sounds.play(Sound::Gong);
             }
-            FightEvent::RoundEnded(_) => reaction.sounds.play(Sound::Gong),
-            FightEvent::Jumped { .. } => reaction.sounds.play(Sound::Jump),
             FightEvent::Landed { player } => {
                 reaction.particles.smoke(place_of(fighters[player].spot, 50_000), DUST, 0.22, 5);
             }
-            FightEvent::StrikeStarted { strike, .. } => reaction.sounds.play(if matches!(strike, StrikeKind::HeavyAttack) {
-                Sound::HeavySwing
-            } else {
-                Sound::Swing
-            }),
-            FightEvent::ThrowStarted { .. } => reaction.sounds.play(Sound::Swing),
-            FightEvent::Grabbed { .. } | FightEvent::ThrowEscaped { .. } => reaction.sounds.play(Sound::Grab),
-            FightEvent::PowerStarted { power, .. } => reaction.sounds.play(if power.is_super() { Sound::SuperCharge } else { Sound::Charge }),
             FightEvent::PowerReleased { power, player } => {
-                reaction.sounds.play(power_sound(power));
                 if matches!(power, PowerKind::Shockwave | PowerKind::TideWave | PowerKind::SunFlare | PowerKind::SandBlast | PowerKind::TigerHunt | PowerKind::FlameWave | PowerKind::SpiritPalm | PowerKind::Earthquake) {
                     reaction.shake(0.9);
                 }
@@ -230,13 +213,6 @@ fn react_to_moments(
                 let place = place + toward_eye(place) * 0.25;
                 let damage = damage_milli as f32 / 1000.0;
                 if is_blocked || is_parried {
-                    reaction.sounds.play(if is_parried {
-                        Sound::Parry
-                    } else if is_weapon_clash {
-                        Sound::Clash
-                    } else {
-                        Sound::Block
-                    });
                     let count = if is_parried {
                         60
                     } else if is_weapon_clash {
@@ -262,10 +238,6 @@ fn react_to_moments(
                 }
                 let push = direction_of(fighters[attacker].spot.heading_to(fighters[victim].spot).unwrap_or(fighters[attacker].facing));
                 warriors.feel_hit(victim, zone, push);
-                reaction.sounds.play(if damage >= 11.0 { Sound::HeavyHit } else { Sound::Hit });
-                if is_blade {
-                    reaction.sounds.play(Sound::Slash);
-                }
                 let color = color_of(attacker);
                 reaction.show_wound(place, push, damage, is_blade, height_um);
                 reaction.effects.add(Shape::Ring { reach: 0.16 + damage * 0.012 }, place, LinearRgba::WHITE, 0.14);
@@ -292,10 +264,8 @@ fn react_to_moments(
                 let is_mine = attacker == session.local_player || victim == session.local_player;
                 reaction.shake(damage * if is_mine { 0.045 } else { 0.015 });
             }
-            FightEvent::ToolThrown { .. } => reaction.sounds.play(Sound::Toss),
             FightEvent::ToolExploded { spot, height_um, .. } => reaction.explode(place_of(spot, height_um), 1.5),
             FightEvent::Protected { player, protection } => {
-                reaction.sounds.play(if protection == ProtectionKind::TigerRoar { Sound::Roar } else { Sound::Shield });
                 if protection == ProtectionKind::TigerRoar {
                     reaction.shake(0.6);
                 }
@@ -305,7 +275,6 @@ fn react_to_moments(
             }
             FightEvent::Reflected { spot, height_um, .. } | FightEvent::Absorbed { spot, height_um, .. } => {
                 let place = place_of(spot, height_um);
-                reaction.sounds.play(Sound::Reflect);
                 reaction.effects.add(Shape::Ring { reach: 0.9 }, place, SPARKS, 0.3);
                 reaction.particles.burst(
                     place,
@@ -326,22 +295,16 @@ fn react_to_moments(
                 }
                 let push = direction_of(fighters[player].spot.heading_to(fighters[attacker].spot).unwrap_or(fighters[player].facing));
                 warriors.feel_hit(attacker, fight_core::HitZone::Body, push);
-                reaction.sounds.play(Sound::Reflect);
                 reaction.effects.add(Shape::Ring { reach: 0.7 }, place, color_of(player), 0.3);
                 reaction.particles.burst(place, color_of(player), Burst { count: 26, ..default() });
             }
             FightEvent::Dodged { player } => {
-                reaction.sounds.play(Sound::Dodge);
                 reaction.particles.smoke(place_of(fighters[player].spot, 60_000), DUST, 0.3, 6);
             }
             FightEvent::DodgedPerfectly { player } => {
-                reaction.sounds.play(Sound::Parry);
                 let chest = place_of(fighters[player].spot, 1_000_000);
                 reaction.effects.add(Shape::Ring { reach: 1.1 }, chest, LinearRgba::rgb(0.5, 0.9, 1.0), 0.35);
                 reaction.arena.shine(chest, LinearRgba::rgb(0.5, 0.9, 1.0), 12.0);
-            }
-            FightEvent::Defeated { player } => {
-                reaction.sounds.play(if own_team(player) { Sound::Defeat } else { Sound::Fall });
             }
             FightEvent::Thawed { player } => {
                 reaction.particles.burst(
@@ -354,14 +317,12 @@ fn react_to_moments(
                         ..default()
                     },
                 );
-                reaction.sounds.play(Sound::Ice);
             }
             FightEvent::HitTheGround { player } => {
                 reaction.particles.smoke(place_of(fighters[player].spot, 80_000), DUST, 0.42, 14);
-                reaction.sounds.play(Sound::Fall);
                 reaction.shake(0.45);
             }
-            FightEvent::FightStarted | FightEvent::MatchEnded { .. } | FightEvent::KnockedDown { .. } | FightEvent::GotUp { .. } => {}
+            _ => {}
         }
     }
     let shake = reaction.shake;
@@ -403,7 +364,6 @@ impl Reaction<'_> {
 
     fn explode(&mut self, place: Vec3, reach: f32) {
         let floor = place.with_y(0.03);
-        self.sounds.play(Sound::Explosion);
         self.shake(0.9);
         self.arena.shine(place, FIRE, 40.0);
         self.effects.add(Shape::Ring { reach }, place, LinearRgba::rgb(1.6, 1.0, 0.5), 0.22);
@@ -430,7 +390,6 @@ impl Reaction<'_> {
     fn show_impact(&mut self, power: PowerKind, place: Vec3, color: LinearRgba) {
         let floor = place.with_y(0.03);
         let chest = place.with_y(1.0);
-        self.sounds.play(power_sound(power));
         self.shake(if power.is_super() { 0.8 } else { 0.5 });
         self.arena.shine(chest, color, 26.0);
         match power {

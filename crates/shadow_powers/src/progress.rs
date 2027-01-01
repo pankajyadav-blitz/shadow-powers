@@ -4,11 +4,14 @@ use crate::story::STORY_FIGHTS;
 use bevy::prelude::*;
 use fight_core::{FighterName, Weapon};
 use serde_json::{Value, json};
+use std::io;
 use std::path::PathBuf;
 
 /// Short enough to stand over a fighter's head.
 pub const NAME_LENGTH_MAXIMUM: usize = 6;
 pub const TEAM_WORD_LENGTH_MAXIMUM: usize = 16;
+/// Volume goes from 0, silent, to this.
+pub const FULL_LEVEL: u8 = 3;
 
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Progress {
@@ -18,6 +21,8 @@ pub struct Progress {
     pub team_word: String,
     pub is_full_screen: bool,
     pub quality: QualityMemory,
+    pub music_level: u8,
+    pub sound_level: u8,
 }
 
 fn save_file() -> Option<PathBuf> {
@@ -28,23 +33,37 @@ fn save_file() -> Option<PathBuf> {
     Some(folder.join("ShadowPowers").join("progress.json"))
 }
 
+pub fn save_beside_progress(name: &str, text: &str) -> io::Result<PathBuf> {
+    let file = save_file().ok_or(io::ErrorKind::NotFound)?.with_file_name(name);
+    file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    std::fs::write(&file, text)?;
+    Ok(file)
+}
+
 impl Progress {
     pub fn load() -> Self {
         let saved: Value = save_file()
             .and_then(|file| std::fs::read(file).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let level = |field: &str| saved[field].as_str().and_then(QualityLevel::from_word);
+        Self::from_saved(&saved)
+    }
+
+    fn from_saved(saved: &Value) -> Self {
+        let level = |name: &str| saved[name].as_u64().map_or(FULL_LEVEL, |level| level.min(u64::from(FULL_LEVEL)) as u8);
+        let quality_level = |name: &str| saved[name].as_str().and_then(QualityLevel::from_word);
         Self {
             fights_won: (saved["fights_won"].as_u64().unwrap_or(0) as usize).min(STORY_FIGHTS.len()),
             player_name: saved["player_name"].as_str().unwrap_or("Player").chars().take(NAME_LENGTH_MAXIMUM).collect(),
             team_word: saved["team_word"].as_str().unwrap_or_default().chars().take(TEAM_WORD_LENGTH_MAXIMUM).collect(),
             is_full_screen: saved["is_full_screen"].as_bool().unwrap_or(true),
             quality: QualityMemory {
-                chosen_by_player: level("picture_quality"),
-                found_by_speed: level("picture_quality_by_speed"),
-                too_slow: level("picture_quality_too_slow"),
+                chosen_by_player: quality_level("picture_quality"),
+                found_by_speed: quality_level("picture_quality_by_speed"),
+                too_slow: quality_level("picture_quality_too_slow"),
             },
+            music_level: level("music_level"),
+            sound_level: level("sound_level"),
         }
     }
 
@@ -66,6 +85,8 @@ impl Progress {
                         "picture_quality": word(self.quality.chosen_by_player),
                         "picture_quality_by_speed": word(self.quality.found_by_speed),
                         "picture_quality_too_slow": word(self.quality.too_slow),
+                        "music_level": self.music_level,
+                        "sound_level": self.sound_level,
                     })
                     .to_string(),
                 )
@@ -97,14 +118,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_save_files_start_with_full_volume() {
+        let old = Progress::from_saved(&json!({ "fights_won": 3, "player_name": "Ada", "is_full_screen": false }));
+        assert_eq!((old.fights_won, old.music_level, old.sound_level), (3, FULL_LEVEL, FULL_LEVEL));
+        let quiet = Progress::from_saved(&json!({ "music_level": 0, "sound_level": 200 }));
+        assert_eq!((quiet.music_level, quiet.sound_level), (0, FULL_LEVEL));
+    }
+
+    #[test]
     fn beating_a_guardian_opens_their_fighter_and_weapon() {
-        let mut progress = Progress {
-            fights_won: 1,
-            player_name: String::new(),
-            team_word: String::new(),
-            is_full_screen: true,
-            quality: QualityMemory::default(),
-        };
+        let mut progress = Progress::from_saved(&json!({ "fights_won": 1 }));
         assert!(progress.has_fighter(FighterName::Leo) && progress.has_weapon(Weapon::Fists));
         assert!(!progress.has_fighter(FighterName::Kenji) && !progress.has_weapon(Weapon::Nunchaku));
         progress.fights_won = 2;

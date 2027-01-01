@@ -6,6 +6,7 @@ mod bundled_assets;
 mod canvas;
 mod cast;
 mod compact_pictures;
+mod credits;
 mod effects;
 mod figures;
 mod finishes;

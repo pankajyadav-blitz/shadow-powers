@@ -1,7 +1,10 @@
+use crate::neighbourhood::GAME_PORTS;
+use crate::packet::PACKET_BYTES_MAXIMUM;
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
-const PACKET_BYTES_MAXIMUM: usize = 1500;
+/// Longer packets are foreign, and one more byte is enough to notice them.
+const BUFFER_BYTES: usize = PACKET_BYTES_MAXIMUM + 1;
 const ERRORS_SKIPPED_PER_RECEIVE: usize = 64;
 
 pub trait PacketSocket {
@@ -19,21 +22,31 @@ impl UdpPacketSocket {
     pub fn open(port: u16) -> io::Result<Self> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
         socket.set_nonblocking(true)?;
+        socket.set_broadcast(true)?;
         Ok(Self {
             socket,
             far_socket: None,
         })
     }
 
-    pub fn reach_afar(&mut self, own_address: Ipv6Addr, port: u16) -> io::Result<()> {
-        let far_socket = UdpSocket::bind((own_address, port))?;
+    /// Everybody uses the same few ports, so that firewalls see a packet and its answer as one conversation.
+    pub fn open_for_game(far_address: Option<Ipv6Addr>) -> io::Result<Self> {
+        let mut socket = GAME_PORTS
+            .into_iter()
+            .find_map(|port| Self::open(port).ok())
+            .map_or_else(|| Self::open(0), Ok)?;
+        if let Some(far_address) = far_address {
+            // Friends on the same Wi-Fi can still play without it.
+            let _ = socket.reach_afar(far_address);
+        }
+        Ok(socket)
+    }
+
+    fn reach_afar(&mut self, own_address: Ipv6Addr) -> io::Result<()> {
+        let far_socket = UdpSocket::bind((own_address, self.port()?))?;
         far_socket.set_nonblocking(true)?;
         self.far_socket = Some(far_socket);
         Ok(())
-    }
-
-    pub fn allow_broadcast(&self) -> io::Result<()> {
-        self.socket.set_broadcast(true)
     }
 
     pub fn port(&self) -> io::Result<u16> {
@@ -57,7 +70,7 @@ impl PacketSocket for UdpPacketSocket {
 }
 
 fn receive_from(socket: &UdpSocket) -> Option<(SocketAddr, Vec<u8>)> {
-    let mut buffer = [0; PACKET_BYTES_MAXIMUM];
+    let mut buffer = [0; BUFFER_BYTES];
     for _ in 0..ERRORS_SKIPPED_PER_RECEIVE {
         match socket.recv_from(&mut buffer) {
             Ok((length, from)) => return Some((from, buffer[..length].to_vec())),

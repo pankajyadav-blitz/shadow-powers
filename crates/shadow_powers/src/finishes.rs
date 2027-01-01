@@ -288,7 +288,7 @@ impl Scene<'_> {
         let heat = presence(clock, 0.02, 2.3, 0.3);
         for _ in 0..3 {
             let joint = self.random_joint();
-            let size = 0.1 + 0.16 * heat;
+            let size = 0.16 + 0.22 * heat;
             self.particles.flame(joint, FIRE, size, if clock < 1.7 { self.puffs } else { self.puffs * usize::from(clock < 2.3) });
         }
         self.particles.smoke(self.body.chest + Vec3::Y * 0.3, LinearRgba::rgb(0.012, 0.008, 0.006), 0.3, self.puffs * usize::from(clock > 0.5));
@@ -525,7 +525,7 @@ impl Scene<'_> {
             self.particles.burst(middle, self.color, Burst { count: 50, speed: 6.0, gravity: 2.0, ..default() });
             self.jolt(0.6);
         }
-        self.land(1.52, 0.5);
+        self.land(1.6, 0.5);
     }
 
     fn screw_into_sand(&mut self) {
