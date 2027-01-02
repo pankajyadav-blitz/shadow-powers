@@ -55,6 +55,11 @@ pub struct Announcer {
 }
 
 impl Announcer {
+    /// Large words stand in the middle of the window.
+    pub fn is_speaking(&self) -> bool {
+        self.seconds_left > 0.0 && !self.words.is_empty()
+    }
+
     fn announce(&mut self, words: impl Into<String>, seconds: f32) {
         (self.words, self.seconds, self.seconds_left) = (words.into(), seconds, seconds);
     }
@@ -289,7 +294,7 @@ fn draw_player(page: &mut Page, session: &Session, player: usize, side: usize, y
         for round in 0..WINS_NEEDED {
             let is_won = session.after.wins(team) > round;
             let place = on_side(page, side, Spot::new(x + whole - 1.5 - round as f32 * 1.7, energy_y - 0.08, 1.0, 1.0)).middle();
-            let (fill, edge) = if is_won { (CINNABAR, LIGHT_BRASS) } else { (0x140c0c, BRASS) };
+            let (fill, edge) = if is_won { (LIGHT_BRASS, 0xffffff) } else { (0x140c0c, BRASS) };
             page.diamond(place.0, place.1, 0.95, hue(fill, 1.0), hue(edge, 1.0));
         }
     }
@@ -321,7 +326,7 @@ fn draw_news(page: &mut Page, news: &SideNews, side: usize) {
 fn draw_announcement(page: &mut Page, announcer: &Announcer) {
     let entering = ((announcer.seconds - announcer.seconds_left) / 0.12).clamp(0.0, 1.0);
     let cover = fading(announcer.seconds_left) * entering;
-    if cover <= 0.0 || announcer.words.is_empty() {
+    if !announcer.is_speaking() {
         return;
     }
     let middle = page.size.x * 0.5;

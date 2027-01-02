@@ -57,7 +57,7 @@ pub fn draw(page: &mut Page, known: &Known) {
     }
     for (number, winner) in winners.iter().enumerate().rev() {
         let picture = page.picture("fighters", model_of(*winner));
-        let (middle, foot, tall) = if number == 0 { (21.0, 1.0, 43.0 + more) } else { (34.0, 2.5, 38.0 + more) };
+        let (middle, foot, tall) = if number == 0 { (21.0, 1.0, 43.0 + more) } else { (32.0, 2.5, 37.0 + more) };
         let look = Look::clear().standing(&picture, 20.0, 1.0, tall).lit(if number == 0 { 1.0 } else { 0.7 }, 1.0).dropping(hue(0, 0.8), Vec2::new(0.0, 1.0), 2.0).cover(arrival);
         page.paint(Spot::new(middle - 20.0 - (1.0 - arrival) * 3.0, height - foot - tall, 40.0, tall + 1.0), look);
     }

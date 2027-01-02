@@ -1,4 +1,5 @@
 use crate::cast::describe_fighter;
+use crate::hud::Announcer;
 use crate::interface::{Fonts, LIGHT, SOFT, full_screen};
 use crate::menus::Menu;
 use crate::menus::easel::{Easel, Spot, Stroke};
@@ -125,12 +126,13 @@ pub fn draw_tags(
     room: Res<FightRoom>,
     menu: Res<Menu>,
     stage: Res<WarriorStage>,
+    announcer: Res<Announcer>,
     window: Single<&Window>,
     camera: Single<(&Camera, &Transform), With<WorldCamera>>,
     mut easel: ResMut<TagEasel>,
     mut studio: Studio,
 ) {
-    let Some(session) = room.session.as_ref().filter(|session| menu.is_showing_fight() && !session.is_paused) else {
+    let Some(session) = room.session.as_ref().filter(|session| menu.is_showing_fight() && !session.is_paused && !announcer.is_speaking()) else {
         return studio.clear(&mut easel.0);
     };
     let places = places_of_tags(session, &stage, (window.width(), window.height()), *camera);
