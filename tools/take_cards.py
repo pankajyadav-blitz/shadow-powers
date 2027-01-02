@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 made, painted, target = map(Path, sys.argv[1:4])
 PORTRAIT_CANVAS_HEIGHT = 760
@@ -41,6 +41,10 @@ def laid_flat(picture):
     return picture.crop(picture.getbbox())
 
 
+def with_strong_colours(picture):
+    return ImageEnhance.Contrast(ImageEnhance.Color(picture).enhance(1.4)).enhance(1.14)
+
+
 def shrunk(picture, width, height):
     picture.thumbnail((width, height), Image.LANCZOS)
     return picture
@@ -62,7 +66,7 @@ for file in sorted(made.glob("weapons_*.webp")):
     save(shrunk(picture.crop(picture.getbbox()), 200, 200), "weapons", file.stem.removeprefix("weapons_"))
     save(shrunk(laid_flat(picture), 720, 420), "weapons_lying", file.stem.removeprefix("weapons_"))
 for file in sorted(made.glob("arenas_*.webp")):
-    name, picture = file.stem.removeprefix("arenas_"), Image.open(file).convert("RGB")
+    name, picture = file.stem.removeprefix("arenas_"), with_strong_colours(Image.open(file).convert("RGB"))
     save(picture, "arenas", name, 84)
     save(shrunk(picture.copy(), 800, 500), "arenas_small", name, 80)
 for file in sorted(painted.glob("*.webp")):
