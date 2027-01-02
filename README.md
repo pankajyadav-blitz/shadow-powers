@@ -1,6 +1,6 @@
 # Rise of Fighters
 
-A 3D fighting game in round arenas, with fighters made of shadow. Play the story, fight the computer, or play with your friends on Wi-Fi: 1 against 1 or 2 against 2, up to four players.
+A 3D fighting game in round arenas, with human fighters in natural full colour. Play the story, fight the computer, or play with your friends on Wi-Fi: 1 against 1 or 2 against 2, up to four players.
 
 26 fighters, each with an own power, super, thrown weapon, protection, voice and finishing move. 28 weapons, each with an own skill. 12 arenas. A story of 28 fights. Only the keyboard is needed; your fighter always aims at the opponent.
 
@@ -134,7 +134,7 @@ Reach has a price:
 
 Against a long weapon: block the first blow or dodge it, then walk in and attack. In 2 against 2 stay out of the way of blows meant for your friend: whoever stands in the path of a weapon, a tool or a power is hurt too. Friends never hurt each other.
 
-## Ten new fighters in version 4
+## Ten fighters with unusual powers
 
 | Fighter | Power and super | Throws | Protection |
 |---|---|---|---|

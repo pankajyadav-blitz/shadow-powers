@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fight_core", "crates/fight_motion", "crates/fight_net", "crates/shadow_powers"]
 
 [workspace.package]
-version = "4.0.0"
+version = "5.0.0"
 edition = "2024"
 
 [profile.dev]
