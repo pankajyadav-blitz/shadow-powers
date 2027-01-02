@@ -2,7 +2,6 @@
 
 use super::recordings::recording;
 use super::tape::{Band, RATE, Sieve, Tape, along, samples_in, struck, swell};
-use crate::cast::describe_fighter;
 use fight_core::FighterName;
 use std::f32::consts::{PI, TAU};
 
@@ -456,7 +455,9 @@ fn make_strange(tape: &mut Tape, throat: &Throat, gesture: &Gesture) {
 }
 
 pub fn recorded_voice(fighter: FighterName, utterance: Utterance, variant: u8) -> Option<Tape> {
-    recording(&format!("voices/{}_{}_{variant}", describe_fighter(fighter).model, utterance.file_word()))
+    // The recordings keep the first names of the fighters, which the game no longer shows.
+    let speaker = format!("{fighter:?}").to_lowercase();
+    recording(&format!("voices/{speaker}_{}_{variant}", utterance.file_word()))
 }
 
 pub fn voice_sound(fighter: FighterName, utterance: Utterance, variant: u8) -> Tape {
