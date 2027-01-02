@@ -18,7 +18,7 @@ const ABOVE_HEAD: f32 = 0.34;
 const ABOVE_TARGET_MARK: f32 = 0.62;
 /// Shares of the window height.
 const TAG_WIDTH: f32 = 0.13;
-const TAG_HEIGHT: f32 = 0.085;
+const TAG_HEIGHT: f32 = 0.1;
 const HIGHEST_TAG: f32 = 0.27;
 const NUMBER_SECONDS: f32 = 0.85;
 const HEAVY_DAMAGE: f32 = 11.0;

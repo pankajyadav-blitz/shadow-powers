@@ -209,8 +209,8 @@ pub fn draw_hud(
         draw_announcement(page, &announcer);
         let own = &session.after.fighters()[session.local_player];
         draw_keys(page, own, &keys, &MOVE_KEYS, 1.6, 3.5);
-        let width = ATTACK_KEYS[0].len() as f32 * 5.0;
-        draw_keys(page, own, &keys, &ATTACK_KEYS, page.size.x - 1.6 - width, 5.0);
+        let width = ATTACK_KEYS[0].len() as f32 * 5.7;
+        draw_keys(page, own, &keys, &ATTACK_KEYS, page.size.x - 1.6 - width, 5.7);
     });
 }
 
