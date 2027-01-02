@@ -456,7 +456,7 @@ fn make_strange(tape: &mut Tape, throat: &Throat, gesture: &Gesture) {
 }
 
 pub fn recorded_voice(fighter: FighterName, utterance: Utterance, variant: u8) -> Option<Tape> {
-    recording(&format!("voices/{}_{}_{variant}", describe_fighter(fighter).name.to_lowercase(), utterance.file_word()))
+    recording(&format!("voices/{}_{}_{variant}", describe_fighter(fighter).model, utterance.file_word()))
 }
 
 pub fn voice_sound(fighter: FighterName, utterance: Utterance, variant: u8) -> Tape {

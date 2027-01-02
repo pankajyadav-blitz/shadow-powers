@@ -1,0 +1,7 @@
+wait 1;shot title;tap J;wait 2;shot home;
+tap E;wait 1.5;shot story;tap A;tap A;wait 1;shot story_back;tap E;wait 2.5;shot fighters;tap F;wait 1;shot turned;tap F;wait 1;tap D;wait 1;tap J;wait 0.45;shot landing;wait 1.5;
+tap E;wait 2;shot weapons;tap D;tap D;tap S;wait 0.6;tap J;wait 0.5;shot taken;wait 1;tap E;wait 1.5;shot arenas;tap D;tap D;tap D;wait 1;shot arenas_four;tap E;wait 1.5;shot friends;
+tap Down;tap Enter;wait 2;shot find;tap Enter;wait 1.5;type 192.168;shot address;tap Escape;wait 1;tap Escape;wait 1;tap Escape;wait 1;
+tap W;wait 0.3;tap J;wait 1.5;shot setup_kind;tap D;tap J;wait 1;shot setup_fighter;tap J;wait 1;shot setup_weapon;tap J;wait 0.7;tap J;wait 0.7;tap J;wait 0.7;tap J;wait 1;shot setup_arena;tap J;wait 1;tap J;wait 0.6;shot setup_level;
+tap J;wait 1.5;shot lineup;wait 5;shot fight_team;tap Escape;wait 1;shot pause;tap Escape;wait 0.5;stand_in 5;seek MatchEnded;wait 1.5;shot ending;wait 5;shot result;
+tap S;tap S;tap J;wait 1.5;tap W;tap W;wait 0.3;tap J;wait 2;shot credits;tap J;wait 1;vanish
