@@ -138,158 +138,158 @@ pub static ARENAS: [ArenaDescription; 12] = [
     ArenaDescription {
         name: "Blood moon temple",
         folder: "blood_moon_temple",
-        weather: weather(0.68, 0.018, 0.004, 0.028, 170, Vec3::new(-0.5, -0.42, 0.1), 0.35, Sprite::Leaf, false),
-        mist: LinearRgba::new(0.74, 0.1, 0.023, 0.3),
+        weather: weather(0.42, 0.06, 0.03, 0.028, 170, Vec3::new(-0.5, -0.42, 0.1), 0.35, Sprite::Leaf, false),
+        mist: LinearRgba::new(0.1, 0.085, 0.095, 0.22),
         shadow_strength: 0.62,
         highlight_boost: 0.6,
-        sun_color: Vec3::new(1.5, 0.34, 0.12),
-        haze: Haze { color: Vec3::new(0.5, 0.07, 0.018), near: 0.3, far: 0.3 },
+        sun_color: Vec3::new(1.3, 0.95, 0.78),
+        haze: Haze { color: Vec3::new(0.075, 0.065, 0.08), near: 0.12, far: 0.22 },
         wetness: 0.16,
-        grading: Grading { contrast: 0.42, saturation: 1.0, shadow_tint: Vec3::new(0.95, 0.9, 1.15), light_tint: Vec3::new(1.05, 1.0, 0.92), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.34, saturation: 1.04, shadow_tint: Vec3::new(0.96, 0.97, 1.06), light_tint: Vec3::new(1.03, 1.0, 0.97), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Volcano fortress",
         folder: "volcano_fortress",
-        weather: weather(2.6, 0.5, 0.05, 0.015, 240, Vec3::new(0.35, 0.8, 0.0), 0.25, Sprite::Ember, true),
-        mist: LinearRgba::new(0.67, 0.07, 0.007, 0.26),
+        weather: weather(2.6, 0.7, 0.12, 0.015, 240, Vec3::new(0.35, 0.8, 0.0), 0.25, Sprite::Ember, true),
+        mist: LinearRgba::new(0.24, 0.15, 0.11, 0.22),
         shadow_strength: 0.6,
         highlight_boost: 0.6,
-        sun_color: Vec3::new(1.7, 0.5, 0.1),
-        haze: Haze { color: Vec3::new(0.5, 0.085, 0.012), near: 0.26, far: 0.32 },
+        sun_color: Vec3::new(1.4, 1.02, 0.76),
+        haze: Haze { color: Vec3::new(0.17, 0.112, 0.09), near: 0.12, far: 0.22 },
         wetness: 0.22,
         liquid: 0.9,
-        grading: Grading { contrast: 0.45, shadow_tint: Vec3::new(1.0, 0.88, 0.95), light_tint: Vec3::new(1.06, 1.0, 0.86), glow_strength: 0.4, shimmer: 0.0011, ..Grading::PLAIN },
+        grading: Grading { contrast: 0.36, saturation: 1.04, shadow_tint: Vec3::new(0.97, 0.97, 1.03), light_tint: Vec3::new(1.03, 1.0, 0.96), glow_strength: 0.4, shimmer: 0.0011, ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Moonlit snow temple",
         folder: "moonlit_snow_temple",
-        weather: weather(0.71, 0.84, 1.0, 0.019, 380, Vec3::new(-0.4, -0.75, 0.0), 0.3, Sprite::Snowflake, false),
-        mist: LinearRgba::new(0.21, 0.43, 0.79, 0.34),
+        weather: weather(0.8, 0.85, 0.92, 0.019, 380, Vec3::new(-0.4, -0.75, 0.0), 0.3, Sprite::Snowflake, false),
+        mist: LinearRgba::new(0.3, 0.34, 0.41, 0.24),
         shadow_strength: 0.62,
         highlight_boost: 0.15,
-        sun_color: Vec3::new(0.65, 0.95, 1.5),
-        haze: Haze { color: Vec3::new(0.12, 0.27, 0.5), near: 0.32, far: 0.4 },
+        sun_color: Vec3::new(0.98, 1.06, 1.18),
+        haze: Haze { color: Vec3::new(0.105, 0.135, 0.19), near: 0.1, far: 0.2 },
         wetness: 0.3,
-        grading: Grading { contrast: 0.38, shadow_tint: Vec3::new(0.86, 0.95, 1.12), light_tint: Vec3::new(0.98, 1.0, 1.03), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.32, saturation: 1.04, shadow_tint: Vec3::new(0.95, 0.98, 1.06), light_tint: Vec3::new(1.0, 1.0, 1.01), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Himalaya sunrise",
         folder: "himalaya_sunrise",
-        weather: weather(1.0, 0.79, 0.67, 0.017, 220, Vec3::new(-0.6, -0.5, 0.0), 0.35, Sprite::Snowflake, false),
-        mist: LinearRgba::new(0.87, 0.46, 0.33, 0.34),
+        weather: weather(0.95, 0.92, 0.92, 0.017, 220, Vec3::new(-0.6, -0.5, 0.0), 0.35, Sprite::Snowflake, false),
+        mist: LinearRgba::new(0.72, 0.68, 0.7, 0.24),
         shadow_strength: 0.5,
         highlight_boost: -0.14,
-        sun_color: Vec3::new(1.7, 1.0, 0.62),
-        haze: Haze { color: Vec3::new(0.78, 0.42, 0.33), near: 0.22, far: 0.3 },
+        sun_color: Vec3::new(1.5, 1.22, 0.96),
+        haze: Haze { color: Vec3::new(0.5, 0.53, 0.62), near: 0.08, far: 0.18 },
         wetness: 0.12,
-        grading: Grading { contrast: 0.4, saturation: 1.14, shadow_tint: Vec3::new(0.9, 0.92, 1.14), light_tint: Vec3::new(1.08, 1.0, 0.92), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.3, saturation: 1.08, shadow_tint: Vec3::new(0.95, 0.97, 1.06), light_tint: Vec3::new(1.03, 1.0, 0.97), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Mountain sea coast",
         folder: "mountain_sea_coast",
-        weather: weather(0.74, 0.89, 0.82, 0.013, 240, Vec3::new(0.7, 0.12, 0.2), 0.4, Sprite::Dust, false),
-        mist: LinearRgba::new(0.33, 0.58, 0.5, 0.3),
+        weather: weather(0.85, 0.88, 0.9, 0.013, 240, Vec3::new(0.7, 0.12, 0.2), 0.4, Sprite::Dust, false),
+        mist: LinearRgba::new(0.58, 0.64, 0.68, 0.22),
         shadow_strength: 0.55,
         highlight_boost: -0.14,
-        sun_color: Vec3::new(1.0, 1.35, 1.2),
-        haze: Haze { color: Vec3::new(0.34, 0.56, 0.5), near: 0.2, far: 0.3 },
+        sun_color: Vec3::new(1.45, 1.28, 1.06),
+        haze: Haze { color: Vec3::new(0.48, 0.56, 0.62), near: 0.08, far: 0.18 },
         wetness: 0.4,
         liquid: 0.5,
-        grading: Grading { contrast: 0.4, saturation: 1.12, shadow_tint: Vec3::new(0.86, 1.0, 1.08), light_tint: Vec3::new(1.05, 1.01, 0.94), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.3, saturation: 1.08, shadow_tint: Vec3::new(0.95, 0.98, 1.05), light_tint: Vec3::new(1.02, 1.0, 0.97), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Haryana battlefield",
         folder: "haryana_battlefield",
-        weather: weather(1.4, 0.8, 0.18, 0.014, 200, Vec3::new(0.45, 0.06, 0.0), 0.3, Sprite::Ember, true),
-        mist: LinearRgba::new(0.89, 0.36, 0.045, 0.24),
+        weather: weather(1.0, 0.82, 0.5, 0.014, 200, Vec3::new(0.45, 0.06, 0.0), 0.3, Sprite::Ember, true),
+        mist: LinearRgba::new(0.68, 0.56, 0.42, 0.18),
         shadow_strength: 0.6,
         highlight_boost: -0.1,
-        sun_color: Vec3::new(1.8, 0.95, 0.35),
-        haze: Haze { color: Vec3::new(0.8, 0.36, 0.07), near: 0.26, far: 0.34 },
-        grading: Grading { contrast: 0.42, shadow_tint: Vec3::new(0.98, 0.9, 1.0), light_tint: Vec3::new(1.06, 1.0, 0.9), shimmer: 0.0006, ..Grading::PLAIN },
+        sun_color: Vec3::new(1.55, 1.22, 0.86),
+        haze: Haze { color: Vec3::new(0.66, 0.54, 0.43), near: 0.1, far: 0.2 },
+        grading: Grading { contrast: 0.32, saturation: 1.06, shadow_tint: Vec3::new(0.97, 0.97, 1.04), light_tint: Vec3::new(1.03, 1.0, 0.96), shimmer: 0.0006, ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Rajasthan desert fort",
         folder: "rajasthan_desert_fort",
-        weather: weather(1.0, 0.62, 0.3, 0.012, 260, Vec3::new(0.95, 0.03, 0.15), 0.3, Sprite::Dust, false),
-        mist: LinearRgba::new(0.86, 0.44, 0.22, 0.2),
+        weather: weather(0.8, 0.66, 0.5, 0.012, 260, Vec3::new(0.95, 0.03, 0.15), 0.3, Sprite::Dust, false),
+        mist: LinearRgba::new(0.7, 0.58, 0.45, 0.16),
         shadow_strength: 0.58,
         highlight_boost: -0.1,
-        sun_color: Vec3::new(1.7, 1.0, 0.5),
-        haze: Haze { color: Vec3::new(0.8, 0.44, 0.24), near: 0.2, far: 0.3 },
-        grading: Grading { contrast: 0.42, saturation: 1.1, shadow_tint: Vec3::new(0.94, 0.9, 1.12), light_tint: Vec3::new(1.05, 1.0, 0.93), shimmer: 0.0008, ..Grading::PLAIN },
+        sun_color: Vec3::new(1.55, 1.25, 0.92),
+        haze: Haze { color: Vec3::new(0.66, 0.55, 0.45), near: 0.09, far: 0.2 },
+        grading: Grading { contrast: 0.32, saturation: 1.06, shadow_tint: Vec3::new(0.96, 0.97, 1.05), light_tint: Vec3::new(1.03, 1.0, 0.97), shimmer: 0.0008, ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Jungle temple",
         folder: "jungle_temple",
-        weather: weather(1.1, 1.7, 0.25, 0.016, 130, Vec3::new(0.12, 0.05, 0.08), 0.6, Sprite::Ember, true),
-        mist: LinearRgba::new(0.15, 0.33, 0.215, 0.3),
+        weather: weather(1.2, 1.3, 0.5, 0.016, 130, Vec3::new(0.12, 0.05, 0.08), 0.6, Sprite::Ember, true),
+        mist: LinearRgba::new(0.42, 0.48, 0.44, 0.2),
         shadow_strength: 0.6,
         highlight_boost: 0.1,
-        sun_color: Vec3::new(0.85, 1.4, 0.75),
-        haze: Haze { color: Vec3::new(0.11, 0.24, 0.15), near: 0.34, far: 0.42 },
+        sun_color: Vec3::new(1.45, 1.32, 1.06),
+        haze: Haze { color: Vec3::new(0.33, 0.4, 0.37), near: 0.12, far: 0.24 },
         wetness: 0.3,
-        grading: Grading { contrast: 0.4, saturation: 1.1, shadow_tint: Vec3::new(0.85, 1.0, 1.05), light_tint: Vec3::new(1.06, 1.02, 0.88), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.32, saturation: 1.06, shadow_tint: Vec3::new(0.96, 0.99, 1.03), light_tint: Vec3::new(1.02, 1.0, 0.97), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Storm monastery",
         folder: "storm_monastery",
-        weather: weather(0.5, 0.52, 0.85, 0.009, 420, Vec3::new(-0.9, -5.5, 0.2), 0.04, Sprite::Dust, false),
-        mist: LinearRgba::new(0.15, 0.125, 0.4, 0.34),
+        weather: weather(0.6, 0.64, 0.72, 0.009, 420, Vec3::new(-0.9, -5.5, 0.2), 0.04, Sprite::Dust, false),
+        mist: LinearRgba::new(0.2, 0.215, 0.25, 0.26),
         shadow_strength: 0.62,
         highlight_boost: 0.3,
-        sun_color: Vec3::new(0.75, 0.75, 1.6),
-        haze: Haze { color: Vec3::new(0.12, 0.105, 0.3), near: 0.3, far: 0.4 },
+        sun_color: Vec3::new(0.98, 1.05, 1.18),
+        haze: Haze { color: Vec3::new(0.115, 0.125, 0.155), near: 0.14, far: 0.26 },
         wetness: 0.75,
         has_rain: true,
-        grading: Grading { contrast: 0.38, shadow_tint: Vec3::new(0.9, 0.92, 1.14), light_tint: Vec3::new(1.0, 0.99, 1.04), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.32, saturation: 1.04, shadow_tint: Vec3::new(0.95, 0.98, 1.06), light_tint: Vec3::new(1.0, 1.0, 1.01), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Varanasi ghats",
         folder: "varanasi_ghats",
-        weather: weather(1.7, 0.62, 0.1, 0.013, 150, Vec3::new(0.14, 0.16, 0.05), 0.5, Sprite::Ember, true),
-        mist: LinearRgba::new(0.38, 0.21, 0.36, 0.22),
+        weather: weather(1.7, 0.9, 0.35, 0.013, 150, Vec3::new(0.14, 0.16, 0.05), 0.5, Sprite::Ember, true),
+        mist: LinearRgba::new(0.5, 0.43, 0.43, 0.18),
         shadow_strength: 0.58,
-        sun_color: Vec3::new(1.7, 0.72, 0.5),
-        haze: Haze { color: Vec3::new(0.42, 0.2, 0.3), near: 0.2, far: 0.28 },
+        sun_color: Vec3::new(1.4, 1.1, 0.84),
+        haze: Haze { color: Vec3::new(0.42, 0.37, 0.41), near: 0.08, far: 0.18 },
         wetness: 0.25,
         liquid: 0.5,
-        grading: Grading { contrast: 0.4, saturation: 1.1, shadow_tint: Vec3::new(0.92, 0.9, 1.14), light_tint: Vec3::new(1.07, 1.0, 0.92), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.32, saturation: 1.07, shadow_tint: Vec3::new(0.96, 0.97, 1.05), light_tint: Vec3::new(1.03, 1.0, 0.97), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Bamboo forest",
         folder: "bamboo_forest",
-        weather: weather(0.5, 0.48, 0.1, 0.026, 130, Vec3::new(-0.35, -0.4, 0.12), 0.55, Sprite::Leaf, false),
-        mist: LinearRgba::new(0.47, 0.54, 0.29, 0.28),
+        weather: weather(0.46, 0.36, 0.16, 0.026, 130, Vec3::new(-0.35, -0.4, 0.12), 0.55, Sprite::Leaf, false),
+        mist: LinearRgba::new(0.6, 0.64, 0.58, 0.22),
         shadow_strength: 0.52,
         highlight_boost: -0.12,
-        sun_color: Vec3::new(1.45, 1.4, 0.8),
-        haze: Haze { color: Vec3::new(0.5, 0.58, 0.32), near: 0.2, far: 0.3 },
+        sun_color: Vec3::new(1.42, 1.32, 1.1),
+        haze: Haze { color: Vec3::new(0.5, 0.54, 0.48), near: 0.08, far: 0.18 },
         wetness: 0.15,
-        grading: Grading { contrast: 0.44, saturation: 1.1, shadow_tint: Vec3::new(0.88, 1.0, 1.04), light_tint: Vec3::new(1.06, 1.02, 0.9), ..Grading::PLAIN },
+        grading: Grading { contrast: 0.34, saturation: 1.06, shadow_tint: Vec3::new(0.97, 0.99, 1.03), light_tint: Vec3::new(1.02, 1.0, 0.97), ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
     ArenaDescription {
         name: "Crystal cave",
         folder: "crystal_cave",
-        weather: weather(0.3, 1.5, 1.9, 0.014, 170, Vec3::new(0.06, 0.1, 0.05), 0.5, Sprite::Ember, true),
-        mist: LinearRgba::new(0.07, 0.3, 0.38, 0.26),
+        weather: weather(0.5, 1.3, 1.5, 0.014, 170, Vec3::new(0.06, 0.1, 0.05), 0.5, Sprite::Ember, true),
+        mist: LinearRgba::new(0.17, 0.22, 0.25, 0.2),
         shadow_strength: 0.58,
         highlight_boost: 0.1,
-        sun_color: Vec3::new(0.6, 1.3, 1.5),
-        haze: Haze { color: Vec3::new(0.08, 0.24, 0.34), near: 0.26, far: 0.36 },
+        sun_color: Vec3::new(1.02, 1.12, 1.18),
+        haze: Haze { color: Vec3::new(0.1, 0.15, 0.18), near: 0.14, far: 0.24 },
         wetness: 0.35,
-        grading: Grading { exposure: 0.92, contrast: 0.42, saturation: 1.1, shadow_tint: Vec3::new(0.9, 0.94, 1.12), light_tint: Vec3::new(0.98, 1.01, 1.03), glow_strength: 0.26, glow_threshold: 1.3, ..Grading::PLAIN },
+        grading: Grading { exposure: 0.92, contrast: 0.34, saturation: 1.06, shadow_tint: Vec3::new(0.97, 0.98, 1.04), light_tint: Vec3::new(1.0, 1.0, 1.0), glow_strength: 0.26, glow_threshold: 1.3, ..Grading::PLAIN },
         ..ArenaDescription::PLAIN
     },
 ];
@@ -340,6 +340,7 @@ pub struct ArenaStage {
     built: Option<usize>,
     packing: Option<PicturePacking>,
     sun: Vec3,
+    sky: Option<(Handle<Image>, f32)>,
     flash: Vec3,
     strongest_shine: Option<Shine>,
     delivery: Option<Delivery>,
@@ -360,6 +361,18 @@ impl ArenaStage {
     /// The direction toward the sun or moon.
     pub fn sun(&self) -> Vec3 {
         self.sun.normalize_or(Vec3::Y)
+    }
+
+    /// The painted sky and the part of the picture that holds it.
+    pub fn sky(&self) -> Option<&(Handle<Image>, f32)> {
+        self.sky.as_ref()
+    }
+
+    /// What falls on a fighter from the open sky, and what the ground throws back.
+    pub fn light_around(&self) -> (Vec3, Vec3) {
+        let Haze { color, .. } = self.arena().haze;
+        let sky = color * 0.5 + Vec3::splat(0.3);
+        (sky, sky * 0.35 + self.arena().sun_color * 0.05)
     }
 
     pub fn brightness(&self) -> f32 {
@@ -423,7 +436,7 @@ fn hang_mist(mut commands: Commands, textures: Res<PaintedTextures>, mut meshes:
 }
 
 /// A graphics card reads packed pictures for free; a computer without one would unpack them again for every point it draws.
-fn packing_for(level: QualityLevel, device: Option<&RenderDevice>, graphics_card: Option<&RenderAdapterInfo>) -> PicturePacking {
+pub fn packing_for(level: QualityLevel, device: Option<&RenderDevice>, graphics_card: Option<&RenderAdapterInfo>) -> PicturePacking {
     let has_graphics_card = graphics_card.is_some_and(|card| card.device_type != DeviceType::Cpu);
     let is_compact = device.is_some_and(|device| device.features().contains(WgpuFeatures::TEXTURE_COMPRESSION_BC))
         && (has_graphics_card || cfg!(feature = "rehearsal") && std::env::var("REHEARSAL_PACKED").is_ok());
@@ -575,7 +588,7 @@ fn build_arena(
                 },
                 picture: floor,
                 grain: textures.grain.clone(),
-                sky: sky_picture,
+                sky: sky_picture.clone(),
             }),
             layers: [
                 layer(near, AlphaMode::AlphaToCoverage, near_look),
@@ -593,6 +606,7 @@ fn build_arena(
     stage.built = Some(index);
     stage.packing = Some(packing);
     stage.sun = sun;
+    stage.sky = Some((sky_picture, sky_height_share));
     stage.delivery = None;
 }
 
