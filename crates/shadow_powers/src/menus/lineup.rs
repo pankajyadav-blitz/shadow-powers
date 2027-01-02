@@ -42,4 +42,9 @@ pub fn draw(page: &mut Page, known: &Known) {
         page.write_middle(middle, ground + 5.9, &words, Ink::plain(1.25, QUIET).faded(arrival));
     }
     page.write_middle(width * 0.5, ground - tall * 0.55, "VS", Ink::carved(6.0, LIGHT_BRASS).shadowed(0.35, 0.85));
+    if !known.menu.is_fight_ready() {
+        page.is_moving = true;
+        let cover = 0.65 + 0.35 * (page.clock * 3.0).sin();
+        page.write_middle(width * 0.5, height - 2.0, "Getting the arena ready…", Ink::plain(1.02, QUIET).faded(cover));
+    }
 }

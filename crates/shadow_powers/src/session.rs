@@ -149,7 +149,7 @@ pub struct FightRoom {
     pub skipped_moments: Vec<FightEvent>,
     pub session: Option<Session>,
     pub moments: Vec<FightEvent>,
-    /// The fighters still stand in the line-up; a fight with friends never waits for that.
+    /// The fighters still stand in the line-up. With friends the other computers wait for this one.
     pub is_held: bool,
 }
 
@@ -396,7 +396,7 @@ fn advance_fight(
         }
     }
     let is_everything_visible = arena.is_ready() && library.is_ready(&assets) && wardrobe.is_ready();
-    if session.is_paused || (!session.is_on_wifi && (!is_everything_visible || *is_held)) {
+    if session.is_paused || *is_held || (!session.is_on_wifi && !is_everything_visible) {
         session.pressed = Buttons::NONE;
         return;
     }

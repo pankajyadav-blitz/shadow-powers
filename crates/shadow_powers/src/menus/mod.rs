@@ -47,6 +47,8 @@ const DEAF_SECONDS: f32 = 0.9;
 const ENDING_SECONDS: f32 = 3.6;
 const LINEUP_SECONDS: f32 = 2.6;
 const LINEUP_SECONDS_ON_WIFI: f32 = 1.0;
+/// A new arena and new fighters are ordered, put up and drawn once behind the page before it opens.
+const LINEUP_SETTLING_FRAMES: u32 = 5;
 const MESSAGE_SECONDS: f32 = 2.1;
 const ADDRESS_LENGTH_MAXIMUM: usize = 21;
 const LANTERN_SECONDS: f32 = 0.085;
@@ -127,6 +129,8 @@ pub struct Menu {
     /// The lanterns of the title page are being lit since then.
     lit_at: Option<f32>,
     lined_up_at: Option<f32>,
+    /// For how many frames the arena and the fighters have been complete behind the line-up.
+    ready_frames: u32,
     ended_at: Option<f32>,
     is_at_plate: bool,
     is_turned: bool,
@@ -213,6 +217,7 @@ impl Menu {
             },
             lit_at: None,
             lined_up_at: None,
+            ready_frames: 0,
             ended_at: None,
             is_at_plate: false,
             is_turned: false,
@@ -233,6 +238,7 @@ impl Menu {
         self.is_changed = true;
         self.lit_at = None;
         self.lined_up_at = None;
+        self.ready_frames = 0;
         self.ended_at = None;
         self.moments.chosen = self.clock;
         self.moments.taken = LONG_AGO;
@@ -351,6 +357,19 @@ impl Menu {
     }
 
     /// The fighters are introduced before a fight.
+    /// The line-up stays until nothing of the last arena can be seen any more.
+    pub fn is_fight_ready(&self) -> bool {
+        self.ready_frames >= LINEUP_SETTLING_FRAMES
+    }
+
+    fn watch_line_up(&mut self, is_complete: bool, wanted_seconds: f32) {
+        self.ready_frames = if is_complete { self.ready_frames + 1 } else { 0 };
+        if self.is_fight_ready() && self.lined_up_at.is_some_and(|since| self.clock - since > wanted_seconds) {
+            self.lined_up_at = None;
+            self.is_changed = true;
+        }
+    }
+
     pub fn is_lining_up(&self) -> bool {
         self.screen == Screen::Fight && self.lined_up_at.is_some()
     }
@@ -453,7 +472,7 @@ impl Surroundings<'_> {
         self.line_up(menu);
     }
 
-    fn is_fight_ready(&self) -> bool {
+    fn is_everything_there(&self) -> bool {
         self.arena.is_ready() && self.library.is_ready(&self.assets) && self.wardrobe.is_ready()
     }
 
@@ -477,7 +496,6 @@ fn follow_news(mut menu: ResMut<Menu>, mut around: Surroundings) {
             around.particles.clear();
             menu.purpose = Purpose::Lobby;
             around.line_up(&mut menu);
-            around.room.is_held = false;
         }
         WifiNews::Closed(reason) => {
             around.end_fight();
@@ -493,14 +511,11 @@ fn follow_news(mut menu: ResMut<Menu>, mut around: Surroundings) {
     if menu.screen == Screen::Lobby {
         room_page::watch_seats(&mut menu, &around.wifi);
     }
-    if let Some(since) = menu.lined_up_at {
+    if menu.is_lining_up() {
         let is_on_wifi = around.room.session.as_ref().is_some_and(|session| session.is_on_wifi);
         let wanted_seconds = if is_on_wifi { LINEUP_SECONDS_ON_WIFI } else { LINEUP_SECONDS };
-        if around.is_fight_ready() && clock - since > wanted_seconds {
-            menu.lined_up_at = None;
-            menu.is_changed = true;
-            around.room.is_held = false;
-        }
+        menu.watch_line_up(around.is_everything_there(), wanted_seconds);
+        around.room.is_held &= menu.is_lining_up();
     }
     if menu.screen == Screen::Fight
         && let Some(is_won) = around.room.session.as_ref().filter(|session| session.winning_team.is_some()).map(|session| session.is_won())
@@ -661,7 +676,7 @@ fn walk(menu: &mut Menu, around: &mut Surroundings, press: Press) {
 /// Fighting a friend cannot be paused, so there the menu opens over the running fight.
 fn press_in_fight(menu: &mut Menu, around: &mut Surroundings, press: Press) {
     if menu.is_lining_up() {
-        if press == Press::Pick && around.is_fight_ready() {
+        if press == Press::Pick && menu.is_fight_ready() {
             menu.lined_up_at = Some(LONG_AGO);
         }
         return;
@@ -995,5 +1010,33 @@ mod tests {
         assert!(menu.is_locked(guardian, false, &progress));
         progress.fights_won = STORY_FIGHTS.len();
         assert!(!menu.is_locked(guardian, false, &progress));
+    }
+
+    #[test]
+    fn the_line_up_stays_until_the_arena_and_the_fighters_are_there() {
+        let mut menu = Menu::new();
+        menu.go(Screen::Fight);
+        menu.lined_up_at = Some(0.0);
+        menu.clock = 30.0;
+        (0..100).for_each(|_| menu.watch_line_up(false, LINEUP_SECONDS));
+        assert!(menu.is_lining_up() && !menu.is_fight_ready());
+        (1..LINEUP_SETTLING_FRAMES).for_each(|_| menu.watch_line_up(true, LINEUP_SECONDS));
+        menu.watch_line_up(false, LINEUP_SECONDS);
+        assert!(menu.is_lining_up(), "the last arena was still there for a moment");
+        (0..LINEUP_SETTLING_FRAMES).for_each(|_| menu.watch_line_up(true, LINEUP_SECONDS));
+        assert!(!menu.is_lining_up());
+    }
+
+    #[test]
+    fn a_line_up_with_everything_ready_takes_its_usual_time() {
+        let mut menu = Menu::new();
+        menu.go(Screen::Fight);
+        menu.lined_up_at = Some(0.0);
+        menu.clock = LINEUP_SECONDS - 0.1;
+        (0..100).for_each(|_| menu.watch_line_up(true, LINEUP_SECONDS));
+        assert!(menu.is_lining_up() && menu.is_fight_ready());
+        menu.clock = LINEUP_SECONDS + 0.01;
+        menu.watch_line_up(true, LINEUP_SECONDS);
+        assert!(!menu.is_lining_up());
     }
 }

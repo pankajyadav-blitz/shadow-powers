@@ -95,11 +95,10 @@ pub fn describe_seat(occupant: &Occupant, is_mine: bool) -> String {
                 (false, true) => "ready",
                 (false, false) => "not ready",
             };
-            format!("{name} ({}), {state}", fighter(choice))
+            format!("{name} ({}, {state})", fighter(choice))
         }
     }
 }
-
 
 /// The addresses a friend can type, as long as this computer is the one that opened the game.
 pub fn own_addresses(wifi: &Wifi) -> Vec<String> {
@@ -307,7 +306,9 @@ fn draw_news(page: &mut Page, known: &Known, game: &WifiGame, arena: usize) {
         }
         news.push(("Arena:".into(), ARENAS[arena].name.into()));
         if game.is_host() && seats.contains(&Occupant::Empty) || seats.iter().any(|seat| matches!(seat, Occupant::Computer { .. })) && game.is_host() {
-            news.push(("Your address:".into(), known.menu.addresses.join("  or  ")));
+            if !known.menu.addresses.is_empty() {
+                news.push(("Your address:".into(), known.menu.addresses.join("  or  ")));
+            }
             news.push(("Your friends".into(), format!("pick Join a game. {}", describe_other_wifis(known.wifi, known.progress))));
         }
     }

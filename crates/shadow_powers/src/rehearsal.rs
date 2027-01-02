@@ -84,7 +84,8 @@ pub fn plugin(app: &mut App) {
         started: std::time::Instant::now(),
     })
     .add_systems(Startup, (choose_size, hold_quality))
-    .add_systems(First, follow_plan);
+    .add_systems(First, follow_plan)
+    .add_systems(Last, watch_line_up);
 }
 
 fn choose_size(mut window: Single<&mut Window>) {
@@ -98,6 +99,20 @@ fn choose_size(mut window: Single<&mut Window>) {
 /// A hidden test is slow for other reasons, so the level stays as the test wants it.
 fn hold_quality(mut quality: ResMut<PictureQuality>) {
     quality.hold(&std::env::var("REHEARSAL_QUALITY").unwrap_or_else(|_| "Medium".into()));
+}
+
+/// Tells how long the line-up hid the building of the arena, and every picture that shows a fight too early.
+fn watch_line_up(time: Res<Time<Real>>, menu: Res<Menu>, arena: Res<ArenaStage>, mut opened_at: Local<Option<f32>>, mut seconds_without_arena: Local<f32>) {
+    if menu.is_lining_up() {
+        opened_at.get_or_insert(time.elapsed_secs());
+        *seconds_without_arena += if arena.is_ready() { 0.0 } else { time.delta_secs() };
+    } else if let Some(since) = opened_at.take() {
+        let seconds = time.elapsed_secs() - since;
+        println!("LINE-UP {seconds:.1} s, {:.1} s of it without the arena", std::mem::take(&mut *seconds_without_arena));
+    }
+    if menu.screen == Screen::Fight && !menu.is_lining_up() && !arena.is_ready() {
+        println!("FAIL the last arena can be seen in the fight");
+    }
 }
 
 fn people_in(game: &WifiGame) -> usize {
