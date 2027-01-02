@@ -31,7 +31,7 @@ pub fn draw(page: &mut Page, known: &Known) {
     let tall = 40.5 * (height - 7.0) / 40.6;
     let drift = page.sway(10.0, 0.0) * 0.18;
     let look = Look::clear().standing(&hero, 19.0, 1.0, tall).dropping(hue(0, 0.75), Vec2::new(0.0, 1.0), 1.4).cover(share);
-    page.paint(Spot::new(width - 20.5 - 19.0 + (1.0 - share) * 3.0 + drift, height - tall - 0.4, 38.0, tall + 3.0), look);
+    page.paint(Spot::new(width - 20.5 - 19.0 + (1.0 - share) * 3.0 + drift, height - tall - 2.7, 38.0, tall + 3.0), look);
 
     let words = [
         format!("The Last Lantern: {} of {} fights won", known.progress.fights_won, STORY_FIGHTS.len()),

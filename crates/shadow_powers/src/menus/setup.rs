@@ -174,7 +174,7 @@ fn draw_line(page: &mut Page, menu: &Menu, purpose: Purpose, now: Step) {
         let middle = 4.0 + (width - 8.0) * along;
         let choice = choice_at(menu, purpose, *slot);
         let is_now = chosen_slot.is_none_or(|chosen| chosen == *slot);
-        let tall = height - 47.6 + 23.4;
+        let tall = height - 23.0;
         let glow = if is_now { hue(0xffd98a, 0.46) } else { hue(0, 0.5) };
         page.paint(Spot::around(middle, ground - 3.9, 17.0, 3.2), Look::clear().around(Vec2::splat(0.5), Vec2::splat(0.5), (glow, 0.0), (Vec4::new(glow.x, glow.y, glow.z, 0.0), 1.0)));
         let figure = page.picture("fighters", model_of(choice.fighter));

@@ -28,7 +28,7 @@ def with_the_body_in_the_middle(picture):
     filled = np.nonzero(weight)[0]
     middle = int((weight * np.arange(len(weight))).sum() / weight.sum())
     reach = max(middle - filled[0], filled[-1] - middle) + 4
-    return picture.crop((middle - reach, round(picture.height * 0.082), middle + reach, round(picture.height * 0.982)))
+    return picture.crop((middle - reach, 0, middle + reach, round(picture.height * 0.982)))
 
 
 def laid_flat(picture):

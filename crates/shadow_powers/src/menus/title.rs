@@ -16,7 +16,7 @@ pub fn draw(page: &mut Page, known: &Known) {
     let (drift, lift) = (page.sway(11.0, 0.0), page.sway(8.0, 1.0));
     let king = page.picture("fighters", model_of(FighterName::Kaal));
     let king_look = Look::clear().standing(&king, 20.0, 3.0, 54.0).lit(0.3, 1.1).dropping(hue(0xd0201a, 0.9), Vec2::ZERO, 2.6);
-    page.paint(Spot::new(width - 37.5 - drift * 0.5, height - 54.0 - lift * 0.3, 40.0, 60.0), king_look);
+    page.paint(Spot::new(width - 37.5 - drift * 0.5, height - 50.5 - lift * 0.3, 40.0, 60.0), king_look);
     let hero = page.picture("fighters", model_of(known.menu.choices[0].fighter));
     let hero_look = Look::clear().standing(&hero, 17.5, 3.0, 42.0).dropping(hue(0, 0.95), Vec2::ZERO, 2.2);
     page.paint(Spot::new(width - 50.0 + drift * 0.7, height - 40.0 + lift * 0.35, 35.0, 48.0), hero_look);

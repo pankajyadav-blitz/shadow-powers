@@ -290,6 +290,10 @@ impl Menu {
 
     fn start_choosing(&mut self, purpose: Purpose, is_host: bool) {
         self.purpose = purpose;
+        if self.choices[1].fighter == self.choices[0].fighter {
+            let other = if self.choices[0].fighter == FighterName::Kai { FighterName::Leo } else { FighterName::Kai };
+            self.choices[1] = with_own_weapon(other);
+        }
         self.show_step(purpose, 0, is_host);
     }
 
