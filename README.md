@@ -192,7 +192,7 @@ No accounts, no tracking. [PRIVACY.md](PRIVACY.md) says what the game stores and
 
 - Movement: the data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Converted to BVH by Bruce Hahne.
 - Bodies: made with MPFB and MakeHuman (CC0).
-- Voices and sounds: HaelDB, thebardofblasphemy, Nocturnal_Vanguard, Cici Fyre (RPG Voice Starter Pack), Kenney (Voiceover Pack: Fighter).
+- Voices: HaelDB, qubodup, thebardofblasphemy, Cici Fyre, Nocturnal_Vanguard, SkyRae and pushkin. Announcer: Kenney (Voiceover Pack: Fighter). Blows and blades: Independent.nu and StarNinjas.
 - Surfaces: ambientCG and Poly Haven.
 - Fonts: Rozha One by Indian Type Foundry and Barlow Condensed by The Barlow Project Authors (SIL Open Font License).
 - Engine: Bevy, with many other free Rust libraries.

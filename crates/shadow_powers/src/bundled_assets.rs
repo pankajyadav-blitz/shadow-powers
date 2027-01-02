@@ -28,11 +28,11 @@ pub fn bundled_path(name: &str) -> String {
 }
 
 pub fn bundled_bytes(name: &str) -> &'static [u8] {
-    BUNDLED_FILES
-        .iter()
-        .find(|(file, _)| *file == name)
-        .map(|(_, bytes)| *bytes)
-        .unwrap_or_else(|| panic!("{name} is not bundled with the game"))
+    find_bundled_bytes(name).unwrap_or_else(|| panic!("{name} is not bundled with the game"))
+}
+
+pub fn find_bundled_bytes(name: &str) -> Option<&'static [u8]> {
+    BUNDLED_FILES.iter().find(|(file, _)| *file == name).map(|(_, bytes)| *bytes)
 }
 
 pub fn is_bundled(name: &str) -> bool {

@@ -24,6 +24,7 @@ use crate::calm::CalmWish;
 use crate::cast::describe_fighter;
 use crate::credits::save_licenses;
 use crate::effects::Effects;
+use crate::fighter_surfaces::Wardrobe;
 use crate::interface::IsLoaded;
 use crate::menus::pieces::{TABS, Tab};
 use crate::menus::room_page::{LobbyAction, lobby_actions, seat_on_other_team, set_next_computer_level};
@@ -416,6 +417,7 @@ struct Surroundings<'w> {
     effects: ResMut<'w, Effects>,
     particles: ResMut<'w, Particles>,
     library: Res<'w, WarriorLibrary>,
+    wardrobe: Res<'w, Wardrobe>,
     assets: Res<'w, AssetServer>,
     calm: Res<'w, CalmWish>,
     time: Res<'w, Time<Real>>,
@@ -452,7 +454,7 @@ impl Surroundings<'_> {
     }
 
     fn is_fight_ready(&self) -> bool {
-        self.arena.is_ready() && self.library.is_ready(&self.assets)
+        self.arena.is_ready() && self.library.is_ready(&self.assets) && self.wardrobe.is_ready()
     }
 
     fn my_profile(&self, menu: &Menu) -> PlayerProfile {

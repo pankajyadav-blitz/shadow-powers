@@ -3,6 +3,7 @@
 use super::elements::big_drum;
 use super::life::{Floor, step_on};
 use super::music::{Note, pluck};
+use super::recordings::lay_over;
 use super::tape::{BELL, Band, Grains, Tape, struck, swell};
 use super::weapons::{crunch, drop_on, squelch};
 use fight_core::Weapon;
@@ -26,6 +27,7 @@ pub fn final_blow_sound() -> Tape {
     let mut tape = Tape::new(40_000);
     tape.hiss(struck(1.2, 0.05), 3200.0, 900.0, Band::Around(0.8));
     crunch(&mut tape, 0.0, 1.6);
+    lay_over(&mut tape, "blows/final_0", 1.0);
     squelch(&mut tape, 0.01, 0.16, 0.9);
     tape.thump(struck(1.6, 0.9), 165.0, 41.0, 0.06);
     tape.thump(struck(0.9, 0.5), 330.0, 82.0, 0.045);
@@ -60,6 +62,7 @@ pub fn body_fall_sound(floor: Floor, variant: u8) -> Tape {
         tape.hiss(struck(volume * 0.4, 0.05).at(start), 1400.0, 600.0, Band::Around(0.9));
         step_on(&mut tape, floor, start, volume);
     }
+    lay_over(&mut tape, &format!("blows/fall_{variant}"), 0.8);
     tape.hiss(swell(0.13, 0.06, 0.3).at(0.08), 2200.0, 900.0, Band::Around(0.8));
     tape
 }

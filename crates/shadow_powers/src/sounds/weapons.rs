@@ -1,5 +1,6 @@
 //! What every weapon sounds like in the air, in a body, against a guard and against another weapon.
 
+use super::recordings::lay_over;
 use super::tape::{BELL, Band, Grains, PLATE, Ringing, STEEL, Tape, WOOD, struck, swell};
 use fight_core::Weapon;
 
@@ -352,7 +353,15 @@ pub fn blocked_sound(weapon: Weapon, variant: u8) -> Tape {
         Bite::Punch => tape.hiss(struck(1.0, 0.06), 950.0, 420.0, Band::Around(1.3)),
         _ => {}
     }
+    lay_steel_over(&mut tape, &voice, weapon, variant, 0.4);
     tape
+}
+
+/// Wood and bare hands stay without the recorded blades.
+fn lay_steel_over(tape: &mut Tape, voice: &WeaponVoice, weapon: Weapon, variant: u8, share: f32) {
+    if voice.body == STEEL {
+        lay_over(tape, &format!("blows/clash_{}", (weapon as u8 + variant) % 4), share);
+    }
 }
 
 pub fn clash_sound(weapon: Weapon, variant: u8) -> Tape {
@@ -374,6 +383,7 @@ pub fn clash_sound(weapon: Weapon, variant: u8) -> Tape {
         Bite::Lash => whip_crack(&mut tape, 0.0, 1.2),
         _ => {}
     }
+    lay_steel_over(&mut tape, &voice, weapon, variant, 0.7);
     tape
 }
 

@@ -39,10 +39,33 @@ Bodies of the fighters
     skeletons are released under CC0 1.0 Universal (creativecommons.org/publicdomain/zero/1.0) by
     Data Collection AB, Joel Palmius and Jonas Hauquier. Clothes, armour and hair are made for this game.
 
-Voices and sounds
-    HaelDB, thebardofblasphemy and Nocturnal_Vanguard.
-    Cici Fyre (cicifyre.itch.io): RPG Voice Starter Pack.
-    Kenney (kenney.nl): Voiceover Pack: Fighter, released under CC0 1.0 Universal.
+Voices of the fighters
+    Every voice is cut, tuned and mixed for this game from these recordings:
+    Male Grunt/Yelling sounds by HaelDB, OGA-BY 3.0 or CC0 1.0 (used here under CC0),
+        opengameart.org/content/male-gruntyelling-sounds
+    15 vocal male strain/hurt/pain/jump sounds by qubodup, CC0 1.0,
+        opengameart.org/content/15-vocal-male-strainhurtpainjump-sounds
+    grunts of male death and pain by thebardofblasphemy, CC0 1.0, opengameart.org/content/grunts-male-death-and-pain
+    Female RPG Voice Starter Pack by cicifyre (Cici Fyre, cicifyre.itch.io), CC0 1.0,
+        opengameart.org/content/female-rpg-voice-starter-pack
+    Female Hurt Grunts & Groans, Female Scream 1 and Evil Screech 1 by Nocturnal_Vanguard (AuraVoice), CC0 1.0,
+        opengameart.org/content/female-hurt-grunts-groans, opengameart.org/content/female-scream-1 and
+        opengameart.org/content/evil-screech-1
+    Female Warrior Cheer by SkyRae, offered under several licences and used here under CC0 1.0,
+        opengameart.org/content/female-warrior-cheer
+    Female Warrior Grunts by SkyRae, Creative Commons Attribution 3.0 (creativecommons.org/licenses/by/3.0), changed
+        in pitch, length and tone for this game, opengameart.org/content/female-warrior-grunts
+    pandoramachineannalisaloefflerscreams_03 by pushkin, CC0 1.0, freesound.org/people/pushkin/sounds/241591,
+        from the collection Female screams by congusbongus, opengameart.org/content/female-screams
+
+Voice of the announcer
+    Voiceover Pack: Fighter by Kenney Vleugels (Kenney.nl), CC0 1.0,
+    opengameart.org/content/voiceover-pack-fighter-40-taunts
+
+Recorded blows and blades
+    37 hits/punches by Independent.nu, submitted by qubodup, CC0 1.0, opengameart.org/content/37-hitspunches
+    20 Sword Sound Effects (Attacks and Clashes) by StarNinjas, CC0 1.0,
+    opengameart.org/content/20-sword-sound-effects-attacks-and-clashes
 
 Surfaces
     ambientCG (ambientcg.com) and Poly Haven (polyhaven.com), released under CC0 1.0 Universal.

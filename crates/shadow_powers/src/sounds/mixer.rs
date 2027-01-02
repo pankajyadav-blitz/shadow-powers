@@ -2,7 +2,7 @@
 
 use super::cue::{Cue, Kind};
 use super::library::locked;
-use super::tape::{Band, Clip, RATE, SAMPLES_PER_SECOND, Sieve};
+use super::tape::{Band, Clip, RATE, SAMPLES_PER_SECOND, Sieve, curve_between};
 use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_4, PI};
 use std::sync::{Arc, Mutex};
@@ -103,15 +103,9 @@ fn sample_at(clip: &Clip, index: isize, is_round: bool) -> f32 {
     if (0..length).contains(&index) { f32::from(clip.samples[index as usize]) / f32::from(i16::MAX) } else { 0.0 }
 }
 
-/// A smooth curve through the four samples around the place.
 fn read(clip: &Clip, place: f64, is_round: bool) -> f32 {
     let near = place as isize;
-    let share = (place - near as f64) as f32;
-    let [before, from, to, after] = [-1, 0, 1, 2].map(|offset| sample_at(clip, near + offset, is_round));
-    let slope = (to - before) * 0.5;
-    let bend = before - 2.5 * from + 2.0 * to - 0.5 * after;
-    let twist = (after - before) * 0.5 + 1.5 * (from - to);
-    ((twist * share + bend) * share + slope) * share + from
+    curve_between([-1, 0, 1, 2].map(|offset| sample_at(clip, near + offset, is_round)), (place - near as f64) as f32)
 }
 
 struct Playing {

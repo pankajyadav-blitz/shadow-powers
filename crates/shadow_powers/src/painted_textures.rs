@@ -5,9 +5,12 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use fight_core::random::SeededRandom;
+use std::f32::consts::PI;
 
 const GRAIN_SIDE: usize = 512;
 const SPRITE_SIDE: usize = 128;
+const PORE_CELLS: usize = 32;
+const THREAD_COUNT: usize = 32;
 pub const SPRITE_COLUMNS: usize = 4;
 pub const SPRITE_ROWS: usize = 2;
 
@@ -41,6 +44,8 @@ pub struct PaintedTextures {
     pub grain: Handle<Image>,
     /// Density in red, inner light in green.
     pub sprites: Handle<Image>,
+    /// For the fighters: soft clouds in red, pores and leather cells in green, woven threads in blue.
+    pub fibres: Handle<Image>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -48,6 +53,7 @@ pub fn plugin(app: &mut App) {
     let textures = PaintedTextures {
         grain: images.add(paint_grain()),
         sprites: images.add(paint_sprites()),
+        fibres: images.add(paint_fibres()),
     };
     app.insert_resource(textures);
 }
@@ -161,6 +167,42 @@ fn paint_grain() -> Image {
         }
     }
     finished_picture(GRAIN_SIDE, GRAIN_SIDE, pixels, TextureFormat::Rgba8Unorm, ImageAddressMode::Repeat, 4)
+}
+
+fn paint_fibres() -> Image {
+    let mut random = SeededRandom::new(77);
+    let layers = [(6, 0.45), (14, 0.28), (34, 0.17), (90, 0.1)].map(|(cells, weight)| (RepeatingNoise::new(cells, &mut random), weight));
+    let middles: Vec<Vec2> = (0..PORE_CELLS * PORE_CELLS).map(|_| Vec2::new(random.between(0, 1000) as f32, random.between(0, 1000) as f32) / 1000.0).collect();
+    let mut pixels = Vec::with_capacity(GRAIN_SIDE * GRAIN_SIDE * 16 / 3);
+    for row in 0..GRAIN_SIDE {
+        for column in 0..GRAIN_SIDE {
+            let (x, y) = (column as f32 / GRAIN_SIDE as f32, row as f32 / GRAIN_SIDE as f32);
+            let clouds = layers.iter().map(|(noise, weight)| noise.at(x, y) * weight).sum::<f32>();
+            let thread = Vec2::new(x, y) * THREAD_COUNT as f32;
+            let (across, down) = ((thread.x.fract() * PI).sin(), (thread.y.fract() * PI).sin());
+            let is_above = (thread.x as usize + thread.y as usize) % 2 == 1;
+            let woven = if is_above { across * (0.55 + 0.45 * down) } else { down * (0.55 + 0.45 * across) };
+            pixels.extend([byte(clouds), byte(wall_between_pores(x, y, &middles)), byte(woven), 255]);
+        }
+    }
+    finished_picture(GRAIN_SIDE, GRAIN_SIDE, pixels, TextureFormat::Rgba8Unorm, ImageAddressMode::Repeat, 4)
+}
+
+/// Near zero between two cells and high inside one.
+fn wall_between_pores(x: f32, y: f32, middles: &[Vec2]) -> f32 {
+    let place = Vec2::new(x, y) * PORE_CELLS as f32;
+    let (mut nearest, mut second) = (f32::MAX, f32::MAX);
+    for (right, down) in (-1..=1).flat_map(|right| (-1..=1).map(move |down| (right, down))) {
+        let cell = IVec2::new(place.x as i32 + right, place.y as i32 + down);
+        let wrapped = cell.rem_euclid(IVec2::splat(PORE_CELLS as i32));
+        let distance = (cell.as_vec2() + middles[wrapped.y as usize * PORE_CELLS + wrapped.x as usize]).distance(place);
+        if distance < nearest {
+            (nearest, second) = (distance, nearest);
+        } else {
+            second = second.min(distance);
+        }
+    }
+    (second - nearest) * 1.7
 }
 
 fn smooth(from: f32, to: f32, number: f32) -> f32 {

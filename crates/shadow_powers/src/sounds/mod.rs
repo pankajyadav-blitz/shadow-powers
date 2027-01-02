@@ -1,5 +1,6 @@
-//! All sounds are made by the game itself: `tape` shapes them, `library` keeps them, `listener` decides what is heard, `board` takes the orders, `mixer` plays them.
+//! Voices and the weight of a blow come from `recordings`, everything else is made by the game itself: `tape` shapes it, `library` keeps it, `listener` decides what is heard, `board` takes the orders, `mixer` plays it.
 
+mod announcer;
 mod board;
 mod cue;
 mod damage;
@@ -11,6 +12,7 @@ mod life;
 mod listener;
 mod mixer;
 mod music;
+mod recordings;
 mod tape;
 mod voices;
 mod volume;

@@ -17,7 +17,7 @@ const fn credit(crest: &'static str, title: &'static str, words: &'static str) -
 pub const CREDITS: [Credit; 6] = [
     credit("mira", "Movement", "Recordings from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."),
     credit("rook", "Bodies", "Made with MPFB and MakeHuman."),
-    credit("nyra", "Voices and sounds", "HaelDB, thebardofblasphemy, Nocturnal_Vanguard, Cici Fyre (RPG Voice Starter Pack) and Kenney (Voiceover Pack: Fighter)."),
+    credit("nyra", "Voices and sounds", "Voices by HaelDB, qubodup, thebardofblasphemy, Cici Fyre, Nocturnal_Vanguard, SkyRae and pushkin. Announcer by Kenney. Blows by Independent.nu and StarNinjas."),
     credit("bagha", "Surfaces", "ambientCG and Poly Haven."),
     credit("ishani", "Letters", "Rozha One by Indian Type Foundry. Barlow Condensed by The Barlow Project Authors."),
     credit("otto", "Engine", "Bevy, with many other free Rust libraries."),
