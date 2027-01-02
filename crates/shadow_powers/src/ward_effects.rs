@@ -1,13 +1,13 @@
 use crate::arena::ArenaStage;
 use crate::canvas::{Canvas, light, paint};
 use crate::effects::{BLOOD, DUST, Effects, FIRE, ICE, SAND, SAND_DUST, SPARKS, Shape, direction_of, draw_bomb, place_of};
-use crate::figures::{draw_cage, draw_crescent, draw_crow, draw_hand, draw_petal, draw_star};
+use crate::figures::{STEEL, STONE, draw_cage, draw_crescent, draw_crow, draw_hand, draw_petal, draw_rock, draw_star};
 use crate::particles::{Burst, Particles};
 use bevy::prelude::*;
 use fight_core::{FlyingTool, Protection, ProtectionKind, ToolKind};
 use std::f32::consts::TAU;
 
-const STEEL: LinearRgba = LinearRgba::rgb(0.012, 0.012, 0.016);
+const BEAD_WOOD: LinearRgba = LinearRgba::rgb(0.2, 0.075, 0.025);
 const RIM: LinearRgba = LinearRgba::rgb(1.0, 0.92, 0.8);
 const VENOM: LinearRgba = LinearRgba::rgb(0.12, 0.6, 0.03);
 const WATER: LinearRgba = LinearRgba::rgb(0.1, 0.65, 0.75);
@@ -25,7 +25,7 @@ impl Flight {
         self.place + (self.along * turn.cos() + self.across * turn.sin()) * reach
     }
 
-    /// A flat wheel of blades, cut from dark steel with a bright rim.
+    /// A flat wheel of blades, cut from steel with a bright rim.
     fn draw_wheel(&self, canvas: &mut Canvas, blades: usize, outer: f32, inner: f32, turn: f32, color: LinearRgba) {
         let corners = blades * 2;
         let corner = |index: usize| self.point(if index % 2 == 0 { outer } else { inner }, turn + index as f32 / corners as f32 * TAU);
@@ -50,9 +50,9 @@ impl Flight {
         }
     }
 
-    fn draw_ball(&self, canvas: &mut Canvas, radius: f32, color: LinearRgba) {
+    fn draw_ball(&self, canvas: &mut Canvas, radius: f32, surface: LinearRgba, color: LinearRgba) {
         canvas.disc(self.place, radius * 2.4, light(color, 0.4));
-        canvas.disc(self.place, radius * 1.35, paint(STEEL, 1.0));
+        canvas.disc(self.place, radius * 1.35, paint(surface, 1.0));
         canvas.disc(self.place + canvas.up * radius * 0.45, radius * 0.5, light(RIM, 0.25));
     }
 }
@@ -168,7 +168,7 @@ pub fn draw_tool(
             flight.draw_blade(canvas, 0.24, 0.05, color);
         }
         ToolKind::OilLamp => {
-            flight.draw_ball(canvas, 0.1, color);
+            flight.draw_ball(canvas, 0.1, STEEL, color);
             canvas.ribbon(&[(flight.place, 0.07, paint(STEEL, 1.0)), (flight.place + along * 0.2 + Vec3::Y * 0.06, 0.022, paint(STEEL, 1.0))]);
             particles.flame(flight.place + along * 0.2 + Vec3::Y * 0.1, color, 0.09, puffs * 2);
         }
@@ -180,10 +180,10 @@ pub fn draw_tool(
             let (sine, cosine) = (age * 23.0).sin_cos();
             draw_crescent(canvas, flight.place, along * cosine + flight.across * sine, flight.across * cosine - along * sine, 0.2, color, 1.0);
         }
-        ToolKind::PrayerBead => flight.draw_ball(canvas, 0.055, color),
-        ToolKind::SlingStone => flight.draw_ball(canvas, 0.08, DUST),
+        ToolKind::PrayerBead => flight.draw_ball(canvas, 0.055, BEAD_WOOD, color),
+        ToolKind::SlingStone => draw_rock(canvas, flight.place, 0.09, 2, flight.place.x + flight.place.z, STONE, 1.0),
         ToolKind::IronBall => {
-            flight.draw_ball(canvas, 0.15, color);
+            flight.draw_ball(canvas, 0.15, STEEL, color);
             for link in 1..6 {
                 canvas.disc(flight.place - along * 0.12 * link as f32, 0.035, paint(STEEL, 1.0));
             }
@@ -305,17 +305,32 @@ pub fn draw_ward(
             }
             draw_bubble(canvas, middle, 1.02, ICE, 0.6 * strength);
         }
-        ProtectionKind::StoneSkin | ProtectionKind::IronSkin => {
-            let shade = if protection.kind == ProtectionKind::StoneSkin { SPARKS } else { color };
+        ProtectionKind::StoneSkin => {
+            for rock in 0..8 {
+                let turn = rock as f32 / 8.0 * TAU - clock * 1.3;
+                let place = middle + Vec3::new(turn.cos() * 0.72, (rock as f32 * 2.4 + clock).sin() * 0.6, turn.sin() * 0.72);
+                draw_rock(canvas, place, 0.1 + (rock % 3) as f32 * 0.03, rock, clock * 1.7 + rock as f32, STONE, strength);
+            }
+        }
+        ProtectionKind::IronSkin => {
             for plate in 0..7 {
-                let turn = plate as f32 / 7.0 * TAU - clock * 1.3;
-                let place = middle + Vec3::new(turn.cos() * 0.7, (plate as f32 * 2.4 + clock).sin() * 0.55, turn.sin() * 0.7);
-                let across = Vec3::new(-turn.sin(), 0.0, turn.cos()) * 0.15;
-                let up = Vec3::Y * 0.17;
-                let dark = paint(STEEL, 0.92 * strength);
-                canvas.sheet(&[(place - across - up, place - across + up, dark), (place + across - up, place + across + up, dark)]);
-                canvas.streak(place - across + up, place + across + up, 0.022, light(shade, strength));
-                canvas.streak(place - across - up, place + across - up, 0.014, light(shade, 0.5 * strength));
+                let (turn, height) = (plate as f32 / 7.0 * TAU - clock * 1.3, (plate as f32 * 2.4 + clock).sin() * 0.55);
+                let edge = |column: i32, up: f32| {
+                    let (sine, cosine) = (turn + column as f32 * 0.1).sin_cos();
+                    middle + Vec3::new(cosine * 0.72, height + up, sine * 0.72)
+                };
+                let bent: Vec<_> = (-2..=2)
+                    .map(|column| {
+                        let outward = edge(column, 0.0) - middle.with_y(middle.y + height);
+                        let brightness = 0.45 + 1.1 * outward.normalize_or(Vec3::Z).dot(Vec3::new(0.5, 0.0, 0.86)).abs();
+                        (edge(column, -0.17), edge(column, 0.17), paint(LinearRgba::rgb(STEEL.red * brightness, STEEL.green * brightness, STEEL.blue * brightness), strength))
+                    })
+                    .collect();
+                canvas.sheet(&bent);
+                for up in [-0.17, 0.17] {
+                    let rim: Vec<_> = (-2..=2).map(|column| (edge(column, up), 0.012, light(color, 0.6 * strength))).collect();
+                    canvas.ribbon(&rim);
+                }
             }
         }
         ProtectionKind::WindWall => {

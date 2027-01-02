@@ -1,6 +1,6 @@
 use crate::arena::ArenaStage;
 use crate::canvas::{Canvas, light, paint};
-use crate::figures::{draw_cage, draw_chain, draw_crescent, draw_crow, draw_hand, draw_petal, draw_snake, draw_star};
+use crate::figures::{draw_cage, draw_chain, draw_crescent, draw_crow, draw_hand, draw_petal, draw_rock, draw_snake, draw_star, STEEL, STONE};
 use crate::particles::{Burst, Particles};
 use crate::session::FightRoom;
 use crate::view::View;
@@ -951,7 +951,7 @@ fn draw(&self, canvas: &mut Canvas, particles: &mut Particles, arena: &mut Arena
             let radius = if power.is_last_boulder { 0.62 } else { 0.36 };
             canvas.streak(place + Vec3::Y * radius * 3.4, place, radius * 1.1, light(FIRE, 0.4));
             canvas.disc(place, radius * 1.45, light(FIRE, 0.7));
-            canvas.disc(place, radius * 1.3, paint(LinearRgba::rgb(0.012, 0.006, 0.004), 1.0));
+            draw_rock(canvas, place, radius, power.is_last_boulder as usize, place.y * 1.5, STONE, 1.0);
             particles.flame(place, FIRE, radius * 0.7, puffs * 2);
             arena.shine(place, FIRE, 14.0);
         }
@@ -1217,7 +1217,7 @@ fn draw(&self, canvas: &mut Canvas, particles: &mut Particles, arena: &mut Arena
                 let ring: Vec<_> = (0..=14)
                     .map(|step| {
                         let (sine, cosine) = (step as f32 / 14.0 * TAU).sin_cos();
-                        (middle + (canvas.right * cosine + canvas.up * sine) * 0.095, 0.026, paint(LinearRgba::rgb(0.01, 0.01, 0.012), 1.0))
+                        (middle + (canvas.right * cosine + canvas.up * sine) * 0.095, 0.026, paint(STEEL, 1.0))
                     })
                     .collect();
                 canvas.ribbon(&ring);
@@ -1460,7 +1460,7 @@ impl Lingering {
             }
             Shape::Rock { radius, .. } => {
                 canvas.disc(self.place, radius * 1.5, light(self.color, 0.4 * fade));
-                canvas.disc(self.place, radius * 1.3, paint(LinearRgba::rgb(0.01, 0.006, 0.004), 1.0));
+                draw_rock(canvas, self.place, radius, 1, self.age_seconds * 6.0, STONE, 1.0);
             }
             Shape::ClawMarks { tilt } => {
                 let along = (canvas.right + canvas.up * (tilt + 0.9)).normalize() * (0.45 + age * 0.2);

@@ -3,7 +3,8 @@ use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 const INK: LinearRgba = LinearRgba::rgb(0.006, 0.006, 0.01);
-const CHAIN_STEEL: LinearRgba = LinearRgba::rgb(0.24, 0.245, 0.26);
+pub const STEEL: LinearRgba = LinearRgba::rgb(0.24, 0.245, 0.26);
+pub const STONE: LinearRgba = LinearRgba::rgb(0.25, 0.2, 0.15);
 const SNAKE_SKIN: LinearRgba = LinearRgba::rgb(0.03, 0.09, 0.045);
 const LASH_LEATHER: LinearRgba = LinearRgba::rgb(0.11, 0.05, 0.022);
 
@@ -82,7 +83,7 @@ pub fn draw_chain(canvas: &mut Canvas, from: Vec3, to: Vec3, slack: f32, color: 
         let (start, end) = (point(step), point(step + 1));
         let width = if step % 2 == 0 { 0.026 } else { 0.011 };
         canvas.streak(start, end, width * 1.6, light(color, 0.15));
-        canvas.streak(start, end, width, paint(CHAIN_STEEL, 1.0));
+        canvas.streak(start, end, width, paint(STEEL, 1.0));
     }
 }
 
@@ -99,28 +100,28 @@ pub fn draw_whip_lash(canvas: &mut Canvas, points: &[Vec3], color: LinearRgba) {
 
 /// Iron links along these points, with a pointed weight at the end.
 pub fn draw_chain_links(canvas: &mut Canvas, points: &[Vec3], color: LinearRgba) {
-    const LCHAIN_STEELS_PER_PART: usize = 2;
+    const LSTEELS_PER_PART: usize = 2;
     let glow: Vec<_> = points.iter().map(|point| (*point, 0.028, light(color, 0.14))).collect();
     canvas.ribbon(&glow);
     for (index, pair) in points.windows(2).enumerate() {
-        for link in 0..LCHAIN_STEELS_PER_PART {
-            let [start, end] = [link, link + 1].map(|step| pair[0].lerp(pair[1], step as f32 / LCHAIN_STEELS_PER_PART as f32));
+        for link in 0..LSTEELS_PER_PART {
+            let [start, end] = [link, link + 1].map(|step| pair[0].lerp(pair[1], step as f32 / LSTEELS_PER_PART as f32));
             let overlap = (end - start) * 0.15;
-            if (index * LCHAIN_STEELS_PER_PART + link).is_multiple_of(2) {
+            if (index * LSTEELS_PER_PART + link).is_multiple_of(2) {
                 let side = (end - start).cross(canvas.eye - start).normalize_or_zero() * 0.014;
                 let (from, to) = (start - overlap, end + overlap);
                 for [near, far] in [[from, from.midpoint(to) + side], [from.midpoint(to) + side, to], [from, from.midpoint(to) - side], [from.midpoint(to) - side, to]] {
-                    canvas.ribbon(&[(near, 0.006, paint(CHAIN_STEEL, 1.0)), (far, 0.006, paint(CHAIN_STEEL, 1.0))]);
+                    canvas.ribbon(&[(near, 0.006, paint(STEEL, 1.0)), (far, 0.006, paint(STEEL, 1.0))]);
                 }
             } else {
-                canvas.ribbon(&[(start - overlap, 0.008, paint(CHAIN_STEEL, 1.0)), (end + overlap, 0.008, paint(CHAIN_STEEL, 1.0))]);
+                canvas.ribbon(&[(start - overlap, 0.008, paint(STEEL, 1.0)), (end + overlap, 0.008, paint(STEEL, 1.0))]);
             }
         }
     }
     if let [.., before, tip] = *points {
         let along = (tip - before).normalize_or(Vec3::NEG_Y) * 0.05;
         canvas.ribbon(&[(tip - along, 0.014, light(color, 0.2)), (tip, 0.045, light(color, 0.2)), (tip + along * 1.6, 0.008, light(color, 0.2))]);
-        canvas.ribbon(&[(tip - along, 0.008, paint(CHAIN_STEEL, 1.0)), (tip, 0.03, paint(CHAIN_STEEL, 1.0)), (tip + along * 1.6, 0.0, paint(CHAIN_STEEL, 1.0))]);
+        canvas.ribbon(&[(tip - along, 0.008, paint(STEEL, 1.0)), (tip, 0.03, paint(STEEL, 1.0)), (tip + along * 1.6, 0.0, paint(STEEL, 1.0))]);
     }
 }
 
@@ -153,10 +154,10 @@ pub fn draw_cage(canvas: &mut Canvas, floor: Vec3, reach: f32, share: f32, color
     for bar in 0..9 {
         let (root, tip) = (foot(bar as f32), foot(bar as f32) + Vec3::Y * top);
         canvas.streak(root, tip, 0.06, light(color, 0.4 * strength));
-        canvas.streak(root, tip, 0.03, paint(CHAIN_STEEL, strength));
+        canvas.streak(root, tip, 0.03, paint(STEEL, strength));
     }
     for height in [0.35, 0.95] {
-        let hoop: Vec<_> = (0..=36).map(|step| (foot(step as f32 / 4.0) + Vec3::Y * top * height, 0.022, paint(CHAIN_STEEL, strength))).collect();
+        let hoop: Vec<_> = (0..=36).map(|step| (foot(step as f32 / 4.0) + Vec3::Y * top * height, 0.022, paint(STEEL, strength))).collect();
         canvas.ribbon(&hoop);
     }
 }
@@ -169,4 +170,30 @@ pub fn draw_star(canvas: &mut Canvas, place: Vec3, reach: f32, turn: f32, color:
         canvas.ribbon(&[(place, reach * 0.13, light(LinearRgba::rgb(1.5, 1.5, 1.6), strength)), (tip, 0.0, light(color, strength))]);
     }
     canvas.disc(place, reach * 0.9, light(color, 0.7 * strength));
+}
+
+/// An uneven rock that the sun lights from above.
+pub fn draw_rock(canvas: &mut Canvas, place: Vec3, size: f32, number: usize, turn: f32, color: LinearRgba, strength: f32) {
+    const SIDES: usize = 7;
+    const RINGS: [(f32, f32); 5] = [(-0.9, 0.0), (-0.5, 0.8), (0.1, 1.0), (0.6, 0.7), (0.85, 0.0)];
+    let to_the_eye = canvas.right.cross(canvas.up);
+    let to_the_sun = Vec3::new(0.45, 0.8, 0.4);
+    let corner = |ring: usize, side: usize| {
+        let side = side % SIDES;
+        let uneven = ((number * 31 + ring * 17 + side * 7) as f32 * 12.9898).sin() * 0.22;
+        let (sine, cosine) = (turn + (side as f32 + uneven) / SIDES as f32 * TAU).sin_cos();
+        let (height, reach) = RINGS[ring];
+        place + Vec3::new(cosine * reach, height, sine * reach) * size * (1.0 + uneven)
+    };
+    for ring in 0..RINGS.len() - 1 {
+        for side in 0..SIDES {
+            let [low, low_next, high, high_next] = [corner(ring, side), corner(ring, side + 1), corner(ring + 1, side), corner(ring + 1, side + 1)];
+            let outward = ((low + low_next + high + high_next) * 0.25 - place).normalize_or(Vec3::Y);
+            if outward.dot(to_the_eye) > 0.0 {
+                let brightness = 0.35 + 0.95 * outward.dot(to_the_sun).max(0.0);
+                let shade = paint(LinearRgba::rgb(color.red * brightness, color.green * brightness, color.blue * brightness), strength);
+                canvas.sheet(&[(low, low_next, shade), (high, high_next, shade)]);
+            }
+        }
+    }
 }

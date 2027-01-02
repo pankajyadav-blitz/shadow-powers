@@ -290,11 +290,20 @@ impl Menu {
 
     fn start_choosing(&mut self, purpose: Purpose, is_host: bool) {
         self.purpose = purpose;
-        if self.choices[1].fighter == self.choices[0].fighter {
-            let other = if self.choices[0].fighter == FighterName::Kai { FighterName::Leo } else { FighterName::Kai };
-            self.choices[1] = with_own_weapon(other);
-        }
+        self.suggest_different_fighters();
         self.show_step(purpose, 0, is_host);
+    }
+
+    /// Everybody else can still be changed to the same fighter on their own page.
+    fn suggest_different_fighters(&mut self) {
+        let own = self.choices[0].fighter;
+        for slot in 1..self.choices.len() {
+            if self.choices[slot].fighter == own {
+                let is_free = |fighter: &FighterName| self.choices.iter().all(|choice| choice.fighter != *fighter);
+                let other = [FighterName::Kai, FighterName::Leo, FighterName::Jonah, FighterName::Mira, FighterName::Tara].into_iter().find(is_free);
+                self.choices[slot] = with_own_weapon(other.expect("more names than places"));
+            }
+        }
     }
 
     fn show_step(&mut self, purpose: Purpose, step: usize, is_host: bool) {
@@ -606,13 +615,11 @@ fn read_keys(
     let is_down = |arrow: KeyCode, letter: KeyCode| keys.just_pressed(arrow) || (!letters_are_taken && keys.just_pressed(letter));
     if !is_typing && let Some(tab) = menu.tab() {
         let at = TABS.iter().position(|(other, _)| *other == tab).unwrap_or(0);
-        let next = if keys.just_pressed(KeyCode::KeyE) { at + 1 } else if keys.just_pressed(KeyCode::KeyQ) { at.wrapping_sub(1) } else { at };
-        if next != at {
-            if let Some((tab, _)) = TABS.get(next) {
-                around.progress.save();
-                menu.open_tab(*tab, &around.progress);
-                around.sounds.play_menu(MenuSound::Pick);
-            }
+        let steps = if keys.just_pressed(KeyCode::KeyE) { 1 } else if keys.just_pressed(KeyCode::KeyQ) { TABS.len() - 1 } else { 0 };
+        if steps > 0 {
+            around.progress.save();
+            menu.open_tab(TABS[(at + steps) % TABS.len()].0, &around.progress);
+            around.sounds.play_menu(MenuSound::Pick);
             return;
         }
         if tab == Tab::Fighters && keys.just_pressed(KeyCode::KeyF) {
@@ -762,6 +769,9 @@ fn pick(menu: &mut Menu, around: &mut Surroundings, exit: &mut MessageWriter<App
         }
         Screen::Choosing { purpose, step } => {
             menu.try_on(is_host);
+            if menu.step(is_host) == Some(Step::Fighter(0)) {
+                menu.suggest_different_fighters();
+            }
             if step + 1 < steps_of(purpose, menu.mode, is_host).len() {
                 menu.show_step(purpose, step + 1, is_host);
             } else if !menu.is_at_plate {
@@ -980,6 +990,18 @@ mod tests {
         assert_eq!(row_after(5, Press::Up, 28, 28), 5);
         assert_eq!(row_after(3, Press::Down, 5, 2), 4);
         assert_eq!(row_after(4, Press::Down, 5, 2), 0);
+    }
+
+    #[test]
+    fn nobody_is_suggested_twice_whatever_the_player_picks() {
+        for own in FighterName::ALL {
+            let mut menu = Menu::new();
+            menu.choices[0] = with_own_weapon(own);
+            menu.suggest_different_fighters();
+            let names = menu.choices.map(|choice| choice.fighter);
+            assert_eq!(names[0], own);
+            assert!((0..names.len()).all(|slot| !names[..slot].contains(&names[slot])), "{names:?}");
+        }
     }
 
     #[test]
