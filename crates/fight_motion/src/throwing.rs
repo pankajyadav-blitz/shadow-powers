@@ -83,10 +83,11 @@ impl VictimPlace {
         thrower.spot + thrower.forward * self.distance + Vec3::Y * self.height
     }
 
-    // World points on the chest and the hips of the held body, which faces the thrower.
-    pub fn grips(&self, thrower: &Thrower) -> [Vec3; 2] {
-        let hips = self.hips(thrower);
-        let up = Vec3::Y * self.pitch.cos() - thrower.forward * self.pitch.sin();
+    // World points on the chest and the hips of the held body, which were at `shown` when it was at `before`.
+    pub fn grips_on_body(&self, before: &Self, thrower: &Thrower, shown: [Vec3; 2]) -> [Vec3; 2] {
+        let hips = shown[0] + self.hips(thrower) - before.hips(thrower);
+        let turned = Quat::from_axis_angle(thrower.forward.cross(Vec3::Y), self.pitch - before.pitch);
+        let up = (turned * (shown[1] - shown[0])).normalize_or(Vec3::Y);
         [hips + up * (GRIP_FROM_HIPS * COMMON_POSE_SCALE), hips]
     }
 }

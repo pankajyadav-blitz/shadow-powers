@@ -3,7 +3,7 @@ use glam::{Quat, Vec3, vec3};
 
 use crate::body_shapes::{ARCHED, CATCHING, DOUBLED, FALLING_BACK, FLATTENED, KNEELING, KNEELING_BOWED, LIMP, Proportions, SPREAD, SWEPT_LEGS, Shape};
 use crate::filters::{Key, curve_through, smooth};
-use crate::joints::{Joint, Pose};
+use crate::joints::{Joint, Pose, Side};
 
 const TREMBLING_SPEED: f32 = 88.0;
 const START_FORGOTTEN_SECONDS: f32 = 0.5;
@@ -14,10 +14,13 @@ const THROWN_HIGH: f32 = 3.2;
 // A beaten fighter who still has the hips this high and leans no further can sink to the knees.
 const LOWEST_HIPS_BEFORE_KNEELING: f32 = 0.5;
 const FARTHEST_LEAN_BEFORE_KNEELING: f32 = 30.0;
-const SINKING_SECONDS: f32 = 0.7;
-const BOWING_STARTS_SECONDS: f32 = 0.55;
-const BOWING_SECONDS: f32 = 1.1;
-const KNEELING_HIPS: f32 = 0.5;
+const SINKING_SECONDS: f32 = 0.6;
+// The next round starts four seconds after the last blow.
+const LATEST_SINKING_SECONDS: f32 = 2.3;
+const BOWING_STARTS_SECONDS: f32 = 0.4;
+const BOWING_SECONDS: f32 = 0.8;
+const COMES_TO_REST_SECONDS: f32 = 0.4;
+const KNEELING_KNEE_HEIGHT: f32 = 0.07;
 const KNEELING_GRIP: f32 = 1.0;
 
 // Seconds of the fight since the last blow, then: how far the body has followed the fight's own spot (0 to 1), metres past it,
@@ -53,7 +56,7 @@ impl FallPlan {
     // The last moment of this plan from which the body can still go down on its knees.
     fn sinks_after(&self) -> f32 {
         let is_upright = |(_, [_, _, height, over, ..]): &&FallKey| *height >= LOWEST_HIPS_BEFORE_KNEELING && over.abs() <= FARTHEST_LEAN_BEFORE_KNEELING;
-        self.path.iter().take_while(is_upright).last().map_or(0.0, |(seconds, _)| *seconds)
+        self.path.iter().take_while(is_upright).last().map_or(0.0, |(seconds, _)| seconds.min(LATEST_SINKING_SECONDS))
     }
 
     // Metres between the fight's own spot and where the body comes to rest.
@@ -176,6 +179,16 @@ impl FallGuide {
         self.sinks_after.is_none() && self.clock(seconds) >= self.plan.lands_after()
     }
 
+    // 1 once the loser of a round is down on the knees.
+    // Whoever has sunk to the knees and bowed comes to rest there.
+    pub fn stillness(&self, seconds: f32) -> f32 {
+        self.sinks_after.map_or(0.0, |sinks_after| smooth((self.clock(seconds) - sinks_after - BOWING_STARTS_SECONDS - BOWING_SECONDS) / COMES_TO_REST_SECONDS))
+    }
+
+    pub fn kneeling_share(&self, seconds: f32) -> f32 {
+        self.sinks_after.map_or(0.0, |sinks_after| smooth((self.clock(seconds) - sinks_after) / SINKING_SECONDS))
+    }
+
     pub fn way_over(&self) -> Vec3 {
         self.way_over
     }
@@ -192,10 +205,13 @@ impl FallGuide {
         let mut pose = self.shape_at(plan_clock, lengths);
         if let Some(sinks_after) = self.sinks_after {
             let since_sinking = clock - sinks_after;
-            let sunk = smooth(since_sinking / SINKING_SECONDS);
+            let sunk = self.kneeling_share(seconds);
             pose.blend_toward(&KNEELING.build(lengths), sunk);
             pose.blend_toward(&KNEELING_BOWED.build(lengths), smooth((since_sinking - BOWING_STARTS_SECONDS) / BOWING_SECONDS) * 0.6);
-            [followed, height, over, grip, trembling] = [(followed, 1.0), (height, KNEELING_HIPS), (over, 0.0), (grip, KNEELING_GRIP), (trembling, 0.0)].map(|(before, kneeling)| before + (kneeling - before) * sunk);
+            lay_down_shins(&mut pose, sunk);
+            let knees = Side::BOTH.map(|side| pose[side.knee()].y - pose[Joint::Hips].y);
+            let kneeling_hips = KNEELING_KNEE_HEIGHT - knees[0].min(knees[1]);
+            [followed, height, over, grip, trembling] = [(followed, 1.0), (height, kneeling_hips), (over, 0.0), (grip, KNEELING_GRIP), (trembling, 0.0)].map(|(before, kneeling)| before + (kneeling - before) * sunk);
         }
         let over_axis = Vec3::Y.cross(self.way_over);
         let turn = Quat::from_axis_angle(over_axis, over.to_radians()) * Quat::from_rotation_y(self.first_turn + turned.to_radians() + self.twist * smooth(clock / (self.plan.lands_after() * TWISTS_WITHIN)));
@@ -222,6 +238,18 @@ impl FallGuide {
             pose.blend_toward(&to.build(lengths), smooth((clock - from_seconds) / (to_seconds - from_seconds)));
         }
         pose
+    }
+}
+
+// Whoever kneels rests on the shins and the backs of the feet.
+fn lay_down_shins(pose: &mut Pose, share: f32) {
+    for side in Side::BOTH {
+        let [knee, ankle, toe] = [side.knee(), side.ankle(), side.toe()].map(|joint| pose[joint]);
+        let backward = (ankle - knee).with_y(0.0).normalize_or(Vec3::NEG_Z);
+        let lying_ankle = knee + backward * ankle.distance(knee);
+        let lying_toe = lying_ankle + (backward - Vec3::Y * 0.2).normalize() * toe.distance(ankle);
+        pose[side.ankle()] = ankle.lerp(lying_ankle, share);
+        pose[side.toe()] = toe.lerp(lying_toe, share);
     }
 }
 

@@ -25,6 +25,8 @@ const HARDEST_GUIDING: f32 = 95.0;
 // From loose on the floor to the resting place of each joint.
 const RESTING_RATE: f32 = 11.0;
 const RESTING_STARTS_SECONDS: f32 = 0.3;
+// The share of its speed that a resting joint loses, so that its weight does not pull it away again.
+const CALMED_PER_STEP: f32 = 0.15;
 const LIMITS_END_SECONDS: f32 = 0.12;
 const LONGEST_WAIT_FOR_THE_FLOOR: f32 = 0.12;
 const QUIET_AFTER_SECONDS: f32 = 1.5;
@@ -169,6 +171,10 @@ impl Ragdoll {
         self.shift(-moved * (1.0 - slides_along));
     }
 
+    pub fn kneeling_share(&self) -> f32 {
+        self.guide.kneeling_share(self.seconds)
+    }
+
     pub fn update(&mut self, seconds: f32, flight_height: f32) -> Pose {
         self.remainder += seconds.min(LONGEST_STEPPED_SECONDS);
         while self.remainder >= STEP_SECONDS {
@@ -205,10 +211,11 @@ impl Ragdoll {
                 *length += (lying - *length) * given_way;
             }
         }
-        // A resting place is a good one already; the limits would only push the body away from it.
-        let is_loose = self.resting.as_ref().is_none_or(|resting| resting.seconds < LIMITS_END_SECONDS);
+        // A resting place and the kneeling pose are good ones already; the limits would only push the body away from it.
+        let is_loose = self.resting.as_ref().is_none_or(|resting| resting.seconds < LIMITS_END_SECONDS) && self.kneeling_share() < 1.0;
         let guidance = self.resting.is_none().then(|| self.guide.at(self.seconds, &self.proportions, flight_height, self.metres_per_unit));
         let guidance = guidance.filter(|guidance| guidance.grip > 0.001 && !self.guide.has_ended(self.seconds));
+        let before = self.joints;
         self.fly(guidance.as_ref());
         self.settle_down();
         for pass in 0..SOLVER_PASSES {
@@ -223,14 +230,17 @@ impl Ragdoll {
             if is_loose && pass % 2 == 0 {
                 self.keep_within_limits();
             }
-            for side in Side::BOTH {
-                self.keep_knee_bending_forward(side);
+            if is_loose {
+                for side in Side::BOTH {
+                    self.keep_knee_bending_forward(side);
+                }
             }
             for (joint, radius) in self.joints.0.iter_mut().zip(JOINT_RADII) {
                 joint.y = joint.y.max(radius);
             }
         }
         self.rub_on_the_floor();
+        self.joints.blend_toward(&before, self.guide.stillness(self.seconds));
         self.look_for_rest();
     }
 
@@ -256,10 +266,11 @@ impl Ragdoll {
             return;
         };
         let share = 1.0 - (-RESTING_RATE * smooth(resting.seconds / RESTING_STARTS_SECONDS) * STEP_SECONDS).exp();
+        let calmed = CALMED_PER_STEP * smooth(resting.seconds / RESTING_STARTS_SECONDS);
         for ((position, previous), place) in self.joints.0.iter_mut().zip(&mut self.previous.0).zip(&resting.pose.0) {
             let crept = (*place - *position) * share;
             *position += crept;
-            *previous += crept;
+            *previous += crept + (*position - crept - *previous) * calmed;
         }
     }
 

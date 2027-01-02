@@ -103,7 +103,7 @@ static LIGHTNING_KUNAI: ToolSpec = ToolSpec {
 static ICE_SHARD: ToolSpec = ToolSpec {
     count: 2,
     spread_per_mille: 90,
-    damage_milli: 3800,
+    damage_milli: 4000,
     freeze_ms: 300,
     ..TOOL
 };
@@ -117,7 +117,7 @@ static SLING_STONE: ToolSpec = ToolSpec {
 };
 static WIND_CHAKRAM: ToolSpec = ToolSpec {
     speed_mm_per_s: 10_500,
-    damage_milli: 7600,
+    damage_milli: 8000,
     carried: 2,
     returns: true,
     ..TOOL
@@ -141,7 +141,7 @@ static POISON_DART: ToolSpec = ToolSpec {
 };
 static IRON_BALL: ToolSpec = ToolSpec {
     speed_mm_per_s: 9000,
-    damage_milli: 10_500,
+    damage_milli: 10_000,
     push_mm_per_s: 3200,
     stun_ms: 520,
     carried: 2,
@@ -190,7 +190,7 @@ static SAND_KNIFE: ToolSpec = ToolSpec {
 };
 static BONE_BOOMERANG: ToolSpec = ToolSpec {
     speed_mm_per_s: 10_000,
-    damage_milli: 7600,
+    damage_milli: 8200,
     bleed_ms: 1000,
     carried: 2,
     returns: true,
@@ -206,7 +206,7 @@ static BLOOD_NEEDLE: ToolSpec = ToolSpec {
 };
 static FUSE_BOMB: ToolSpec = ToolSpec {
     speed_mm_per_s: 9_500,
-    damage_milli: 11_500,
+    damage_milli: 10_600,
     push_mm_per_s: 3800,
     stun_ms: 480,
     burn_ms: 600,
@@ -237,7 +237,7 @@ static STAR_SHARD: ToolSpec = ToolSpec {
     count: 2,
     spread_per_mille: 120,
     speed_mm_per_s: 8_500,
-    damage_milli: 3900,
+    damage_milli: 3700,
     follows: true,
     ..TOOL
 };

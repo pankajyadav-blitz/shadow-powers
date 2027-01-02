@@ -46,6 +46,13 @@ const HIPS_LEAD_SHOULDERS: &[Key<3>] = &[
     (-0.36, [0.0, 0.0, 0.0]), (-0.17, [-0.3, -0.1, -0.035]), (-0.05, [0.3, -0.06, 0.025]), (0.04, [0.38, 0.08, 0.03]), (0.16, [0.22, 0.15, 0.02]), (0.36, [0.0, 0.0, 0.0]),
 ];
 
+// The same for a weapon, which the whole body winds up and follows through.
+const BODY_SWINGS_WEAPON: &[Key<3>] = &[
+    (-0.4, [0.0, 0.0, 0.0]), (-0.19, [-0.35, -0.3, -0.045]), (-0.06, [0.34, -0.12, 0.025]), (0.03, [0.42, 0.1, 0.035]), (0.15, [0.34, 0.38, 0.03]), (0.42, [0.0, 0.0, 0.0]),
+];
+// Metres forward for each metre above the hips.
+const BODY_CHOPS: &[Key<1>] = &[(-0.4, [0.0]), (-0.19, [-0.13]), (0.0, [0.03]), (0.14, [0.17]), (0.42, [0.0])];
+
 // What a fighter's body does besides the move itself.
 pub fn enliven(pose: &mut Pose, moves: &MoveLibrary, moment: &Moment) {
     if moment.airborne.is_some() {
@@ -110,12 +117,18 @@ fn throw_weight_into_blow(pose: &mut Pose, moves: &MoveLibrary, strike: &StrikeM
     let from_impact = strike.seconds - impact;
     let is_heavy = strike.spec.knocks_down || strike.spec.breaks_block;
     if !uses_whole_body_clip(strike.spec, strike.clip) {
-        let [hips, chest, forward] = curve_through(HIPS_LEAD_SHOULDERS, from_impact);
+        let [hips, chest, forward] = curve_through(if strike.spec.uses_weapon { BODY_SWINGS_WEAPON } else { HIPS_LEAD_SHOULDERS }, from_impact);
         let size = if is_heavy { HEAVY_BLOW } else { LIGHT_BLOW } * smooth(strike.seconds / 0.1) * smooth((duration - strike.seconds) / SETTLES_BEFORE_END);
         let way = leftward_turn(strike);
         shift_above_feet(pose, Vec3::Z * (forward * size));
         turn_hips_on_feet(pose, hips * size * way);
         twist_upper_body(pose, chest * size * way);
+        let leaning = match strike.clip {
+            Clip::Chop => 1.0,
+            Clip::RisingSlash => -0.6,
+            _ => 0.0,
+        };
+        lean_body(pose, Vec3::Z * (curve_through(BODY_CHOPS, from_impact)[0] * leaning * size));
     }
     let settling_seconds = from_impact - SETTLING_STARTS_AFTER_IMPACT;
     if is_heavy && settling_seconds > 0.0 {

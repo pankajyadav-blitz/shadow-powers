@@ -13,6 +13,7 @@ const SOFTENING_LAG_SECONDS: f32 = 0.024;
 const BLEND_OUT_SECONDS: f32 = 0.22;
 const AIM_WINDOW_SECONDS: f32 = 0.15;
 const AIM_FADES_OVER_METRES: f32 = 0.15;
+const STRUCK_BODY_MOVES_AWAY: f32 = 0.12;
 const AIM_STARTS_BEFORE_IMPACT: f32 = 0.12;
 const AIM_ENDS_AFTER_IMPACT: f32 = 0.17;
 const AIM_FADE_SECONDS: f32 = 0.09;
@@ -61,7 +62,7 @@ impl StrikeMoment {
     // 1 from just before the hit window opens until the blow is through.
     pub fn aim_weight(&self, moves: &MoveLibrary) -> f32 {
         let from_impact = self.seconds - moves.impact_seconds(self.clip);
-        let in_reach = 1.0 - smooth((self.gap - self.spec.reach_um as f32 * 1e-6) / AIM_FADES_OVER_METRES);
+        let in_reach = 1.0 - smooth((self.gap - self.spec.reach_um as f32 * 1e-6 - STRUCK_BODY_MOVES_AWAY) / AIM_FADES_OVER_METRES);
         let rising = smooth((from_impact + AIM_STARTS_BEFORE_IMPACT) / AIM_FADE_SECONDS);
         rising * smooth((AIM_ENDS_AFTER_IMPACT - from_impact) / AIM_FADE_SECONDS) * in_reach
     }

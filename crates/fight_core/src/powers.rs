@@ -222,7 +222,7 @@ const VENOM_RAIN: Barrage = Barrage {
 const IRON_STORM: Barrage = Barrage {
     strikes: 8,
     interval_ms: 160,
-    damage_milli: 3600,
+    damage_milli: 3400,
     last_damage_milli: 11_000,
     push_mm_per_s: 300,
     last_push_mm_per_s: 5500,
@@ -299,7 +299,7 @@ const SANDSTORM: Barrage = Barrage {
 const TIGER_HUNT: Barrage = Barrage {
     strikes: 5,
     interval_ms: 250,
-    damage_milli: 5200,
+    damage_milli: 5500,
     last_damage_milli: 11000,
     push_mm_per_s: 500,
     last_push_mm_per_s: 5200,
@@ -572,7 +572,7 @@ struct Rush {
 
 const IRON_RUSH: Rush = Rush {
     mm_per_s: 8500,
-    damage_milli: 14_800,
+    damage_milli: 14_200,
     bleed_ms: 0,
 };
 const TIGER_RUSH: Rush = Rush {
@@ -980,7 +980,7 @@ impl ActivePower {
                     scene.hits.push(Hit {
                         height_um: um_from_mm(600),
                         freeze_centiticks: centiticks_from_ms(1350),
-                        ..self.hit(victim, 9000, 200, 300)
+                        ..self.hit(victim, 9600, 200, 300)
                     });
                 }
             }
@@ -1319,7 +1319,7 @@ impl ActivePower {
                 scene.hits.push(Hit {
                     knocks_down: true,
                     burn_centiticks: centiticks_from_ms(900),
-                    ..self.hit_chest(victim, 17_000, 4200, 500, from)
+                    ..self.hit_chest(victim, 15_600, 4200, 500, from)
                 });
             }
         }

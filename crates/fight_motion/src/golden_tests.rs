@@ -22,6 +22,7 @@ const BROWSER_POSE_SCALE: f32 = 0.923;
 const BROWSER_SWING_AHEAD_SECONDS: f32 = 0.03;
 const MOST_DISTANCE: f32 = 0.002;
 const MOST_DEGREES: f32 = 0.5;
+const MOST_DISTANCE_TO_THE_PALM: f32 = 0.05;
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -208,9 +209,11 @@ fn poses_match_the_browser_version() {
         }
         compare("pelvis".into(), body.pelvis_translation().distance(Vec3::from(expected.pelvis)), 0.0);
         for side in Side::BOTH {
-            compare(format!("{side:?} grip"), body.grip_position(side).distance(Vec3::from(expected.grips[side.index()])), 0.0);
+            // The browser version held weapons at the fingertips, now they lie in the palm.
+            let moved_into_the_palm = body.grip_position(side).distance(Vec3::from(expected.grips[side.index()]));
+            compare(format!("{side:?} grip"), (moved_into_the_palm - MOST_DISTANCE_TO_THE_PALM).max(0.0), 0.0);
         }
-        for (name, wanted) in &expected.bones {
+        for (name, wanted) in expected.bones.iter().filter(|(name, _)| !name.contains("Finger")) {
             let bone = load_bone_index(body, name);
             compare(name.clone(), 0.0, locals[bone].angle_between(Quat::from_array(*wanted).normalize()).to_degrees());
         }

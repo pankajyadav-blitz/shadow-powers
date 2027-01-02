@@ -279,13 +279,13 @@ static SABRES: WeaponStrikes = WeaponStrikes {
 
 static GREATSWORD: WeaponStrikes = WeaponStrikes {
     combo: [
-        strike(&SWING, 8700, 1780, 1380, 105, 440, 2400, 1220)
+        strike(&SWING, 8500, 1780, 1380, 105, 440, 2400, 1220)
             .with_weapon()
             .passing_over_a_duck(),
         strike(&BACK_SWING, 9500, 1780, 1380, 105, 460, 2600, 1220)
             .with_weapon()
             .passing_over_a_duck(),
-        strike(&CHOP, 13800, 1800, 1380, 110, 600, 4400, 1560).with_weapon(),
+        strike(&CHOP, 13300, 1800, 1380, 110, 600, 4400, 1560).with_weapon(),
     ],
     heavy: strike(&CHOP, 18000, 1800, 1380, 88, 700, 4400, 1560)
         .with_weapon()

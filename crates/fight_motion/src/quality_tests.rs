@@ -14,6 +14,11 @@ use crate::weapon_style::Carry;
 
 const FASTEST_JOINT: f32 = 12.0;
 const LARGEST_SPEED_CHANGE: f32 = 2.5;
+// The fastest blow of the version before, which looked right.
+const FASTEST_JOINT_IN_A_STRIKE: f32 = 35.0;
+const LARGEST_CHANGE_INSIDE_A_STRIKE: f32 = 25.0;
+const ON_THE_GROUND: f32 = 0.006;
+const COMES_DOWN_WITHIN: f32 = 0.035;
 const LONGEST_FOOT_SLIDE: f32 = 0.01;
 const FARTHEST_CONTACT: f32 = 0.32;
 const LONGEST_LOOSE_SHARE: f32 = 0.2;
@@ -75,6 +80,19 @@ pub fn model_of(name: FighterName) -> &'static str {
     if asset_file(&format!("warriors/{model}.glb")).exists() { model } else { "leo" }
 }
 
+// The joints that carry it, from the trunk outward.
+fn chain_to(bone: &str) -> Vec<String> {
+    let (body, limbs) = (["Pelvis", "Head"], [["UpperArm", "Forearm", "Hand", ""], ["Thigh", "Calf", "Foot", "Toe0"]]);
+    let bone = bone.trim_start_matches("Bip01_");
+    if let Some(at) = body.iter().position(|part| *part == bone) {
+        return body[..=at].iter().map(|part| part.to_string()).collect();
+    }
+    let (side, part) = bone.split_once('_').unwrap();
+    let limb = limbs.iter().find(|limb| limb.contains(&part)).unwrap();
+    let length = limb.iter().position(|joint| *joint == part).unwrap() + 1;
+    limb[..length].iter().map(|joint| format!("{side}_{joint}")).collect()
+}
+
 pub struct PlacedBones {
     pub positions: Vec<Vec3>,
     turns: Vec<Quat>,
@@ -102,6 +120,7 @@ pub fn place_bones(puppet: &Puppet) -> PlacedBones {
 struct Findings {
     worst: BTreeMap<String, (f32, String)>,
     broken_rules: Vec<String>,
+    too_sudden: [u32; 2],
 }
 
 impl Findings {
@@ -112,7 +131,14 @@ impl Findings {
         }
     }
 
+    fn count_changes(&mut self, change: f32, change_by_the_older_rule: f32) {
+        for (count, change) in self.too_sudden.iter_mut().zip([change, change_by_the_older_rule]) {
+            *count += u32::from(change > LARGEST_SPEED_CHANGE);
+        }
+    }
+
     fn print(&self) {
+        println!("TOO SUDDEN {} by the rule, {} by the older one", self.too_sudden[0], self.too_sudden[1]);
         for (measure, (amount, context)) in &self.worst {
             println!("{amount:9.4}  {measure:55} {context}");
         }
@@ -129,6 +155,8 @@ impl Findings {
     fn assert_all_rules(mut self) {
         self.assert_below("speed", FASTEST_JOINT);
         self.assert_below("change", LARGEST_SPEED_CHANGE);
+        self.assert_below("steady change Strike", LARGEST_CHANGE_INSIDE_A_STRIKE);
+        self.assert_below("blow speed Strike", FASTEST_JOINT_IN_A_STRIKE);
         self.assert_below("foot slide", LONGEST_FOOT_SLIDE);
         self.assert_below("contact", FARTHEST_CONTACT);
         self.assert_below("body below ground", 0.0);
@@ -154,6 +182,9 @@ struct Watcher {
     bones: Vec<usize>,
     positions: Option<Vec<Vec3>>,
     velocities: Option<Vec<Vec3>>,
+    // All bones in the last frame and in the one before it, seen like the watched ones.
+    bones_before: Vec<Vec<Vec3>>,
+    chains: Vec<Vec<usize>>,
     root: Option<Vec3>,
     root_velocity: Vec3,
     state: FighterState,
@@ -182,6 +213,8 @@ impl Watcher {
             bones: WATCHED_BONES.map(|name| puppet.body.skeleton().bone_index(name).unwrap()).to_vec(),
             positions: None,
             velocities: None,
+            bones_before: Vec::new(),
+            chains: WATCHED_BONES.map(|name| chain_to(name).iter().map(|bone| puppet.body.skeleton().bone_index(&format!("Bip01_{bone}")).unwrap()).collect()).to_vec(),
             root: None,
             root_velocity: Vec3::ZERO,
             state: FighterState::Stand,
@@ -200,6 +233,7 @@ impl Watcher {
 
     fn forget(&mut self) {
         (self.positions, self.velocities, self.root, self.planted_at) = (None, None, None, [None; 2]);
+        self.bones_before.clear();
     }
 
     fn look(&mut self, sight: &Sight, findings: &mut Findings) {
@@ -230,8 +264,11 @@ impl Watcher {
         let turn = Quat::from_rotation_y(frame.root_heading);
         let flown_height = if view.state == FighterState::Held { 0.0 } else { view.height };
         let above_fight = Vec3::Y * (frame.root_position.y - flown_height);
-        let watched: Vec<Vec3> = self.bones.iter().map(|&bone| turn * bones.positions[bone] + above_fight).collect();
+        let shown: Vec<Vec3> = bones.positions.iter().map(|point| turn * *point + above_fight).collect();
+        let watched: Vec<Vec3> = self.bones.iter().map(|&bone| shown[bone]).collect();
         self.check_speeds(puppet, &watched, seconds, view, context, findings);
+        self.bones_before.insert(0, shown);
+        self.bones_before.truncate(2);
         self.check_feet(sight, findings);
         self.check_knees(puppet, &bones.positions, view, context, findings);
         self.check_elbows_and_lengths(puppet, &bones, view, context, findings);
@@ -267,14 +304,23 @@ impl Watcher {
             let Some(before) = &velocities_before else {
                 continue;
             };
-            let change_seen_by_the_fighter = velocity.distance(before[index]);
-            // A foot that stays on the ground has not moved, however suddenly a blow drives the body away from it.
-            let change = if WATCHED_BONES[index].contains("Calf") || WATCHED_BONES[index].contains("Foot") || WATCHED_BONES[index].contains("Toe") {
-                change_seen_by_the_fighter.min((*velocity + root_velocity).distance(before[index] + root_velocity_before))
-            } else {
-                change_seen_by_the_fighter
-            };
+            let is_part_of_a_leg = ["Calf", "Foot", "Toe"].iter().any(|part| WATCHED_BONES[index].contains(part));
+            let straight_change = velocity.distance(before[index]);
+            let world_change = (*velocity + root_velocity).distance(before[index] + root_velocity_before);
+            let change_by_the_older_rule = if is_part_of_a_leg { straight_change.min(world_change) } else { straight_change };
+            let mut change = straight_change.min(watched[index].distance(self.turned_on(index)) / seconds);
+            if is_part_of_a_leg {
+                // A foot that stays on the ground has not moved, however suddenly a blow drives the body away from it.
+                change = change.min(world_change);
+            }
+            let side = usize::from(WATCHED_BONES[index].contains("_R_"));
+            if is_part_of_a_leg && puppet.points().feet[side].y - puppet.body.toe_height < COMES_DOWN_WITHIN {
+                // The ground stops a foot that comes down.
+                change = change.min(velocity.distance(before[index].with_y(before[index].y.max(velocity.y))));
+            }
             if self.frames_since_change <= 2 {
+                findings.note(&format!("older rule, change {}", self.transition), change_by_the_older_rule, || format!("{} {}", WATCHED_BONES[index], context()));
+                findings.count_changes(change, change_by_the_older_rule);
                 findings.note(&format!("change {}", self.transition), change, || format!("{} {}", WATCHED_BONES[index], context()));
             } else {
                 findings.note(&format!("steady change {:?}", view.state), change, || format!("{} {}", WATCHED_BONES[index], context()));
@@ -282,12 +328,27 @@ impl Watcher {
         }
     }
 
+    // Where a part of the body would be if every bone kept turning as it did. Even a steady kick changes the velocity of the
+    // foot by speed squared / leg length each second, which alone is 7 m/s in a frame at 60 Hz.
+    fn turned_on(&self, watched: usize) -> Vec3 {
+        let [last, earlier] = &self.bones_before[..] else {
+            return Vec3::INFINITY;
+        };
+        let chain = &self.chains[watched];
+        let mut place = last[chain[0]] * 2.0 - earlier[chain[0]];
+        for bones in chain.windows(2) {
+            let (bone, bone_earlier) = (last[bones[1]] - last[bones[0]], earlier[bones[1]] - earlier[bones[0]]);
+            place += Quat::from_rotation_arc(bone_earlier.normalize(), bone.normalize()) * bone;
+        }
+        place
+    }
+
     fn check_feet(&mut self, sight: &Sight, findings: &mut Findings) {
         let points = sight.puppet.points();
         for side in Side::BOTH {
             let index = side.index();
             let ball = points.feet[index];
-            let is_down = ball.y - sight.puppet.body.toe_height < 0.006;
+            let is_down = ball.y - sight.puppet.body.toe_height < ON_THE_GROUND;
             let is_standing = sight.view.is_grounded && matches!(sight.view.state, FighterState::Stand | FighterState::Stunned);
             if !is_down || !is_standing {
                 self.planted_at[index] = None;
@@ -838,7 +899,7 @@ fn a_fight_turned_by_any_angle_gives_the_same_poses() {
     for (fight, angle) in [(2, 0.7), (19, 2.4), (44, -1.9), (71, 3.1)] {
         let mut screen = screen_for(fight);
         let turn = Quat::from_rotation_y(angle);
-        let turned_points = |points: OpponentPoints| OpponentPoints { head: turn * points.head, chest: turn * points.chest };
+        let turned_points = |points: OpponentPoints| OpponentPoints { head: turn * points.head, chest: turn * points.chest, hips: turn * points.hips };
         let mut turned = [0, 1].map(|player: usize| {
             let Fighter { name, weapon, .. } = screen.fight.fighters()[player];
             Puppet::new(load_skeleton(model_of(name)), name, weapon, load_moves()).unwrap()
@@ -879,7 +940,7 @@ fn hits_push_the_body_part_that_was_hit_the_right_way() {
             let healthy = FighterView::standing();
             let hurt = FighterView { health: healthy.health - 10.0, ..healthy };
             let opponent = FighterView { spot: Vec3::Z * 1.2, ..healthy };
-            let points = OpponentPoints { head: vec3(0.0, 1.6, 1.2), chest: vec3(0.0, 1.3, 1.2) };
+            let points = OpponentPoints { head: vec3(0.0, 1.6, 1.2), chest: vec3(0.0, 1.3, 1.2), hips: vec3(0.0, 0.9, 1.2) };
             for puppet in &mut puppets {
                 puppet.reset(&healthy);
             }

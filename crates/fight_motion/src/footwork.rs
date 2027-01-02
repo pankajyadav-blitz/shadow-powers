@@ -21,7 +21,9 @@ const LONGEST_STRETCH: f32 = 0.995;
 const DEEPEST_CORRECTION: f32 = 0.02;
 const LOCKED_BELOW: f32 = 0.004;
 const LOCKED_WITHIN: f32 = 0.05;
-const CLEAR_OF_GROUND: f32 = 0.008;
+// Metres per second squared that a foot can lose at once when it is set down.
+const SUDDEN_STOP: f32 = 128.0;
+pub const CLEAR_OF_GROUND: f32 = 0.008;
 const LIFT_BY_DISTANCE: f32 = 0.25;
 const HIGHEST_LIFT: f32 = 0.03;
 const FASTEST_FOOT_LIFT: f32 = 1.5;
@@ -37,6 +39,9 @@ struct Foot {
     shown_clearance: f32,
     // Where the ball of a foot on the ground belongs, and whether the shown foot has arrived there.
     wanted_ball: Option<Vec3>,
+    // Where the ball of the foot was in the last frame, and its speed.
+    shown_ball: Option<Vec3>,
+    shown_speed: f32,
     is_locked: bool,
 }
 
@@ -48,6 +53,7 @@ struct Step {
 #[derive(Default)]
 pub struct Footwork {
     feet: [Foot; 2],
+    lowered_hips: f32,
 }
 
 pub struct Footing {
@@ -81,7 +87,8 @@ impl Footwork {
         }
         let ankles = Side::BOTH.map(|side| body.ankle_for_toe(side, toes[side.index()]));
         let deepest = DEEPEST_REACH + (DEEPEST_REACH_IN_RUN - DEEPEST_REACH) * footing.gait.run_share();
-        lower_hips_to_reach(body, ankles.map(Some), deepest);
+        let lowered = missing_reach(body, ankles.map(Some)).clamp(0.0, deepest);
+        lower_hips(body, lowered);
         for side in Side::BOTH {
             body.reach_with_leg(side, ankles[side.index()]);
         }
@@ -90,6 +97,16 @@ impl Footwork {
 }
 
 impl Footwork {
+    // Has to know where the feet are shown at last.
+    pub fn notice_shown(&mut self, body: &FighterBody, footing: &Footing, seconds: f32) {
+        for side in Side::BOTH {
+            let foot = &mut self.feet[side.index()];
+            let ball = footing.root + footing.root_turn * body.toe_position(side);
+            foot.shown_speed = foot.shown_ball.map_or(0.0, |before| ball.distance(before) / seconds.max(1e-3));
+            foot.shown_ball = Some(ball);
+        }
+    }
+
     // The settled legs may lag behind. A foot that has arrived on the ground stays exactly there until it is lifted.
     pub fn keep_planted_feet(&mut self, body: &mut FighterBody, footing: &Footing, seconds: f32) {
         let highest_change = FASTEST_FOOT_LIFT * seconds;
@@ -102,22 +119,26 @@ impl Footwork {
             } else if foot.is_locked && body.hip_position(side).distance(body.ankle_position(side)) > body.leg_length() * LONGEST_STRETCH {
                 (foot.is_locked, foot.planted_at, foot.wanted_ball) = (false, None, None);
             }
-            let away = foot.wanted_ball.map(|wanted| shown.distance(wanted));
-            if !foot.is_locked && away.is_some_and(|away| away < LOCKED_WITHIN) {
+            let stands_at = foot.shown_ball.unwrap_or(shown);
+            let away = foot.wanted_ball.map(|wanted| stands_at.distance(wanted));
+            let can_stop = foot.shown_speed < SUDDEN_STOP * seconds;
+            if !foot.is_locked && can_stop && away.is_some_and(|away| away < LOCKED_WITHIN) {
                 foot.is_locked = true;
-                foot.planted_at = foot.wanted_ball.map(|wanted| shown.with_y(wanted.y));
+                foot.planted_at = foot.wanted_ball.map(|wanted| stands_at.with_y(wanted.y));
                 foot.wanted_ball = foot.planted_at;
             }
             // On its way to another place it stays off the ground.
             let clearance = if footing.can_plant { (away.unwrap_or(0.0) * LIFT_BY_DISTANCE).clamp(CLEAR_OF_GROUND, HIGHEST_LIFT) } else { 0.0 };
             let lowest = body.toe_height * if footing.can_plant { 1.0 } else { 0.5 } + clearance;
             let raised = (!foot.is_locked && shown.y < lowest).then(|| shown.with_y(lowest.min((shown.y + highest_change).max(body.toe_height + CLEAR_OF_GROUND))));
-            let locked = foot.wanted_ball.filter(|_| foot.is_locked).map(|ball| ball.with_y(ball.y.max(shown.y - highest_change)));
+            let locked = foot.wanted_ball.filter(|_| foot.is_locked).map(|ball| ball.with_y(ball.y.max(stands_at.y - highest_change)));
             if let Some(ball) = locked.or(raised) {
                 ankles[side.index()] = Some(body.ankle_for_toe(side, footing.root_turn.inverse() * (ball - footing.root)));
             }
         }
-        lower_hips_to_reach(body, ankles, DEEPEST_CORRECTION);
+        let lowered = missing_reach(body, ankles).clamp(0.0, DEEPEST_CORRECTION);
+        self.lowered_hips = lowered.clamp(self.lowered_hips - highest_change, self.lowered_hips + highest_change);
+        lower_hips(body, self.lowered_hips);
         for side in Side::BOTH {
             if let Some(ankle) = ankles[side.index()] {
                 body.move_foot(side, ankle);
@@ -126,7 +147,13 @@ impl Footwork {
     }
 }
 
-fn lower_hips_to_reach(body: &mut FighterBody, ankles: [Option<Vec3>; 2], deepest: f32) {
+fn lower_hips(body: &mut FighterBody, height: f32) {
+    body.pelvis_position.y -= height;
+    body.place_bones();
+}
+
+// How far the hips are too high for the feet.
+fn missing_reach(body: &FighterBody, ankles: [Option<Vec3>; 2]) -> f32 {
     let longest = body.leg_length() * LEG_STRETCH;
     let drop = Side::BOTH.map(|side| {
         ankles[side.index()].map_or(0.0, |ankle| {
@@ -135,8 +162,7 @@ fn lower_hips_to_reach(body: &mut FighterBody, ankles: [Option<Vec3>; 2], deepes
             reach.y - (longest * longest - level).max(0.0).sqrt()
         })
     });
-    body.pelvis_position.y -= drop[0].max(drop[1]).clamp(0.0, deepest);
-    body.place_bones();
+    drop[0].max(drop[1])
 }
 
 impl Foot {

@@ -4,16 +4,14 @@ use std::sync::Arc;
 use glam::{Mat3, Quat, Vec2, Vec3};
 
 use crate::error::MotionError;
-use crate::filters::smooth;
+use crate::filters::{Pursuit, shortest_turn, smooth};
 use crate::hanging_cloth::{HangingCloth, LimbLine as CoveredLimb};
 use crate::joints::{Joint, Pose, Side};
-use crate::limb_pace::{Haste, LARGEST_ASKED_CHANGE, LARGEST_INTENDED_CHANGE, LimbPace, LimbRoom, UNSEEN_CHANGE};
+use crate::limb_pace::{LimbPace, LimbRoom, Pace, bend_of};
 use crate::limb_reach::{LEG_LENGTH, bend_limb, softly_reached};
 use crate::settling::{LimbTurn, MotionLimits};
 use crate::skeleton::Skeleton;
 
-const PALM_THICKNESS: f32 = 0.03;
-const KNUCKLE_SHARE: f32 = 0.85;
 const HEAD_TURN_SHARE: f32 = 0.8;
 const FINGER_CURL: [f32; 3] = [1.15, 2.5, 3.3];
 // The thumb closes over the fingers from the other side of the handle. Directions of its three parts for the left hand with the palm down.
@@ -26,6 +24,7 @@ const RELAXED_HAND: f32 = 0.3;
 const LOOSE_CURL: [f32; 4] = [-0.06, 0.02, 0.09, 0.17];
 const FREE_HAND_ROOM: f32 = 0.17;
 const HAND_RATE: f32 = 22.0;
+const WRIST_RATE: f32 = 24.0;
 // Half the width and depth of a dressed body at the hips and at the chest, as shares of the shoulder width, and the room a hand needs.
 const HIPS_COVER: (f32, f32) = (0.56, 0.5);
 const CHEST_COVER: (f32, f32) = (0.5, 0.46);
@@ -33,6 +32,7 @@ const HAND_ROOM: f32 = 0.055;
 const COVER_BELOW_HIPS: f32 = 0.22;
 const LARGEST_WRIST_ROLL: f32 = 1.75;
 const LARGEST_WRIST_TILT: f32 = 0.62;
+const EITHER_WAY_WITHIN: f32 = 0.9;
 const STRAIGHT_LIMB_HINGE: f32 = 0.22;
 const ANKLE_TARGET_HEIGHT: f32 = 0.1;
 const TOE_TARGET_HEIGHT: f32 = 0.03;
@@ -44,8 +44,12 @@ const FOLDED_ARM: f32 = 0.24;
 const CLOSEST_GRIP: f32 = 0.28;
 const LED_AROUND_WITHIN: f32 = 0.38;
 const LED_AROUND_BY: f32 = 0.3;
-const LONGEST_SHOWN_STRETCH: f32 = 0.995;
 const CLOSEST_ANKLE: f32 = 0.36;
+// Only momentum folds a limb this far.
+const TIGHTLY_FOLDED_ARM: f32 = 0.21;
+const STRAIGHT_ELBOW: f32 = 0.12;
+const STRAIGHT_KNEE: f32 = 0.05;
+const FOLDED_LEG: f32 = 0.25;
 const SWIVEL_RATE: f32 = 28.0;
 const SWIVEL_ACCELERATION: f32 = 280.0;
 const FASTEST_KNEE_RETURN: f32 = 30.0;
@@ -56,6 +60,8 @@ const WIDEST_LEG: f32 = 0.65;
 const MOST_BACKWARD_KNEE: f32 = 0.02;
 const FOOT_THICKNESS: f32 = 0.025;
 const BODY_THICKNESS: f32 = 0.05;
+// A knee or elbow presses into the ground a little.
+const LOWEST_JOINT: f32 = 0.02;
 const ELBOW_GUIDE: f32 = 0.15;
 const FOOT_SOLE_BELOW_TOE: f32 = 0.01;
 
@@ -82,21 +88,6 @@ const REGION_COUNT: usize = 14;
 const TRUNK: [Region; 4] = [Region::Pelvis, Region::Middle, Region::Chest, Region::Head];
 
 // What the rest of the body follows from.
-// How a frame may ask limbs for a jump.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Suddenness {
-    // A fist or a foot is as fast as the blow wants.
-    Striking,
-    // The same for the hands that throw, hold or protect.
-    Handling,
-    // The hand may jump, but an elbow that has flipped holds it back.
-    Tossing,
-    Rolling,
-    Unexpected,
-    NewAction,
-    Interrupted,
-}
-
 #[derive(Clone, Copy)]
 pub struct BodyShape {
     pub pelvis: Vec3,
@@ -207,6 +198,9 @@ pub struct FighterBody {
     bends: [LimbBend; 4],
     // Both arms, then both legs.
     limb_lines: [Option<LimbLine>; 4],
+    // Pelvis and chest in the last frame, and how they have turned since then.
+    trunk_before: Option<[Quat; 2]>,
+    trunk_turns: [Vec3; 2],
     paces: [LimbPace; 4],
     pub pelvis_position: Vec3,
     pub bone_positions: Vec<Vec3>,
@@ -273,8 +267,6 @@ impl FighterBody {
         let mut foot_inverse = [Quat::IDENTITY; 2];
         let mut hip_offsets = [Vec3::ZERO; 2];
         let mut toe_from_ankle = [Vec3::ZERO; 2];
-        let mut grip_from_elbow = [Vec3::ZERO; 2];
-        let mut grip_inverse = [Quat::IDENTITY; 2];
         let mut wrist_from_elbow = [Vec3::ZERO; 2];
         let mut palm_from_wrist = [Vec3::ZERO; 2];
         let mut gathering = [[Quat::IDENTITY; 4]; 2];
@@ -291,15 +283,13 @@ impl FighterBody {
                 toe: on_side("Toe0")?,
             };
             let position = |bone: usize| bones[bone].world_translation;
-            let (hand, knuckle) = (position(on_side("Hand")?), position(on_side("Finger2")?));
+            let hand = position(on_side("Hand")?);
             let arm = LimbRest::measure(position(side_bones.upper_arm), position(side_bones.forearm), hand, Vec3::Z);
             let leg = LimbRest::measure(position(side_bones.thigh), position(side_bones.calf), position(side_bones.foot), Vec3::NEG_Z);
             let index = side.index();
             toe_from_ankle[index] = position(side_bones.toe) - position(side_bones.foot);
             foot_inverse[index] = limb_frame(toe_from_ankle[index], leg.hinge).inverse();
             hip_offsets[index] = position(side_bones.thigh) - at("Pelvis")?;
-            grip_from_elbow[index] = hand.lerp(knuckle, KNUCKLE_SHARE) - Vec3::Y * PALM_THICKNESS - position(side_bones.forearm);
-            grip_inverse[index] = limb_frame(grip_from_elbow[index], arm.hinge).inverse();
             let fingers = [1, 2, 3, 4].map(|finger| ["", "1", "2"].map(|joint| on_side(&format!("Finger{finger}{joint}"))));
             let mut finger_joints = [[Vec3::ZERO; 3]; 4];
             for (joints, found) in finger_joints.iter_mut().zip(fingers) {
@@ -339,7 +329,7 @@ impl FighterBody {
         let root_turn = pelvis_bone.parent.map_or(Quat::IDENTITY, |parent| bones[parent].world_rotation);
         let root_offset = pelvis_bone.parent.map_or(Vec3::ZERO, |parent| bones[parent].world_translation);
         let incomplete = |_| MotionError::BrokenModel("a side of the body is missing");
-        Ok(Self {
+        let mut body = Self {
             drivers: bones.iter().map(|bone| driver_of(&bone.name)).collect(),
             root_turn,
             root_offset,
@@ -351,8 +341,8 @@ impl FighterBody {
             foot_inverse,
             hip_offsets,
             toe_from_ankle,
-            grip_from_elbow,
-            grip_inverse,
+            grip_from_elbow: [Vec3::X; 2],
+            grip_inverse: [Quat::IDENTITY; 2],
             thumb_turns,
             wrist_from_elbow,
             palm_from_wrist,
@@ -371,6 +361,8 @@ impl FighterBody {
             regions: [Quat::IDENTITY; REGION_COUNT],
             bends: [LimbBend::default(); 4],
             limb_lines: [None; 4],
+            trunk_before: None,
+            trunk_turns: [Vec3::ZERO; 2],
             paces: [LimbPace::default(); 4],
             pelvis_position: pelvis_bone.world_translation,
             bone_positions: bones.iter().map(|bone| bone.world_translation).collect(),
@@ -379,7 +371,9 @@ impl FighterBody {
             arms: arms.try_into().map_err(|_| MotionError::BrokenModel("an arm is missing"))?,
             legs: legs.try_into().map_err(|_| MotionError::BrokenModel("a leg is missing"))?,
             skeleton,
-        })
+        };
+        body.find_grips();
+        Ok(body)
     }
 
     #[cfg(test)]
@@ -625,60 +619,44 @@ impl FighterBody {
         }
     }
 
-    // Keeps elbows, hands, knees and feet from changing their speed at once. A planted foot stays where it is.
-    // Tells whether an arm is shown elsewhere than asked.
-    pub fn pace_limbs(&mut self, root_turn: Quat, above_fight: f32, floor: f32, planted: [bool; 2], suddenness: Suddenness, seconds: f32) -> bool {
-        let mut has_moved_an_arm = false;
-        let placed = |point: Vec3| root_turn * point + Vec3::Y * above_fight;
-        let leftward = root_turn * self.region(Region::Pelvis) * Vec3::X;
+    // Keeps knees and feet from changing their movement at once. A planted foot stays where it is.
+    pub fn pace_legs(&mut self, ground: &Ground, planted: [bool; 2], clearance: f32, pace: Pace, seconds: f32) {
+        let trunk = [Region::Pelvis, Region::Chest].map(|region| ground.root_turn * self.region(region));
+        let before = self.trunk_before.replace(trunk).unwrap_or(trunk);
+        self.trunk_turns = [0, 1].map(|part: usize| shortest_turn(before[part], trunk[part]));
+        let leftward = trunk[0] * Vec3::X;
         for side in Side::BOTH {
             let index = side.index();
             let bones = &self.sides[index];
-            let [shoulder, elbow, hip, knee, ankle] = [bones.upper_arm, bones.forearm, bones.thigh, bones.calf, bones.foot].map(|bone| placed(self.bone_positions[bone]));
-            let arm = [elbow, placed(self.grip_position(side))];
-            let leg = [knee, ankle];
-            let (haste, allowed_change) = match suddenness {
-                Suddenness::Interrupted => (Haste::Surprised, 0.0),
-                Suddenness::NewAction => (Haste::Surprised, UNSEEN_CHANGE),
-                Suddenness::Unexpected => (Haste::Calm, LARGEST_ASKED_CHANGE),
-                Suddenness::Tossing => (Haste::Throwing, LARGEST_INTENDED_CHANGE),
-                Suddenness::Striking | Suddenness::Handling | Suddenness::Rolling => (Haste::Hurried, LARGEST_INTENDED_CHANGE),
-            };
-            let arrives_as_asked = matches!(suddenness, Suddenness::Striking | Suddenness::Handling);
-            let may_hand_jump = arrives_as_asked || suddenness == Suddenness::Tossing;
-            let may_foot_jump = suddenness == Suddenness::Striking;
-            for (limb, asked, may_end_jump) in [(index, arm, may_hand_jump), (2 + index, leg, may_foot_jump)] {
-                let pace = &self.paces[limb];
-                if (haste == Haste::Calm && pace.has_to_rush(asked, seconds)) || pace.has_to_jump(asked, allowed_change, may_end_jump, seconds) {
-                    self.paces[limb].start_catching_up();
-                }
-            }
-            let ankle_on_ground = floor + self.toe_height + ankle.y - placed(self.toe_position(side)).y;
-            let arm_room = LimbRoom { upper: self.upper_arm_length, lower: self.grip_from_elbow[index].length(), shortest: FOLDED_ARM, longest: self.arm_reach(side) * LONGEST_SHOWN_STRETCH, floor: (floor + BODY_THICKNESS).min(placed(self.grip_position(side)).y) };
-            let leg_room = LimbRoom { upper: self.thigh_length, lower: self.calf_length, shortest: CLOSEST_ANKLE, longest: self.leg_length() * LONGEST_SHOWN_STRETCH, floor: self.paces[2 + index].lifted_floor(ankle_on_ground.min(ankle.y), ankle, seconds) };
-            let forward = |joints: [Vec3; 3]| joints[0] + forward_turn(joints, leftward).unwrap_or(Quat::IDENTITY) * (joints[1] - joints[0]);
-            let shown_arm = self.paces[index].follow(shoulder, arm, &arm_room, haste, arrives_as_asked, false, |joints| joints[1], seconds);
-            let shown_leg = self.paces[2 + index].follow(hip, leg, &leg_room, haste, may_foot_jump, planted[index], forward, seconds);
-            let turned_back = root_turn.inverse();
-            let frames = |start: Vec3, asked: [Vec3; 2], [middle, end]: [Vec3; 2]| {
-                let hinge_of = |middle: Vec3, end: Vec3| (middle - start).cross(end - middle);
-                let hinge = hinge_of(middle, end).try_normalize().unwrap_or_else(|| hinge_of(asked[0], asked[1]));
-                [limb_frame(middle - start, hinge), limb_frame(end - middle, hinge)].map(|frame| turned_back * frame)
-            };
-            has_moved_an_arm |= shown_arm.is_some();
-            if let Some(shown) = shown_arm {
-                let [upper, lower] = frames(shoulder, arm, shown);
-                self.regions[Region::upper_arm(side) as usize] = (upper * self.arms[index].upper_inverse).normalize();
-                self.regions[Region::forearm(side) as usize] = (lower * self.grip_inverse[index]).normalize();
-            }
-            if let Some(shown) = shown_leg {
-                let [upper, lower] = frames(hip, leg, shown);
+            let [hip, knee, ankle, toe] = [bones.thigh, bones.calf, bones.foot, bones.toe].map(|bone| ground.placed(self.bone_positions[bone]));
+            let ankle_on_ground = ground.floor + self.toe_height + ankle.y - toe.y;
+            let knee_on_ground = ground.floor + LOWEST_JOINT;
+            let room = LimbRoom { upper: self.thigh_length, lower: self.calf_length, shortest: FOLDED_LEG, most_bent: bend_of([self.thigh_length, self.calf_length], FOLDED_LEG), least_bent: STRAIGHT_KNEE, floors: [knee_on_ground, ankle_on_ground], hinge: Some(leftward) };
+            let is_clear = clearance > 0.0 && !(planted[index] && self.paces[2 + index].stands_still(&room));
+            let ankle_on_ground = if is_clear { ankle_on_ground + clearance } else { ankle_on_ground.min(ankle.y) };
+            let room = LimbRoom { floors: [knee_on_ground, self.paces[2 + index].lifted_floor(ankle_on_ground, ankle, &room, seconds)], ..room };
+            if let Some(shown) = self.paces[2 + index].follow(hip, [knee, ankle], &room, pace, self.trunk_turns[0], planted[index], seconds) {
+                let [upper, lower] = bone_frames(hip, shown, [knee, ankle]).map(|frame| ground.root_turn.inverse() * frame);
                 self.regions[Region::thigh(side) as usize] = (upper * self.legs[index].upper_inverse).normalize();
                 self.regions[Region::calf(side) as usize] = (lower * self.legs[index].lower_inverse).normalize();
             }
         }
         self.place_bones();
-        has_moved_an_arm
+    }
+
+    // The same for an elbow and its hand, which stays above `lowest_grip`.
+    pub fn pace_arm(&mut self, side: Side, ground: &Ground, lowest_grip: f32, pace: Pace, seconds: f32) {
+        let index = side.index();
+        let bones = &self.sides[index];
+        let [shoulder, elbow, grip] = [self.bone_positions[bones.upper_arm], self.bone_positions[bones.forearm], self.grip_position(side)].map(|point| ground.placed(point));
+        let floors = [ground.floor + LOWEST_JOINT, (ground.floor + lowest_grip).min(grip.y)];
+        let room = LimbRoom { upper: self.upper_arm_length, lower: self.grip_from_elbow[index].length(), shortest: TIGHTLY_FOLDED_ARM, most_bent: bend_of([self.upper_arm_length, self.grip_from_elbow[index].length()], TIGHTLY_FOLDED_ARM), least_bent: STRAIGHT_ELBOW, floors, hinge: None };
+        if let Some(shown) = self.paces[index].follow(shoulder, [elbow, grip], &room, pace, self.trunk_turns[1], false, seconds) {
+            let [upper, lower] = bone_frames(shoulder, shown, [elbow, grip]).map(|frame| ground.root_turn.inverse() * frame);
+            self.regions[Region::upper_arm(side) as usize] = (upper * self.arms[index].upper_inverse).normalize();
+            self.regions[Region::forearm(side) as usize] = (lower * self.grip_inverse[index]).normalize();
+            self.place_bones();
+        }
     }
 
     // Has to know how arms and legs are shown at last.
@@ -699,17 +677,18 @@ impl FighterBody {
     pub fn forget_turning(&mut self) {
         self.limb_lines = [None; 4];
         self.paces = [LimbPace::default(); 4];
+        self.trunk_before = None;
         self.bends = [LimbBend::default(); 4];
     }
 
-    // How far the body must rise until hips, head, shoulders, elbows and knees rest on the ground instead of in it.
+    // How far the body must rise until hips, head, shoulders, elbows and knees rest on the ground instead of in it. Negative above it.
     // During a throw the hands must stay on the body, which a lift for the feet would prevent.
     pub fn missing_height(&self, root_height: f32, counts_feet: bool) -> f32 {
         let [left, right] = &self.sides;
         let thick = [self.pelvis, self.head, left.upper_arm, right.upper_arm, left.forearm, right.forearm, left.calf, right.calf];
         let thin = [left.foot, right.foot];
-        let missing = |bones: &[usize], thickness: f32| bones.iter().map(|&bone| thickness - self.bone_positions[bone].y - root_height).fold(0.0, f32::max);
-        missing(&thick, BODY_THICKNESS).max(if counts_feet { missing(&thin, FOOT_THICKNESS) } else { 0.0 })
+        let missing = |bones: &[usize], thickness: f32| bones.iter().map(|&bone| thickness - self.bone_positions[bone].y - root_height).fold(f32::NEG_INFINITY, f32::max);
+        missing(&thick, BODY_THICKNESS).max(if counts_feet { missing(&thin, FOOT_THICKNESS) } else { f32::NEG_INFINITY })
     }
 
     // How deep the middle of an elbow or knee is in the ground.
@@ -719,7 +698,7 @@ impl FighterBody {
     }
 
     pub fn raise(&mut self, height: f32) {
-        if height > 0.0 {
+        if height != 0.0 {
             self.pelvis_position.y += height;
             self.place_bones();
         }
@@ -820,47 +799,38 @@ impl FighterBody {
     }
 
     fn hand_turn(&self, side: Side) -> Quat {
-        let hand = self.hands[side.index()];
-        self.region(Region::forearm(side)) * Quat::from_rotation_x(hand.roll) * Quat::from_rotation_y(hand.tilt)
+        self.region(Region::forearm(side)) * self.hands[side.index()].turn()
     }
 
     // The wrists turn until the handles lie across the palms, and the fingers close around them. `handles` point to the thumb side.
+    // Shown from the next frame on, because the whole arm follows from where the palm is.
     pub fn close_hands(&mut self, handles: [Option<Vec3>; 2], makes_fists: [bool; 2], seconds: f32) {
         let share = 1.0 - (-HAND_RATE * seconds).exp();
         for side in Side::BOTH {
             let index = side.index();
-            let mut wanted = Hand { closed: if handles[index].is_some() { self.grasp_closed[index] } else if makes_fists[index] { 1.0 } else { RELAXED_HAND }, ..Hand::default() };
+            let closed = if handles[index].is_some() { self.grasp_closed[index] } else if makes_fists[index] { 1.0 } else { RELAXED_HAND };
+            let (mut roll, mut tilt) = (0.0, 0.0);
             if let Some(handle) = handles[index] {
                 let handle = self.region(Region::forearm(side)).inverse() * handle;
                 let across = handle.y.hypot(handle.z);
-                wanted.roll = (-handle.y).atan2(handle.z).clamp(-LARGEST_WRIST_ROLL, LARGEST_WRIST_ROLL) * smooth(across * 2.5);
-                wanted.tilt = handle.x.atan2(across).clamp(-LARGEST_WRIST_TILT, LARGEST_WRIST_TILT);
+                roll = nearest_roll((-handle.y).atan2(handle.z), self.hands[index].roll.position) * smooth(across * 2.5);
+                tilt = handle.x.atan2(across).clamp(-LARGEST_WRIST_TILT, LARGEST_WRIST_TILT);
             }
             let hand = &mut self.hands[index];
-            hand.roll += (wanted.roll - hand.roll) * share;
-            hand.tilt += (wanted.tilt - hand.tilt) * share;
-            hand.closed += (wanted.closed - hand.closed) * share;
-            hand.grasp += (if handles[index].is_some() { 1.0 } else { 0.0 } - hand.grasp) * share;
+            hand.roll.follow(roll, WRIST_RATE, seconds);
+            hand.tilt.follow(tilt, WRIST_RATE, seconds);
+            hand.closed += (closed - hand.closed) * share;
         }
-        self.place_bones();
-        for side in Side::BOTH {
-            if self.hands[side.index()].grasp < 0.01 {
-                continue;
-            }
-            // A turned wrist carries the palm away from the handle; the arm brings it back.
-            let grip = self.grip_position(side);
-            let wanted = self.palm_position(side).lerp(grip, self.hands[side.index()].grasp);
-            for _ in 0..3 {
-                let missing = wanted - self.palm_position(side);
-                self.move_hand(side, self.grip_position(side) + missing);
-                self.place_bones();
-            }
-        }
+        self.find_grips();
     }
 
-    pub fn palm_position(&self, side: Side) -> Vec3 {
-        let elbow = self.bone_positions[self.sides[side.index()].forearm];
-        elbow + self.region(Region::forearm(side)) * self.hands[side.index()].forearm_roll() * self.wrist_from_elbow[side.index()] + self.hand_turn(side) * self.palm_from_wrist[side.index()]
+    // A grip is the middle of the palm, where a handle lies.
+    fn find_grips(&mut self) {
+        for index in 0..2 {
+            let hand = self.hands[index];
+            self.grip_from_elbow[index] = hand.forearm_roll() * self.wrist_from_elbow[index] + hand.turn() * self.palm_from_wrist[index];
+            self.grip_inverse[index] = limb_frame(self.grip_from_elbow[index], self.arms[index].hinge).inverse();
+        }
     }
 
     pub fn write_local_rotations(&self, rotations: &mut Vec<Quat>) {
@@ -978,18 +948,46 @@ fn finger_curl(side: Side, segment: usize) -> f32 {
 // Around the forearm, toward thumb or little finger, and how far the fingers are closed.
 #[derive(Clone, Copy, Default)]
 struct Hand {
-    roll: f32,
-    tilt: f32,
+    roll: Pursuit<f32>,
+    tilt: Pursuit<f32>,
     closed: f32,
-    // How firmly a handle is held, from 0 to 1.
-    grasp: f32,
 }
 
 impl Hand {
+    fn turn(self) -> Quat {
+        Quat::from_rotation_x(self.roll.position) * Quat::from_rotation_y(self.tilt.position)
+    }
+
     // Half of the roll happens in the forearm, as in a real arm.
     fn forearm_roll(self) -> Quat {
-        Quat::from_rotation_x(self.roll * 0.5)
+        Quat::from_rotation_x(self.roll.position * 0.5)
     }
+}
+
+// How a body that is seen from its root lies over the ground of the fight.
+pub struct Ground {
+    pub root_turn: Quat,
+    pub above_fight: f32,
+    pub floor: f32,
+}
+
+impl Ground {
+    fn placed(&self, point: Vec3) -> Vec3 {
+        self.root_turn * point + Vec3::Y * self.above_fight
+    }
+}
+
+// How both bones of a limb lie; a straight one bends around the axis it was asked to bend around.
+fn bone_frames(start: Vec3, [middle, end]: [Vec3; 2], asked: [Vec3; 2]) -> [Quat; 2] {
+    let hinge_of = |middle: Vec3, end: Vec3| (middle - start).cross(end - middle);
+    let hinge = hinge_of(middle, end).try_normalize().unwrap_or_else(|| hinge_of(asked[0], asked[1]));
+    [limb_frame(middle - start, hinge), limb_frame(end - middle, hinge)]
+}
+
+// A handle that points straight to the little finger can be reached by rolling either way; the wrist keeps the way it has begun.
+fn nearest_roll(wanted: f32, shown: f32) -> f32 {
+    let is_behind = PI - wanted.abs() < EITHER_WAY_WITHIN;
+    wanted.abs().min(LARGEST_WRIST_ROLL).copysign(if is_behind { shown } else { wanted })
 }
 
 // From shoulder to fist or from hip to ankle, turned like the world, and how fast it turns in radians per second.
@@ -1090,7 +1088,7 @@ fn risen_bend(base_height: f32, bend: Vec3, line: Vec3, floor: f32) -> Quat {
 }
 
 // The smallest turn around the line from hip to ankle after which the knee does not bend backwards.
-fn forward_turn([hip, knee, ankle]: [Vec3; 3], leftward: Vec3) -> Option<Quat> {
+pub fn forward_turn([hip, knee, ankle]: [Vec3; 3], leftward: Vec3) -> Option<Quat> {
     let hinge = (knee - hip).normalize_or_zero().cross((ankle - knee).normalize_or_zero());
     if hinge.dot(leftward) >= -MOST_BACKWARD_KNEE {
         return None;

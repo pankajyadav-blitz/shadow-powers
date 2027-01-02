@@ -12,7 +12,15 @@ const STRONGEST_PULL: f32 = 16.0;
 const LOWEST_POINT: f32 = 0.015;
 // How near the axis of a leg cloth may come, thickness of leg and armour included.
 const LEG_COVER: std::ops::RangeInclusive<f32> = 0.075..=0.15;
+// Below a skirt there may be wide trousers and straps, so it stays clear of them.
+const THIGH_COVER_BELOW_SKIRTS: f32 = 0.145;
+const CALF_COVER_BELOW_SKIRTS: f32 = 0.105;
+const WIDEST_COVER_BELOW_SKIRTS: f32 = 0.19;
 const WIDEST_LEAN: f32 = 0.85 * PI;
+const EDGE_OF_COVER: f32 = 0.05;
+// How far cloth hangs toward the body and away from it when it is pulled there.
+const HANGS_INWARD: f32 = -1.2;
+const HANGS_OUTWARD: f32 = 1.9;
 
 // Two joints of the body with cloth around them.
 #[derive(Clone, Copy)]
@@ -26,6 +34,8 @@ struct Fabric {
     swings_per_second: f32,
     damping: f32,
     wind_share: f32,
+    // How strongly the movement of the body throws it about. Steel hardly moves.
+    thrown_share: f32,
     // How far a strip may lean toward the body from where it was cut, and to the side.
     inward: f32,
     sideways: f32,
@@ -36,10 +46,11 @@ struct Fabric {
 
 fn fabric_of(garment: &str) -> Fabric {
     match garment {
-        "plates" => Fabric { swings_per_second: 2.1, damping: 0.85, wind_share: 0.05, inward: 0.26, sideways: 0.05, fold: 0.16, bend: 0.1 },
-        "leaves" => Fabric { swings_per_second: 1.7, damping: 0.6, wind_share: 0.3, inward: 0.3, sideways: 0.12, fold: 0.3, bend: 0.25 },
-        "cape" => Fabric { swings_per_second: 0.95, damping: 0.42, wind_share: 1.0, inward: 0.06, sideways: 0.3, fold: 0.3, bend: 0.5 },
-        _ => Fabric { swings_per_second: 1.25, damping: 0.48, wind_share: 0.6, inward: 0.36, sideways: 0.2, fold: 0.3, bend: 0.42 },
+        "plates" => Fabric { swings_per_second: 2.1, damping: 0.85, wind_share: 0.05, thrown_share: 0.12, inward: 0.26, sideways: 0.05, fold: 0.45, bend: 0.1 },
+        "strips" => Fabric { swings_per_second: 1.9, damping: 0.6, wind_share: 0.15, thrown_share: 0.35, inward: 0.22, sideways: 0.1, fold: 0.75, bend: 0.3 },
+        "leaves" => Fabric { swings_per_second: 1.7, damping: 0.6, wind_share: 0.3, thrown_share: 0.45, inward: 0.3, sideways: 0.12, fold: 0.3, bend: 0.25 },
+        "cape" => Fabric { swings_per_second: 0.95, damping: 0.42, wind_share: 1.0, thrown_share: 1.0, inward: 0.06, sideways: 0.3, fold: 0.3, bend: 0.5 },
+        _ => Fabric { swings_per_second: 1.25, damping: 0.48, wind_share: 0.6, thrown_share: 0.6, inward: 0.36, sideways: 0.2, fold: 0.3, bend: 0.42 },
     }
 }
 
@@ -82,7 +93,7 @@ impl Chain {
                 let point = top + self.direction(row, lean) * length;
                 let pushed = limbs.iter().fold(point, |point, limb| limb.push_out(point, self.outward));
                 let missing = (pushed - point).length();
-                if missing < 0.001 {
+                if missing == 0.0 {
                     break;
                 }
                 lean = (lean + (missing / length).min(0.6)).min(WIDEST_LEAN);
@@ -101,7 +112,7 @@ impl Chain {
         for row in 0..self.leans.len() {
             let gust = 1.0 + 0.6 * (phase * 2.1 + row as f32 * 0.7).sin();
             let pull = self.pull + wind * (gust * fabric.wind_share);
-            let hanging = pull.dot(self.outward).atan2(pull.dot(self.down)).clamp(-1.2, 1.9);
+            let hanging = hanging_lean(pull.dot(self.outward), pull.dot(self.down));
             let mut wanted = self.cut_leans[row] + hanging;
             if row > 0 {
                 wanted = wanted.clamp(self.leans[row - 1] - fabric.bend, self.leans[row - 1] + fabric.bend);
@@ -163,8 +174,20 @@ impl PlacedLimb {
             return point;
         }
         let needed = (self.cover * self.cover - beside * beside).sqrt();
+        // A point just beside the leg must not jump when it comes into its way.
+        let room = room * smooth_share((self.cover - beside) / EDGE_OF_COVER);
         point + way * ((needed - out).max(0.0) * room)
     }
+}
+
+// Cloth that is pulled upward turns over to its outer side, without a jump where the angle wraps around.
+fn hanging_lean(outward_pull: f32, downward_pull: f32) -> f32 {
+    let angle = outward_pull.atan2(downward_pull);
+    if angle < HANGS_INWARD {
+        let turned_over = (HANGS_INWARD - angle) / (PI + HANGS_INWARD);
+        return HANGS_INWARD + (HANGS_OUTWARD - HANGS_INWARD) * smooth_share(turned_over);
+    }
+    angle.min(HANGS_OUTWARD)
 }
 
 fn smooth_share(amount: f32) -> f32 {
@@ -233,6 +256,7 @@ impl HangingCloth {
                 chains[next].neighbours.push(index);
             }
         }
+        let wears_skirt = columns.iter().any(|(garment, _)| *garment == "skirt");
         let covers = limbs
             .iter()
             .map(|limb| {
@@ -242,7 +266,14 @@ impl HangingCloth {
                     let share = (point - start).dot(line) / line.length_squared();
                     (0.1..0.95).contains(&share).then(|| point.distance(start + line * share))
                 });
-                (nearest.fold(f32::INFINITY, f32::min) * 0.95).clamp(*LEG_COVER.start(), *LEG_COVER.end())
+                let widest_cover = if wears_skirt { WIDEST_COVER_BELOW_SKIRTS } else { *LEG_COVER.end() };
+                let measured = (nearest.fold(f32::INFINITY, f32::min) * 0.95).clamp(*LEG_COVER.start(), widest_cover);
+                let below_skirt = match (wears_skirt, bones[limb.bones[0]].name.ends_with("Thigh")) {
+                    (false, _) => 0.0,
+                    (true, true) => THIGH_COVER_BELOW_SKIRTS,
+                    (true, false) => CALF_COVER_BELOW_SKIRTS,
+                };
+                measured.max(below_skirt)
             })
             .collect();
         Self { chains, limbs, covers, phase: 0.0, is_placed: false }
@@ -272,7 +303,7 @@ impl HangingCloth {
                 let smoothed = chain.anchor_velocity.lerp(velocity, share);
                 let left_behind = ((chain.anchor_velocity - smoothed) / stepped - smoothed * 0.9).clamp_length_max(STRONGEST_PULL);
                 chain.anchor_velocity = smoothed;
-                chain.pull = chain.pull.lerp(Vec3::NEG_Y * GRAVITY + left_behind, share);
+                chain.pull = chain.pull.lerp(Vec3::NEG_Y * GRAVITY + left_behind * chain.fabric.thrown_share, share);
             }
         }
         if has_jumped {

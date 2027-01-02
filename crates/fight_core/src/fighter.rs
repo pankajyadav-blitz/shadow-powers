@@ -526,13 +526,20 @@ impl Fighter {
             }
         }
         if matches!(self.state, FighterState::Stunned | FighterState::Held) {
-            self.locked_centiticks += centiticks;
+            self.stay_locked(centiticks);
             self.free_centiticks = 0;
         } else {
             self.free_centiticks += centiticks;
             if self.free_centiticks >= FREE_TIME_ENDING_HIT_STRING_CENTITICKS {
                 self.end_hit_string();
             }
+        }
+    }
+
+    /// The moment in which a blow stands still holds its victim too.
+    pub(crate) fn stay_locked(&mut self, centiticks: i32) {
+        if matches!(self.state, FighterState::Stunned | FighterState::Held) {
+            self.locked_centiticks += centiticks;
         }
     }
 
@@ -1361,7 +1368,14 @@ impl Fighter {
         self.velocity = hit
             .heading
             .times((hit.push_um_per_s / 100 * push_percent).min(PUSH_MAXIMUM_UM_PER_S));
-        self.stun_centiticks = hit.stun_centiticks * stun_percent / 100;
+        // A string of hits that has lasted long enough does not hold its victim any longer.
+        let longest_stun_centiticks = if is_super {
+            i32::MAX
+        } else {
+            (LOCKED_BEFORE_PROTECTION_CENTITICKS - self.locked_centiticks).max(FLINCH_CENTITICKS)
+        };
+        self.stun_centiticks =
+            (hit.stun_centiticks * stun_percent / 100).min(longest_stun_centiticks);
         self.flinch_centiticks = if hit.is_light {
             self.stun_centiticks.min(FLINCH_CENTITICKS)
         } else {

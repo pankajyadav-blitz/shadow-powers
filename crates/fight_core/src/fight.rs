@@ -341,7 +341,9 @@ impl Match {
             }
             let own_centiticks = if fighter.hit_stop_centiticks > 0 {
                 fighter.hit_stop_centiticks = (fighter.hit_stop_centiticks - centiticks).max(0);
-                centiticks.min(HIT_STOP_CENTITICKS_PER_TICK)
+                let own_centiticks = centiticks.min(HIT_STOP_CENTITICKS_PER_TICK);
+                fighter.stay_locked(centiticks - own_centiticks);
+                own_centiticks
             } else {
                 centiticks
             };

@@ -124,6 +124,10 @@ impl HeldWeapon {
         self.dropped[0].is_some()
     }
 
+    pub fn is_in_hand(&self, side: Side) -> bool {
+        self.style.is_held() && !self.is_dropped() && (side == Side::Right || self.style.carry == Carry::Pair)
+    }
+
     fn pick_up(&mut self) {
         self.dropped = [None, None];
     }
@@ -152,14 +156,14 @@ impl HeldWeapon {
     }
 
     // The lowest grip decides, because a pair points both weapons the same way.
-    pub fn clear_direction(&mut self, wanted: Vec3, grips: [Vec3; 2], root_turn: Quat) -> Vec3 {
+    pub fn clear_direction(&mut self, wanted: Vec3, grips: [Vec3; 2], aim: f32, root_turn: Quat) -> Vec3 {
         let is_pair = self.style.carry == Carry::Pair;
         let grip_height = if is_pair { grips[0].y.min(grips[1].y) } else { grips[1].y };
         let (low, high) = (self.style.lowest_corner, self.style.highest_corner);
         let blade_width = low.x.abs().max(high.x);
         self.flatness = 1.0 - ((grip_height - blade_width * 0.4 - 0.1) / blade_width.max(DROPPED_FLAT_BELOW)).clamp(0.0, 1.0);
-        // Near the ground the weapon lies flat beside the body.
-        let lying = wanted.y * (1.0 - self.flatness);
+        // Near the ground the weapon lies flat beside the body, unless it is on its way to the opponent.
+        let lying = wanted.y * (1.0 - self.flatness * (1.0 - aim));
         let tilted = |rise: f32| {
             // A swing that would pass through the ground goes around the right side of the body instead.
             risen(wanted, rise, root_turn * Vec3::NEG_X, root_turn)
