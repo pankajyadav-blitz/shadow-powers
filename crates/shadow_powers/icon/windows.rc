@@ -11,7 +11,7 @@ BEGIN
       VALUE "ProductName", "Rise of Fighters"
       VALUE "FileVersion", "5.0.0"
       VALUE "ProductVersion", "5.0.0"
-      VALUE "OriginalFilename", "ShadowPowers.exe"
+      VALUE "OriginalFilename", "RiseOfFighters.exe"
     END
   END
   BLOCK "VarFileInfo"

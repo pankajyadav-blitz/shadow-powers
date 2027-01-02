@@ -34,7 +34,7 @@ Windows warns about the download because nobody has signed it. SignPath Foundati
        <parameter name="version" default-value="none" />
      </parameters>
      <zip-file>
-       <pe-file path="ShadowPowers-windows.exe" product-name="Rise of Fighters" product-version="${version}">
+       <pe-file path="RiseOfFighters-windows.exe" product-name="Rise of Fighters" product-version="${version}">
          <authenticode-sign />
        </pe-file>
      </zip-file>

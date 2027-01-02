@@ -35,7 +35,7 @@ impl TeamSecret {
         let mut labelled_hash = Blake2sMac256::new_from_slice(key).expect("32 bytes");
         labelled_hash.update(JOIN_KEY_LABEL);
         Self {
-            topic: format!("shadow-powers-{}", hexadecimal(topic)),
+            topic: format!("rise-of-fighters-{}", hexadecimal(topic)),
             cipher: ChaCha20Poly1305::new_from_slice(key).expect("32 bytes"),
             join_key: JoinKey(labelled_hash.finalize().into_bytes().into()),
         }

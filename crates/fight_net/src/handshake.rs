@@ -38,7 +38,7 @@ fn begin_handshake(
     join_key: Option<&JoinKey>,
 ) -> Option<HandshakeState> {
     let version = GameVersion::current();
-    let mut prologue = b"Shadow Powers".to_vec();
+    let mut prologue = b"Rise of Fighters".to_vec();
     prologue.extend(version.protocol.to_le_bytes());
     prologue.extend(version.rules_fingerprint.to_le_bytes());
     prologue.extend(host_key.to_le_bytes());

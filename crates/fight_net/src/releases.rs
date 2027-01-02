@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
 
-const NEWEST_RELEASE: &str = "https://api.github.com/repos/pankajyadav-blitz/shadow-powers/releases/latest";
+const NEWEST_RELEASE: &str = "https://api.github.com/repos/pankajyadav-blitz/rise-of-fighters/releases/latest";
 const ANSWERED_WITHIN: Duration = Duration::from_secs(6);
 const ANSWER_BYTES_MAXIMUM: u64 = 400_000;
 const VERSION_LENGTH_MAXIMUM: usize = 20;

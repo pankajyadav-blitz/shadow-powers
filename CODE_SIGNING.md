@@ -10,7 +10,7 @@ Windows then shows SignPath Foundation as the publisher.
 
 ## What is signed
 
-Only `ShadowPowers-windows.exe`, and only when GitHub has built it from this repository with the workflow [Release builds](.github/workflows/release.yml). Files built on a private computer are never signed.
+Only `RiseOfFighters-windows.exe`, and only when GitHub has built it from this repository with the workflow [Release builds](.github/workflows/release.yml). Files built on a private computer are never signed.
 
 ## Who does what
 

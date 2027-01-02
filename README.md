@@ -10,22 +10,22 @@ Take the file for your system from the [latest release](../../releases/latest):
 
 | System | File | First start |
 |---|---|---|
-| Windows | `ShadowPowers-windows.exe` | See "Windows blocks the game" below if it does not open. |
-| Linux (64-bit Intel or AMD) | `ShadowPowers-linux` | `chmod +x ShadowPowers-linux`, then run it. |
-| Mac | `ShadowPowers-mac.zip` | Open it once. If the Mac refuses, go to System Settings, Privacy & Security, and choose Open Anyway. |
+| Windows | `RiseOfFighters-windows.exe` | See "Windows blocks the game" below if it does not open. |
+| Linux (64-bit Intel or AMD) | `RiseOfFighters-linux` | `chmod +x RiseOfFighters-linux`, then run it. |
+| Mac | `RiseOfFighters-mac.zip` | Open it once. If the Mac refuses, go to System Settings, Privacy & Security, and choose Open Anyway. |
 
 ### Install with one command
 
 Windows: open PowerShell and paste this. It puts the game on your desktop and in the Start menu, and starts it. Run it again to get a newer version.
 
 ```powershell
-irm https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/pankajyadav-blitz/rise-of-fighters/main/install.ps1 | iex
 ```
 
 Ubuntu or Debian: paste this in a terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/pankajyadav-blitz/rise-of-fighters/main/install.sh | sh
 ```
 
 ### Windows blocks the game
@@ -40,9 +40,9 @@ We want to have the Windows file signed by SignPath Foundation, a free service f
 
 ### Remove the game
 
-- Windows: delete `ShadowPowers.exe` from your desktop, "Rise of Fighters" from the Start menu, and the folder `%APPDATA%\ShadowPowers` with your progress.
-- Linux: `rm -r ~/.local/bin/shadow-powers ~/.local/share/applications/shadow-powers.desktop ~/.local/share/icons/hicolor/256x256/apps/shadow-powers.png ~/.local/share/ShadowPowers`, and delete the icon on your desktop.
-- Mac: delete the app and the folder `~/.local/share/ShadowPowers`.
+- Windows: delete `RiseOfFighters.exe` from your desktop, "Rise of Fighters" from the Start menu, and the folder `%APPDATA%\RiseOfFighters` with your progress.
+- Linux: `rm -r ~/.local/bin/rise-of-fighters ~/.local/share/applications/rise-of-fighters.desktop ~/.local/share/icons/hicolor/256x256/apps/rise-of-fighters.png ~/.local/share/RiseOfFighters`, and delete the icon on your desktop.
+- Mac: delete the app and the folder `~/.local/share/RiseOfFighters`.
 
 ### Linux needs
 

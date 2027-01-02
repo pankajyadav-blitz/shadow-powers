@@ -60,7 +60,7 @@ fn main() {
     let window = Window {
         title: "Rise of Fighters".into(),
         // Linux finds the icon of the app by this name.
-        name: Some("shadow-powers".into()),
+        name: Some("rise-of-fighters".into()),
         resolution: WindowResolution::new(full_screen::WINDOW_WIDTH, full_screen::WINDOW_HEIGHT),
         mode: full_screen::window_mode(progress::Progress::load().is_full_screen),
         present_mode: PresentMode::AutoVsync,

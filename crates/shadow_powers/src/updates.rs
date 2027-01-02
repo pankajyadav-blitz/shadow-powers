@@ -5,9 +5,9 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 
 pub const INSTALL_COMMAND: &str = if cfg!(windows) {
-    "irm https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/install.ps1 | iex"
+    "irm https://raw.githubusercontent.com/pankajyadav-blitz/rise-of-fighters/main/install.ps1 | iex"
 } else {
-    "curl -fsSL https://raw.githubusercontent.com/pankajyadav-blitz/shadow-powers/main/install.sh | sh"
+    "curl -fsSL https://raw.githubusercontent.com/pankajyadav-blitz/rise-of-fighters/main/install.sh | sh"
 };
 
 /// The number of a newer version, once it is known.

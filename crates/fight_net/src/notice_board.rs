@@ -148,7 +148,7 @@ mod tests {
     #[test]
     #[ignore = "needs the internet"]
     fn a_notice_reaches_everybody_on_the_public_board() {
-        let topic = format!("shadow-powers-test-{:016x}", random_seed());
+        let topic = format!("rise-of-fighters-test-{:016x}", random_seed());
         let mut boards = [InternetBoard::open(&topic), InternetBoard::open(&topic)];
         let started = Instant::now();
         let wait = |is_done: &mut dyn FnMut() -> bool| {

@@ -8,10 +8,10 @@ The game keeps one file, `progress.json`: the story fights you have won, the pla
 
 | System | Folder |
 |---|---|
-| Windows | `%APPDATA%\ShadowPowers` |
-| Linux and Mac | `~/.local/share/ShadowPowers` |
+| Windows | `%APPDATA%\RiseOfFighters` |
+| Linux and Mac | `~/.local/share/RiseOfFighters` |
 
-Delete the folder to remove everything.
+Before version 5 the folder was called `ShadowPowers`. The game reads your progress from there once and leaves that folder as it is. Delete both folders to remove everything.
 
 ## What the game sends
 
